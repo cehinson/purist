@@ -753,5 +753,5 @@ v0.1 is useful on its own and comes first. It catches the patterns that cause th
 | Protocols in core | **Allowed as value protocols.** Core parameters can't use Protocols defined in the shell (DI003). | Structural typing of values is useful. Services in core are not. |
 | Kernel return values | Must not be a parameter or reachable from one (EFF006). Checked by syntax. | Simple, precise, and it covers the real danger: aliasing caller data. |
 | Unknown third-party types | **Mutable** unless in `immutable_types`. | Sound default, cheap to override. |
-| Unknown functions | **Unknown**, never reported. Allowlisted ones are pure; known effects are impure. | A finding must be provable. Calling an unknown function says nothing about effects, and reporting it would be noise (§5.7). |
+| Library functions | **Impure** unless allowlisted. | Same reasoning as for types. Only missing type information makes a call Unknown, and Unknown is never reported (§5.7). |
 | Rule thresholds | **None.** | Thresholds are taste and fail the bar in 4.1. |
