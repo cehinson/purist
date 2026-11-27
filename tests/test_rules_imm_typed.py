@@ -31,6 +31,15 @@ class Imm003Test(RuleTestCase):
             class Point(NamedTuple):
                 x: int
                 history: list[int]  # E: IMM003
+
+            class Repo:
+                def get(self) -> int:
+                    return 1
+
+            @dataclass(frozen=True)
+            class Services:
+                repo: Repo
+                fallback: Repo | None
             """,
             zone=Zone.SHELL,
         )
@@ -69,6 +78,22 @@ class Imm004And005Test(RuleTestCase):
 
             def fine(order: Order, key: str | None, *values: int) -> tuple[int, ...]:
                 return values
+
+            def parse(value: object) -> int:
+                return 0
+
+            def build[T](kind: type[T]) -> int:
+                return 0
+
+            @dataclass(frozen=True)
+            class Money:
+                cents: int
+
+                def __eq__(self, other: object) -> bool:
+                    return isinstance(other, Money) and other.cents == self.cents
+
+                def __contains__(self, items: list[int]) -> bool:
+                    return False
             """,
         )
 

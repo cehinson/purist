@@ -181,6 +181,7 @@ def _check_fields(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
         for name in (stmt.target.id,)
         if (field_type := field_types.get(name)) is not None
         and not judge.is_deeply_immutable(field_type)
+        and not judge.holds_collaborator(field_type)
     )
 
 
@@ -202,8 +203,8 @@ def _check_params(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
         return ()
     view, judge = typed
     signature = view.signature(node)
-    if signature is None:
-        return ()
+    if signature is None or _is_dunder(node.name):
+        return ()  # dunder signatures are fixed by the protocols they implement
     receiver = _receiver_name(node, ctx)
     args = {arg.arg: arg for arg in parameters(node)}
     return tuple(
@@ -231,7 +232,7 @@ def _check_typed_class_attributes(node: ast.AST, ctx: FileContext) -> tuple[Diag
     for stmt in node.body:
         for name, _ in _class_assignments(stmt):
             attribute = attributes.get(name)
-            if attribute is None:
+            if attribute is None or (facts.is_model and name == "model_config"):
                 continue
             if not judge.is_deeply_immutable(attribute.type):
                 shown = judge.describe(attribute.type)

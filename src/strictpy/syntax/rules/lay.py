@@ -137,6 +137,8 @@ def _check_shell_import(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ..
 
 
 def _check_root_import(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+    if ctx.is_test:
+        return ()  # tests wire real objects through the root's builders
     root = _first_party_in_zone(node, ctx, Zone.ROOT)
     if not root:
         return ()

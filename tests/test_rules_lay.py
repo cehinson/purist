@@ -1,8 +1,9 @@
 import unittest
 
 from strictpy.config.model import Zone
+from strictpy.syntax.engine import run_syntax_rules
 from strictpy.syntax.rules import lay
-from tests.support import RuleTestCase
+from tests.support import RuleTestCase, make_context
 
 
 class Lay001Test(RuleTestCase):
@@ -42,6 +43,10 @@ class Lay002Test(RuleTestCase):
             """,
             zone=Zone.SHELL,
         )
+
+    def test_lay002_tests_may_import_root(self) -> None:
+        ctx = make_context("from app.main import build\n", zone=Zone.SHELL, is_test=True)
+        self.assertEqual(run_syntax_rules(ctx, self.rules), ())
 
     def test_root_may_import_itself(self) -> None:
         self.assert_marks("from app.main import helpers\n", zone=Zone.ROOT)
