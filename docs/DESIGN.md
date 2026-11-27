@@ -559,33 +559,43 @@ A rule gets a `SemanticView` on its `FileContext`: `type_of(expr)`, `signature(f
 
 ```mermaid
 flowchart LR
-    FF["Function facts"] --> DIRECT["Direct effects"]
-    FF --> GRAPH["Call graph"]
-    GRAPH --> SCC["Strongly connected<br/>components"]
-    ALLOW["Allowlist"] --> PROP["Propagate in reverse<br/>topological order"]
-    DIRECT --> PROP
-    SCC --> PROP
-    PROP --> RES["Pure / Impure<br/>+ reason chain"]
+    TYPED["Typed files"] --> NODES["Function nodes<br/>(effects + call edges)"]
+    ALLOW["Allowlist<br/>(stdlib + pure_functions)"] --> INFER
+    NODES --> INFER["Spread verdicts<br/>until stable"]
+    INFER --> TABLE["Purity table<br/>Pure / Impure / Unknown"]
+    TABLE --> RULES["EFF002, MOD003,<br/>PAR001"]
 ```
 
-1. Collect each function's **direct effects**: denylisted calls, `global`, parameter mutation, domain `raise`, and so on.
-2. Build the **call graph** from resolved callees. Method calls resolve through the receiver's type.
-3. Group mutual recursion into **strongly connected components** (Tarjan).
-4. **Propagate** in reverse topological order. A component is impure if any member has a direct effect or calls something impure.
-5. Library functions are pure only if they are **allowlisted**. Unknown callees are **impure**.
+**Function nodes.** Every module-level function and method in a typed file becomes a node with:
+- **direct effects:** known effectful calls (`print`, `open`, `datetime.now`, ...), `global`/`nonlocal`, `await`/`async def`, and parameter mutation (shared with EFF004);
+- **call edges:** each call's target, from the backend's definition facts (`repo.get` → `app.Repo.get`, `text.join` → `builtins.str.join`). Building a value class is pure and is not an edge. Other constructors are edges to `Class.__init__`.
+
+Nested functions and lambdas fold into the function that defines them. Calls to parameters, local functions, and `Callable`-typed values are higher-order and are not edges: the caller decides what runs.
+
+**Verdicts.** Every node gets one of three:
 
 ```python
-type Purity = Pure | Impure
+type Verdict = Pure | Impure | Unknown
 
 @final
 @dataclass(frozen=True, slots=True)
 class Impure:
-    chain: tuple[Span, ...]     # total → apply_discount → log_event → logging.info
+    reason: str
+    span: Span
+    via: str | None = None   # the callee that made it impure, for reason chains
 ```
 
-**Higher-order functions.** Calling a `Callable` parameter counts as pure inside the function. Each call site is checked instead: the function passed in must be pure. This keeps `map`-style code working without a full effect system.
+- A direct effect, or a library call that is not allowlisted, makes a function **Impure**.
+- A call with no type information, or to a first-party function outside the files being checked, makes it **Unknown**.
+- Verdicts then spread from callees to callers until nothing changes. Impure beats Unknown beats Pure. This handles recursion without a separate strongly-connected-components pass.
 
-**Allowlist.** We ship a curated `pure_stdlib.toml`. Projects add third-party functions in their own allowlist file, and that file is owned by humans (protect it with `CODEOWNERS`).
+**Unknown is never reported.** Missing information can hide a problem but never invent one. On strictpy itself, 199 of 204 core functions are proven Pure, and the remaining 5 are Unknown only because of the non-ASCII limitation below.
+
+**One problem, one report.** Inside core and kernel, every effect is already reported where it happens. So EFF002 reports only calls that *leave* core and kernel. Reason chains (`load → read_config: calls open()`) appear where the chain crosses into the shell: MOD003 and PAR001.
+
+**Allowlist.** strictpy ships `data/pure_stdlib.toml`: full names or `prefix.*` patterns. A listed class also covers its constructor. Projects add names with `pure_functions`.
+
+**Limitation: non-ASCII lines.** On lines with non-ASCII characters, mypy's columns match neither `ast`'s byte offsets nor character offsets, so a span key could point at the wrong expression. The backend drops type facts on those lines. Calls there are Unknown and are not checked.
 
 ---
 
@@ -606,7 +616,7 @@ def fingerprint(d: Diagnostic, symbol: str, line_text: str) -> str:
 
 The baseline can only shrink. Updating it removes fixed entries and never adds new ones.
 
-**Diff mode** (`--diff=origin/main`) reports only changed lines and fails if the change adds suppressions (`SUP004`). This stops agents from suppressing their way past rules.
+**Diff mode** (`--diff origin/main`) reports only problems on changed lines (and in untracked files), and reports suppressions the change adds beyond `suppression_budget` (default 0) as `SUP004`. This stops agents from suppressing their way past rules. Parsing the diff and filtering are core; running `git diff --relative --unified=0` is a small shell module.
 
 ---
 
@@ -676,8 +686,10 @@ tests            = ["tests"]       # may build services (DI001); the default
 
 pure_allowlist   = "strictpy-pure.toml"
 immutable_types  = ["money.Money"]  # third-party values; covers subclasses too
+pure_functions   = ["money.*"]      # third-party functions known to be pure
 
-baseline         = ".strictpy-baseline.json"
+baseline           = ".strictpy-baseline.json"
+suppression_budget = 0             # new suppressions a change may add (--diff)
 disable          = []          # whole-rule opt-out, for adoption only
 ```
 
@@ -717,7 +729,7 @@ flowchart LR
 |---|---|---|
 | **v0.1** | Config and zones, syntax engine, all S rules, suppressions (SUP001–003), baseline, CLI with `text`/`json`/`hook`, ruff and mypy presets. | Runs clean on itself and on one real project with no false positives. |
 | **v0.2** ✅ | mypy backend, type facts, type judgments, all T rules (IMM003–006, MOD001, SUM001–003, DI001–003, EFF004, PAR002), mypy errors reported through `strictpy`, SARIF. The fact cache was dropped: mypy's cache is fast enough (§5.6). | Runs clean on strictpy itself, with types, in under a second. |
-| **v0.3** | Call graph, purity inference, stdlib allowlist, all G rules, reason chains, diff mode with SUP004. | EFF002 runs on a real project with readable chains and a small project allowlist. |
+| **v0.3** ✅ | Call graph, three-valued purity inference, stdlib allowlist plus `pure_functions`, G rules (EFF002, MOD003 graph part, PAR001), reason chains, diff mode with SUP004. | strictpy itself: 199 of 204 core functions proven pure, no EFF002 findings, under a second. |
 
 v0.1 is useful on its own and comes first. It catches the patterns that cause the most damage (mutable globals, import-time effects, swallowed errors, async in core, mocks in core tests) with no type analysis.
 
