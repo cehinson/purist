@@ -6,6 +6,7 @@ Shell: reads files and parses untyped TOML into the frozen `Config`.
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final
 
 from strictpy.config.model import Config, ConfigError, ConfigResult
@@ -25,7 +26,8 @@ _LIST_KEYS: Final = frozenset(
     }
 )
 _STRING_KEYS: Final = frozenset({"baseline"})
-_KNOWN_KEYS: Final = _LIST_KEYS | _STRING_KEYS
+_INTEGER_KEYS: Final = frozenset({"suppression_budget"})
+_KNOWN_KEYS: Final = _LIST_KEYS | _STRING_KEYS | _INTEGER_KEYS
 
 
 def find_pyproject(start: Path) -> Path | None:
@@ -57,52 +59,43 @@ def parse_config(raw: Mapping[str, object]) -> ConfigResult:
     unknown = sorted(set(raw) - _KNOWN_KEYS)
     if unknown:
         return ConfigError(f"unknown key(s) in [tool.strictpy]: {', '.join(unknown)}")
-    core = _strings(raw, "core", ())
-    if isinstance(core, ConfigError):
-        return core
-    kernel = _strings(raw, "kernel", ())
-    if isinstance(kernel, ConfigError):
-        return kernel
-    core_tests = _strings(raw, "core_tests", ())
-    if isinstance(core_tests, ConfigError):
-        return core_tests
-    tests = _strings(raw, "tests", ("tests",))
-    if isinstance(tests, ConfigError):
-        return tests
-    immutable_types = _strings(raw, "immutable_types", ())
-    if isinstance(immutable_types, ConfigError):
-        return immutable_types
-    pure_functions = _strings(raw, "pure_functions", ())
-    if isinstance(pure_functions, ConfigError):
-        return pure_functions
-    source_roots = _strings(raw, "source_roots", ("src", "."))
-    if isinstance(source_roots, ConfigError):
-        return source_roots
-    exclude = _strings(raw, "exclude", ())
-    if isinstance(exclude, ConfigError):
-        return exclude
-    disable = _strings(raw, "disable", ())
-    if isinstance(disable, ConfigError):
-        return disable
-    root = _strings(raw, "composition_root", ())
-    if isinstance(root, ConfigError):
-        return root
+    lists = _list_values(raw)
+    if isinstance(lists, ConfigError):
+        return lists
     baseline = _optional_string(raw, "baseline")
     if isinstance(baseline, ConfigError):
         return baseline
+    budget = _count(raw, "suppression_budget")
+    if isinstance(budget, ConfigError):
+        return budget
     return Config(
-        core=core,
-        kernel=kernel,
-        composition_root=root,
-        core_tests=core_tests,
-        tests=tests,
-        immutable_types=frozenset(immutable_types),
-        pure_functions=pure_functions,
-        source_roots=source_roots,
-        exclude=exclude,
+        core=lists["core"],
+        kernel=lists["kernel"],
+        composition_root=lists["composition_root"],
+        core_tests=lists["core_tests"],
+        tests=lists["tests"],
+        immutable_types=frozenset(lists["immutable_types"]),
+        pure_functions=lists["pure_functions"],
+        source_roots=lists["source_roots"],
+        exclude=lists["exclude"],
         baseline=baseline,
-        disable=frozenset(disable),
+        suppression_budget=budget,
+        disable=frozenset(lists["disable"]),
     )
+
+
+_LIST_DEFAULTS: Final = MappingProxyType({"tests": ("tests",), "source_roots": ("src", ".")})
+
+
+def _list_values(raw: Mapping[str, object]) -> dict[str, tuple[str, ...]] | ConfigError:
+    """Every list-valued key, with its default when absent."""
+    values: dict[str, tuple[str, ...]] = {}
+    for key in sorted(_LIST_KEYS):
+        value = _strings(raw, key, _LIST_DEFAULTS.get(key, ()))
+        if isinstance(value, ConfigError):
+            return value
+        values[key] = value
+    return values
 
 
 def _strings(
@@ -118,6 +111,13 @@ def _strings(
         if len(items) == len(value):
             return items
     return ConfigError(f"`{key}` must be a string or a list of strings")
+
+
+def _count(raw: Mapping[str, object], key: str) -> int | ConfigError:
+    value = raw.get(key, 0)
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return ConfigError(f"`{key}` must be a whole number, 0 or more")
 
 
 def _optional_string(raw: Mapping[str, object], key: str) -> str | ConfigError | None:

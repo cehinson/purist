@@ -15,7 +15,8 @@ from strictpy.config.model import Config, ConfigError, zone_of
 from strictpy.io.allowlist_file import load_allowlist
 from strictpy.io.baseline_file import BaselineError, read_baseline, write_baseline
 from strictpy.io.files import discover, load_sources
-from strictpy.model.diagnostics import Diagnostic
+from strictpy.io.git import GitError, changed_lines
+from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.output.formats import (
     Format,
     render_json,
@@ -27,6 +28,8 @@ from strictpy.output.formats import (
 )
 from strictpy.semantic.facts import TypeFacts
 from strictpy.suppress.baseline import fingerprints, new_violations, shrink
+from strictpy.suppress.comments import parse_suppressions
+from strictpy.suppress.diff import new_suppressions, only_changed
 
 EXIT_CLEAN: Final = 0
 EXIT_VIOLATIONS: Final = 1
@@ -121,6 +124,18 @@ def _check(  # noqa: PLR0913
         else new_violations(with_line_text(diagnostics, sources), baseline)
     )
     hidden = len(diagnostics) - len(shown)
+    if args.diff is not None:
+        changed = changed_lines(root, args.diff)
+        if isinstance(changed, GitError):
+            sys.stderr.write(f"strictpy: --diff {args.diff}: {changed.message}\n")
+            return EXIT_ERROR
+        suppressions = tuple(
+            s
+            for source in sources
+            for s in parse_suppressions(source.text, source.path).suppressions
+        )
+        added = new_suppressions(suppressions, changed, config.suppression_budget)
+        shown = tuple(sorted((*only_changed(shown, changed), *added), key=sort_key))
     output_format = Format(args.format)
     match output_format:
         case Format.TEXT:
@@ -212,6 +227,7 @@ examples:
   strictpy check --format sarif        SARIF 2.1.0, for GitHub code scanning
   strictpy check --format hook FILE    agent hooks: problems on stderr, exit 2
   strictpy check --no-baseline         include problems recorded in the baseline
+  strictpy check --diff origin/main    only lines this branch changed; no new suppressions
 """
 BASELINE_EXAMPLES: Final = """\
 examples:
@@ -252,6 +268,12 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("--fast", action="store_true", help="syntax rules only; skip mypy")
     check.add_argument(
         "--no-baseline", action="store_true", help="also report problems in the baseline"
+    )
+    check.add_argument(
+        "--diff",
+        metavar="REF",
+        help="only report problems on lines changed since REF (e.g. origin/main), "
+        "and new suppressions (SUP004)",
     )
 
     baseline = commands.add_parser(

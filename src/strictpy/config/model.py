@@ -38,6 +38,8 @@ class Config:
     source_roots: tuple[str, ...] = ("src", ".")
     exclude: tuple[str, ...] = ()
     baseline: str | None = None
+    suppression_budget: int = 0
+    """Suppressions a change may add before `--diff` reports SUP004."""
     disable: frozenset[str] = frozenset()
 
     @property
