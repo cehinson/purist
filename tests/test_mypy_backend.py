@@ -17,6 +17,7 @@ from strictpy.semantic.facts import (
     TypeFacts,
     TypeObjT,
     UnionT,
+    UnknownT,
 )
 
 SOURCE = textwrap.dedent(
@@ -156,6 +157,24 @@ class MypyBackendTest(unittest.TestCase):
         lines = {key[0] for key in module.expressions}
         self.assertNotIn(2, lines)  # mypy's columns are unreliable on this line
         self.assertIn("builtins.str.lower", module.definitions.values())
+
+    def test_analyze_recursive_alias_terminates(self) -> None:
+        source = (
+            "type Json = dict[str, Json] | list[Json] | str | int | None\n"
+            "def size(value: Json) -> int:\n"
+            "    return len(str(value))\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "rec.py").write_text(source, encoding="utf-8")
+            facts = MypyBackend().analyze((root / "rec.py",), root)
+        signature = facts.modules["rec"].functions[(2, "size")]
+        param = signature.params[0].type
+        assert isinstance(param, UnionT)
+        self.assertEqual(
+            param.members[0],
+            NamedT("builtins.dict", (NamedT("builtins.str"), UnknownT("recursive alias rec.Json"))),
+        )
 
     def test_analyze_callables_lower_to_callable(self) -> None:
         expressions = self.facts.modules["sample"].expressions
