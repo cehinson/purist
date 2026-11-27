@@ -23,6 +23,13 @@ class SemanticView:
         key = (expr.lineno, expr.col_offset, expr.end_lineno, expr.end_col_offset)
         return self.types.expressions.get(key)
 
+    def definition_of(self, expr: ast.expr) -> str | None:
+        """Full name of the function an expression refers to (`len`, `obj.method`, ...)."""
+        if expr.end_lineno is None or expr.end_col_offset is None:
+            return None
+        key = (expr.lineno, expr.col_offset, expr.end_lineno, expr.end_col_offset)
+        return self.types.definitions.get(key)
+
     def signature(self, func: ast.FunctionDef | ast.AsyncFunctionDef) -> Signature | None:
         """The checked signature of a function definition."""
         return self.types.functions.get((func.lineno, func.name))

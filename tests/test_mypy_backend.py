@@ -136,6 +136,12 @@ class MypyBackendTest(unittest.TestCase):
         self.assertEqual(errors[0].span.path, "sample.py")
         self.assertIn("return-value", errors[0].what)
 
+    def test_analyze_records_function_definitions_by_span(self) -> None:
+        definitions = self.facts.modules["sample"].definitions
+        names = frozenset(definitions.values())
+        self.assertIn("sample.Repo.get", names)
+        self.assertNotIn("sample.Service", names)
+
     def test_analyze_callables_lower_to_callable(self) -> None:
         expressions = self.facts.modules["sample"].expressions
         self.assertIn(CallableT(), expressions.values())
