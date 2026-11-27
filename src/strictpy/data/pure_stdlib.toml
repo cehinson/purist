@@ -27,7 +27,8 @@ pure = [
     "builtins.list.*", "builtins.dict.*", "builtins.set.*", "builtins.bytearray.*",
     "builtins.BaseException.*",
 
-    # Pure modules
+    # Pure modules (and their C implementations)
+    "_hashlib.*", "_operator.*", "_collections.*", "_functools.*",
     "abc.*", "ast.*", "base64.*", "binascii.*", "bisect.*", "cmath.*", "collections.*",
     "copy.copy", "copy.deepcopy", "dataclasses.*", "decimal.*", "difflib.*", "enum.*",
     "fractions.*", "functools.*", "hashlib.*", "heapq.*", "hmac.*", "html.escape",

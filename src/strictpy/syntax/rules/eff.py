@@ -6,7 +6,10 @@ from typing import Final
 from strictpy.config.model import PURE_ZONES, Zone
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
+from strictpy.semantic.purity import Impure
+from strictpy.syntax.callgraph import call_site, local_names
 from strictpy.syntax.context import FileContext
+from strictpy.syntax.effects import EFFECTFUL_CALLS, caller_owned, parameter_mutation
 from strictpy.syntax.engine import SyntaxRule
 from strictpy.syntax.flow import Finding, State, Tracker, analyze
 from strictpy.syntax.patterns import (
@@ -15,43 +18,6 @@ from strictpy.syntax.patterns import (
     is_fresh_mutable,
     parameters,
     root_names,
-)
-
-EFFECTFUL_CALLS: Final = frozenset(
-    {
-        "builtins.__import__",
-        "builtins.breakpoint",
-        "builtins.delattr",
-        "builtins.eval",
-        "builtins.exec",
-        "builtins.exit",
-        "builtins.globals",
-        "builtins.input",
-        "builtins.open",
-        "builtins.print",
-        "builtins.quit",
-        "builtins.setattr",
-        "datetime.date.today",
-        "datetime.datetime.now",
-        "datetime.datetime.today",
-        "datetime.datetime.utcnow",
-        "gc.collect",
-        "importlib.import_module",
-        "json.dump",
-        "json.load",
-        "marshal.dump",
-        "marshal.load",
-        "pathlib.Path.cwd",
-        "pathlib.Path.home",
-        "pickle.dump",
-        "pickle.load",
-        "tomllib.load",
-        "uuid.uuid1",
-        "uuid.uuid4",
-        "warnings.filterwarnings",
-        "warnings.simplefilter",
-        "warnings.warn",
-    }
 )
 
 MUTABLE_ANNOTATIONS: Final = frozenset(
@@ -223,33 +189,6 @@ def _check_alias(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
             return ()
 
 
-MUTATING_METHODS: Final = frozenset(
-    {
-        "add",
-        "append",
-        "appendleft",
-        "clear",
-        "difference_update",
-        "discard",
-        "extend",
-        "extendleft",
-        "fill",
-        "insert",
-        "intersection_update",
-        "pop",
-        "popitem",
-        "popleft",
-        "remove",
-        "resize",
-        "reverse",
-        "rotate",
-        "setdefault",
-        "sort",
-        "symmetric_difference_update",
-        "update",
-    }
-)
-
 EFF004: Final = RuleMeta(
     id="EFF004",
     title="Do not mutate parameters",
@@ -258,50 +197,6 @@ EFF004: Final = RuleMeta(
     why="callers don't expect the data they pass in to change.",
     fix="build and return a new value instead (e.g. `sorted(xs)`, `dataclasses.replace`).",
 )
-
-
-def caller_owned(func: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext) -> frozenset[str]:
-    """Parameters that still refer to the caller's data: never rebound, not the receiver."""
-    names = [param.arg for param in parameters(func)]
-    if ctx.is_method(func) and names:
-        names = names[1:]
-    rebound = frozenset(
-        node.id
-        for node in ast.walk(func)
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del)
-    )
-    return frozenset(names) - rebound
-
-
-def parameter_mutation(node: ast.AST, owned: frozenset[str], ctx: FileContext) -> str | None:
-    match node:
-        case ast.Assign(targets=targets) | ast.Delete(targets=targets):
-            hits = tuple(t for t in targets if _root(t) & owned and not isinstance(t, ast.Name))
-            return f"assigns to `{ast.unparse(hits[0])}`" if hits else None
-        case ast.AugAssign(target=target) | ast.AnnAssign(target=target) if _root(
-            target
-        ) & owned and not isinstance(target, ast.Name):
-            return f"assigns to `{ast.unparse(target)}`"
-        case ast.Call(func=ast.Attribute(value=receiver, attr=method)) if (
-            method in MUTATING_METHODS and root_names(receiver) & owned
-        ):
-            receiver_type = None if ctx.semantic is None else ctx.semantic.type_of(receiver)
-            judge = None if ctx.semantic is None else ctx.semantic.judge
-            if receiver_type is None or judge is None:
-                return None
-            if not judge.is_mutable_container(receiver_type):
-                return None
-            return f"calls `{ast.unparse(receiver)}.{method}()`"
-        case _:
-            return None
-
-
-def _root(target: ast.expr) -> frozenset[str]:
-    match target:
-        case ast.Attribute(value=value) | ast.Subscript(value=value):
-            return root_names(value)
-        case _:
-            return frozenset()
 
 
 def _check_parameter_mutation(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
@@ -317,9 +212,51 @@ def _check_parameter_mutation(node: ast.AST, ctx: FileContext) -> tuple[Diagnost
     )
 
 
+EFF002: Final = RuleMeta(
+    id="EFF002",
+    title="Call only pure functions",
+    zones=PURE_ZONES,
+    level=Level.GRAPH,
+    why="a function that calls an impure function is impure itself.",
+    fix="move the effect to the shell and pass its result in; if the callee really is "
+    "pure, add it to `pure_functions` in [tool.strictpy].",
+)
+
+
+def _check_impure_calls(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+    view = ctx.semantic
+    purity = None if view is None else view.purity
+    if view is None or purity is None or not isinstance(node, ast.Call):
+        return ()
+    if ctx.qualified_name(node.func) in EFFECTFUL_CALLS:
+        return ()  # reported by EFF001
+    function = ctx.enclosing_function(node)
+    if function is None:
+        return ()
+    outermost = _outermost_function(function, ctx)
+    site = call_site(node, local_names(outermost), ctx, view)
+    if site is None or site.callee in purity.pure_zone_functions:
+        return ()  # a core/kernel callee's own effects are reported inside it
+    if not isinstance(purity.of_call(site), Impure):
+        return ()
+    what = f"`{site.shown}(...)` is impure: {purity.explain(site)}"
+    return (ctx.diagnostic(EFF002, node, what),)
+
+
+def _outermost_function(
+    func: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext
+) -> ast.FunctionDef | ast.AsyncFunctionDef:
+    outer = func
+    for ancestor in ctx.ancestors(func):
+        if isinstance(ancestor, ast.FunctionDef | ast.AsyncFunctionDef):
+            outer = ancestor
+    return outer
+
+
 _FUNCTIONS: Final = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 RULES: Final = (
+    SyntaxRule(meta=EFF002, node_types=(ast.Call,), check=_check_impure_calls),
     SyntaxRule(meta=EFF001, node_types=(ast.Call,), check=_check_effectful_call),
     SyntaxRule(meta=EFF003, node_types=(ast.Global, ast.Nonlocal), check=_check_global),
     SyntaxRule(meta=EFF004, node_types=_FUNCTIONS, check=_check_parameter_mutation),

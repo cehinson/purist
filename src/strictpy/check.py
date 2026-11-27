@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import final
 
 from strictpy.catalog import KNOWN_IDS
-from strictpy.config.model import Config, zone_of
+from strictpy.config.model import PURE_ZONES, Config, zone_of
 from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
 from strictpy.semantic.facts import TypeFacts
@@ -67,14 +67,12 @@ def check_sources(
         )
         for source, ctx in contexts
     )
+    graph = tuple((ctx.zone, node) for _, ctx in typed for node in function_nodes(ctx))
     purity = PurityTable(
-        verdicts=infer_purity(
-            (node for _, ctx in typed for node in function_nodes(ctx)),
-            allowlist,
-            judge.first_party,
-        ),
+        verdicts=infer_purity((node for _, node in graph), allowlist, judge.first_party),
         allowlist=allowlist,
         first_party=judge.first_party,
+        pure_zone_functions=frozenset(node.fullname for zone, node in graph if zone in PURE_ZONES),
     )
     found = tuple(
         diagnostic

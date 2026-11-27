@@ -111,6 +111,8 @@ class PurityTable:
     verdicts: MappingProxyType[str, Verdict]
     allowlist: Allowlist
     first_party: frozenset[str]
+    pure_zone_functions: frozenset[str] = frozenset()
+    """Functions in core and kernel. Their own effects are reported where they happen."""
 
     def of_call(self, site: CallSite) -> Verdict:
         """The verdict for one call site."""

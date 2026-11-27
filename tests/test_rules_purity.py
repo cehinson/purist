@@ -1,0 +1,135 @@
+import unittest
+
+from strictpy.config.model import Config, Zone
+from strictpy.syntax.rules import eff, mod, par
+from tests.support import DEFAULT_CONFIG, RuleTestCase, run_typed
+
+EFF002_RULES = tuple(rule for rule in eff.RULES if rule.meta.id == "EFF002")
+MOD003_RULES = tuple(rule for rule in mod.RULES if rule.meta.id == "MOD003")
+PAR001_RULES = tuple(rule for rule in par.RULES if rule.meta.id == "PAR001")
+
+
+class Eff002Test(RuleTestCase):
+    rules = EFF002_RULES
+
+    def test_eff002_only_calls_leaving_core_reported(self) -> None:
+        self.assertEqual(
+            self._found(
+                """
+                import json
+                import shelve
+                from dataclasses import dataclass
+                from typing import Callable
+
+                @dataclass(frozen=True)
+                class Order:
+                    total: int
+
+                def log(order: Order) -> None:
+                    print(order)  # EFF001's job, at the effect itself
+
+                def discount(order: Order) -> int:
+                    log(order)  # core callee: its effect is reported inside it
+                    return order.total
+
+                def encode(order: Order) -> str:
+                    return json.dumps({"total": order.total, "n": len(tuple(zip((1,), (2,))))})
+
+                def apply(fn: Callable[[int], int], order: Order) -> int:
+                    return fn(order.total)
+
+                def stored(key: str) -> object:
+                    return shelve.open(key)
+                """
+            ),
+            (
+                (
+                    "EFF002",
+                    "`shelve.open(...)` is impure: "
+                    "calls `shelve.open`, which is not known to be pure",
+                ),
+            ),
+        )
+
+    def test_eff002_library_calls_not_on_allowlist_reported(self) -> None:
+        found = self._found(
+            """
+            import shelve
+
+            def read(key: str) -> int:
+                return len(key) + len(shelve.__name__) + shelve.open(key).__len__()
+            """
+        )
+        self.assertIn("EFF002", [rule for rule, _ in found])
+
+    def test_eff002_project_allowlist_accepts_listed_functions(self) -> None:
+        config = Config(
+            core=("app.domain",),
+            composition_root=("app.main",),
+            pure_functions=("shelve.open",),
+        )
+        found = self._found(
+            "import shelve\n\ndef read(key: str) -> object:\n    return shelve.open(key)\n",
+            config=config,
+        )
+        self.assertEqual(found, ())
+
+    def _found(self, source: str, config: Config | None = None) -> tuple[tuple[str, str], ...]:
+        diagnostics = run_typed(source, self.rules, config=config or DEFAULT_CONFIG)
+        return tuple((d.rule_id, d.what) for d in diagnostics)
+
+
+class Mod003GraphTest(RuleTestCase):
+    rules = MOD003_RULES
+
+    def test_mod003_impure_initializers_reported(self) -> None:
+        self.assertEqual(
+            self._lines(
+                """
+                import logging
+                import re
+                from typing import Final
+
+                def load() -> dict[str, str]:
+                    with open("settings.ini") as handle:
+                        return {"raw": handle.read()}
+
+                SETTINGS: Final = load()
+                PATTERN: Final = re.compile("x+")
+                logger: Final = logging.getLogger(__name__)
+                """
+            ),
+            (10,),
+        )
+
+    def _lines(self, source: str) -> tuple[int, ...]:
+        return tuple(d.span.line for d in run_typed(source, self.rules, zone=Zone.SHELL))
+
+
+class Par001Test(RuleTestCase):
+    rules = PAR001_RULES
+
+    def test_par001_impure_worker_functions_reported(self) -> None:
+        self.assert_typed_marks(
+            """
+            import threading
+            from concurrent.futures import ThreadPoolExecutor
+
+            def score(row: int) -> int:
+                return row * 2
+
+            def save(row: int) -> None:
+                print(row)
+
+            def run(rows: tuple[int, ...]) -> None:
+                with ThreadPoolExecutor() as pool:
+                    pool.map(score, rows)
+                    pool.submit(save, 1)  # E: PAR001
+                threading.Thread(target=save, args=(1,)).start()  # E: PAR001
+            """,
+            zone=Zone.SHELL,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
