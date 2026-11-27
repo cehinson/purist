@@ -6,6 +6,7 @@ from typing import final
 
 from strictpy.semantic.facts import ClassFacts, ModuleTypes, Signature, TypeRef, Variable
 from strictpy.semantic.properties import TypeJudge
+from strictpy.semantic.purity import PurityTable
 
 
 @final
@@ -15,6 +16,8 @@ class SemanticView:
 
     types: ModuleTypes
     judge: TypeJudge
+    purity: PurityTable | None = None
+    """Purity verdicts for the project, once the call graph has been inferred."""
 
     def type_of(self, expr: ast.expr) -> TypeRef | None:
         """The checker's type for an expression, if it has one."""

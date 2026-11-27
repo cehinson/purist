@@ -10,11 +10,14 @@ from typing import final
 from strictpy.catalog import KNOWN_IDS
 from strictpy.config.model import Config, zone_of
 from strictpy.model.diagnostics import Diagnostic, sort_key
+from strictpy.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
 from strictpy.semantic.facts import TypeFacts
 from strictpy.semantic.properties import TypeJudge
+from strictpy.semantic.purity import PurityTable, infer_purity
 from strictpy.semantic.view import SemanticView
 from strictpy.suppress.baseline import Located
 from strictpy.suppress.comments import apply_suppressions, parse_suppressions
+from strictpy.syntax.callgraph import function_nodes
 from strictpy.syntax.classes import class_entries
 from strictpy.syntax.context import FileContext, build_context
 from strictpy.syntax.engine import SyntaxRule, parse_source, run_syntax_rules
@@ -41,10 +44,12 @@ def check_sources(
     config: Config,
     facts: TypeFacts | None = None,
     rules: tuple[SyntaxRule, ...] = ALL_RULES,
+    allowlist: Allowlist = EMPTY_ALLOWLIST,
 ) -> tuple[Diagnostic, ...]:
     """All diagnostics for the given files, after suppressions.
 
-    Without `facts`, only syntax-level rules run.
+    Without `facts`, only syntax-level rules run. With them, the call graph of all typed
+    files is built first, so purity rules see every function being checked.
     """
     parsed = tuple((source, parse_source(source.text, source.path)) for source in sources)
     failures = tuple(result for _, result in parsed if isinstance(result, Diagnostic))
@@ -54,15 +59,28 @@ def check_sources(
         if isinstance(tree, ast.Module)
     )
     index = build_index(entry for _, ctx in contexts for entry in class_entries(ctx))
-    judge = _judge(sources, config, facts)
+    judge = type_judge(sources, config, facts)
+    typed = tuple(
+        (
+            source,
+            dataclasses.replace(ctx, index=index, semantic=semantic_view(ctx.module, facts, judge)),
+        )
+        for source, ctx in contexts
+    )
+    purity = PurityTable(
+        verdicts=infer_purity(
+            (node for _, ctx in typed for node in function_nodes(ctx)),
+            allowlist,
+            judge.first_party,
+        ),
+        allowlist=allowlist,
+        first_party=judge.first_party,
+    )
     found = tuple(
         diagnostic
-        for source, ctx in contexts
+        for source, ctx in typed
         for diagnostic in apply_suppressions(
-            run_syntax_rules(
-                dataclasses.replace(ctx, index=index, semantic=_view(ctx.module, facts, judge)),
-                rules,
-            ),
+            run_syntax_rules(_with_purity(ctx, purity), rules),
             parse_suppressions(source.text, source.path),
             KNOWN_IDS,
         )
@@ -87,7 +105,7 @@ def _line(lines: Sequence[str], number: int) -> str:
     return lines[number - 1] if 0 < number <= len(lines) else ""
 
 
-def _judge(sources: tuple[Source, ...], config: Config, facts: TypeFacts | None) -> TypeJudge:
+def type_judge(sources: tuple[Source, ...], config: Config, facts: TypeFacts | None) -> TypeJudge:
     first_party = config.first_party | frozenset(
         source.module.split(".", maxsplit=1)[0] for source in sources
     )
@@ -95,7 +113,13 @@ def _judge(sources: tuple[Source, ...], config: Config, facts: TypeFacts | None)
     return TypeJudge(classes, extra_immutable=config.immutable_types, first_party=first_party)
 
 
-def _view(module: str, facts: TypeFacts | None, judge: TypeJudge) -> SemanticView | None:
+def _with_purity(ctx: FileContext, purity: PurityTable) -> FileContext:
+    if ctx.semantic is None:
+        return ctx
+    return dataclasses.replace(ctx, semantic=dataclasses.replace(ctx.semantic, purity=purity))
+
+
+def semantic_view(module: str, facts: TypeFacts | None, judge: TypeJudge) -> SemanticView | None:
     types = None if facts is None else facts.modules.get(module)
     return None if types is None else SemanticView(types, judge)
 
