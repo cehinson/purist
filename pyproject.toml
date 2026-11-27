@@ -34,7 +34,10 @@ immutable_types = ["ast.AST"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-extend-exclude = ["docs"]   # illustrative snippets, aligned for reading
+extend-exclude = [
+    "docs",           # illustrative snippets, aligned for reading
+    "tests/corpus",   # crash corpus: breaks the rules on purpose
+]
 
 [tool.ruff.lint]
 select = [
@@ -85,6 +88,7 @@ enable_error_code = [
     "explicit-override",
 ]
 files = ["src", "tests"]
+exclude = ["^tests/corpus/"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
