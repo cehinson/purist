@@ -1,0 +1,87 @@
+import json
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from typing import override
+
+PYPROJECT = """
+[tool.strictpy]
+core = ["app.domain"]
+composition_root = "app.main"
+baseline = ".strictpy-baseline.json"
+"""
+
+CORE = """
+from typing import Final
+
+LIMIT: Final = 3
+
+def total(xs):
+    print(xs)
+    return sum(xs)
+"""
+
+
+def run(project: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "strictpy", *args],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+class CliTest(unittest.TestCase):
+    @override
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.project = Path(self.directory.name)
+        (self.project / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
+        package = self.project / "src" / "app" / "domain"
+        package.mkdir(parents=True)
+        (self.project / "src" / "app" / "__init__.py").write_text("", encoding="utf-8")
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "pricing.py").write_text(textwrap.dedent(CORE), encoding="utf-8")
+
+    @override
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def test_check_reports_and_fails(self) -> None:
+        result = run(self.project, "check")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("src/app/domain/pricing.py:7:5  EFF001", result.stdout)
+        self.assertIn("Found 1 problem.", result.stdout)
+
+    def test_json_format(self) -> None:
+        result = run(self.project, "check", "--format", "json")
+        items = json.loads(result.stdout)
+        self.assertEqual([item["rule"] for item in items], ["EFF001"])
+
+    def test_hook_format_exits_2_on_stderr(self) -> None:
+        result = run(self.project, "check", "--format", "hook")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("EFF001", result.stderr)
+
+    def test_baseline_hides_known_problems(self) -> None:
+        self.assertEqual(run(self.project, "baseline").returncode, 0)
+        result = run(self.project, "check")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("1 more in the baseline", result.stdout)
+        self.assertEqual(run(self.project, "check", "--no-baseline").returncode, 1)
+
+    def test_zones_and_explain(self) -> None:
+        zones = run(self.project, "zones").stdout
+        self.assertIn("core    app.domain.pricing", zones)
+        self.assertIn("shell   app", zones)
+        self.assertIn("EFF001", run(self.project, "explain", "eff001").stdout)
+        self.assertEqual(run(self.project, "explain", "NOPE1").returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
