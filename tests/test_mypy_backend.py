@@ -173,8 +173,22 @@ class MypyBackendTest(unittest.TestCase):
         assert isinstance(param, UnionT)
         self.assertEqual(
             param.members[0],
-            NamedT("builtins.dict", (NamedT("builtins.str"), UnknownT("recursive alias rec.Json"))),
+            NamedT("builtins.dict", (NamedT("builtins.str"), UnknownT("Json"))),
         )
+        self.assertEqual(param.alias, "Json")  # messages say `Json`, not its expansion
+
+    def test_analyze_anonymous_typed_dict_lowers_to_dict(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pyproject.toml").write_text(
+                '[tool.mypy]\nenable_incomplete_feature = ["InlineTypedDict"]\n', encoding="utf-8"
+            )
+            (root / "inline.py").write_text(
+                "def f(x: {'a': int}) -> None:\n    pass\n", encoding="utf-8"
+            )
+            facts = MypyBackend().analyze((root / "inline.py",), root)
+        signature = facts.modules["inline"].functions[(1, "f")]
+        self.assertEqual(signature.params[0].type, NamedT("builtins.dict"))
 
     def test_analyze_callables_lower_to_callable(self) -> None:
         expressions = self.facts.modules["sample"].expressions

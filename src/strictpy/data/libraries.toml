@@ -29,6 +29,8 @@ immutable = [
     "hypothesis.strategies._internal.strategies.SearchStrategy",
     "hypothesis._settings.settings",
     "pydantic.type_adapter.TypeAdapter",
+    "pydantic.config.ConfigDict",  # a TypedDict, but pydantic copies it when it builds the
+                                   # model, so a shared `STRICT = ConfigDict(...)` is a constant
 ]
 
 # Context managers with close() that need no `with` (RES001): their resources are

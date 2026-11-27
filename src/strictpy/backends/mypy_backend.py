@@ -7,6 +7,7 @@ mypy is compiled with mypyc, so its visitor classes can't be subclassed here. Ex
 come from `get_subexpressions`, and definitions from a small walk over statements.
 """
 
+import dataclasses
 import re
 from collections.abc import Mapping
 from pathlib import Path
@@ -203,17 +204,33 @@ class _Lowering:
         )
 
     def type(self, t: Type) -> TypeRef:
-        """Lower a type, stopping at the second visit of a recursive alias (e.g. JSON)."""
-        if not isinstance(t, TypeAliasType) or not t.is_recursive or t.alias is None:
+        """Lower a type, keeping alias names for messages and stopping at the second visit of
+        a recursive alias (e.g. JSON)."""
+        if not isinstance(t, TypeAliasType) or t.alias is None:
             return self._proper(t)
         name = t.alias.fullname
+        short = name.rsplit(".", 1)[-1]
         if name in self._aliases:
-            return UnknownT(f"recursive alias {name}")
+            return UnknownT(short)  # the recursive reference inside the alias
         self._aliases.add(name)
         try:
-            return self._proper(t)
+            lowered = self._proper(t)
         finally:
             self._aliases.discard(name)
+        match lowered:
+            case NamedT() | UnionT():
+                return dataclasses.replace(lowered, alias=short)
+            case (
+                TupleT()
+                | LiteralT()
+                | CallableT()
+                | TypeObjT()
+                | NoneT()
+                | TypeVarT()
+                | AnyT()
+                | UnknownT()
+            ):
+                return lowered  # spelled out in messages; their parts keep alias names
 
     def _proper(self, t: Type) -> TypeRef:  # noqa: PLR0912 (one case per mypy type)
         proper = get_proper_type(t)
@@ -251,6 +268,9 @@ class _Lowering:
                 return TypeVarT(name)
             case AnyType():
                 return AnyT()
+            case TypedDictType(fallback=Instance(type=info)) if info.typeddict_type is not None:
+                self.record(info)
+                return NamedT(info.fullname)  # a named TypedDict keeps its name
             case TypedDictType():
                 return NamedT("builtins.dict")
             case UninhabitedType():
@@ -310,6 +330,7 @@ class _Lowering:
             class_attributes=class_attributes,
             is_model=pydantic is not None,
             config_ref=config_ref,
+            is_typed_dict=info.typeddict_type is not None,
             methods=frozenset(
                 key
                 for base in info.mro

@@ -253,11 +253,14 @@ class TypeJudge:
                 return False
 
     def is_mutable_container(self, t: TypeRef) -> bool:
-        """A builtin or stdlib container that can be changed in place."""
+        """A builtin or stdlib container that can be changed in place, or a `TypedDict`."""
         match t:
             case NamedT(fullname=name):
-                return name in MUTABLE_CONTAINERS or any(
-                    base in MUTABLE_CONTAINERS for base in self._mro(name)
+                facts = self.classes.get(name)
+                return (
+                    name in MUTABLE_CONTAINERS
+                    or any(base in MUTABLE_CONTAINERS for base in self._mro(name))
+                    or (facts is not None and facts.is_typed_dict)
                 )
             case (
                 TupleT()
@@ -290,7 +293,12 @@ class TypeJudge:
                 return False
 
     def describe(self, t: TypeRef) -> str:
-        """A short, readable form of a type for messages."""
+        """A short, readable form of a type for messages, using alias names where written."""
+        if isinstance(t, NamedT | UnionT) and t.alias is not None:
+            return t.alias
+        return self._spell_out(t)
+
+    def _spell_out(self, t: TypeRef) -> str:
         match t:
             case NamedT(fullname=name, args=()):
                 return _short(name)

@@ -344,4 +344,5 @@ def test_backend_pydantic_models_and_typeddicts() -> None:
     assert named.is_model and named.config_ref == "models.SHARED"
     assert [f.name for f in named.fields] == ["tags"]
     signature = next(iter(facts.modules["models"].functions.values()))
-    assert signature.params[0].type == NamedT("builtins.dict")
+    assert signature.params[0].type == NamedT("models.Movie")  # a TypedDict keeps its name
+    assert facts.classes["models.Movie"].is_typed_dict

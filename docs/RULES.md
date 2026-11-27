@@ -7,7 +7,7 @@ The design behind the rules is in [DESIGN.md](DESIGN.md).
 
 **Tests:** files under the `tests` setting (default `["tests"]`) are checked too. Rules marked **not in tests** are about object design that test code breaks for good reasons: fakes keep state, test doubles subclass real classes, tests wire concrete objects and read their own settings, and concurrency tests run effects on threads on purpose. A test suite's `conftest.py` is its composition root.
 
-**Findings must be provable.** `Any`, and types strictpy can't read, never count as mutable. When a type is mutable because of something inside it, the message names that part: `` `Interval.credits` has type `Mapping[Flow, int]`, which is read-only, but not immutable ``.
+**Findings must be provable.** `Any`, and types strictpy can't read, never count as mutable. When a type is mutable because of something inside it, the message names that part: `` `Interval.credits` has type `Mapping[Flow, int]`, which is read-only, but not immutable ``. Types are shown the way you wrote them: `dict[str, JsonValue]`, not the alias's expansion. A `TypedDict` keeps its name and counts as a mutable `dict`.
 
 ## Contents
 
