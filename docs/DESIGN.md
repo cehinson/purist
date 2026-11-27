@@ -672,7 +672,7 @@ The configuration surface is deliberately small:
 [tool.strictpy]
 core             = ["myapp.domain"]
 kernel           = ["myapp.numerics"]
-composition_root = "myapp.main"
+composition_root = ["myapp.main", "myapp.__main__"]   # entry points
 core_tests       = ["tests/domain"]
 
 pure_allowlist   = "strictpy-pure.toml"

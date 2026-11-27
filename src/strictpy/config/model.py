@@ -26,7 +26,8 @@ class Config:
 
     core: tuple[str, ...] = ()
     kernel: tuple[str, ...] = ()
-    composition_root: str | None = None
+    composition_root: tuple[str, ...] = ()
+    """Entry-point modules: the wiring module, plus e.g. `__main__`."""
     core_tests: tuple[str, ...] = ()
     source_roots: tuple[str, ...] = ("src", ".")
     exclude: tuple[str, ...] = ()
@@ -36,13 +37,8 @@ class Config:
     @property
     def first_party(self) -> frozenset[str]:
         """Top-level package names that belong to the project, taken from the zone prefixes."""
-        prefixes = (*self.core, *self.kernel, *self.root_prefixes)
+        prefixes = (*self.core, *self.kernel, *self.composition_root)
         return frozenset(prefix.split(".")[0] for prefix in prefixes)
-
-    @property
-    def root_prefixes(self) -> tuple[str, ...]:
-        """The composition root as a prefix tuple (empty if not configured)."""
-        return () if self.composition_root is None else (self.composition_root,)
 
 
 @final
@@ -66,7 +62,7 @@ def zone_of(module: str, config: Config) -> Zone:
     candidates = (
         *((prefix, Zone.CORE) for prefix in config.core),
         *((prefix, Zone.KERNEL) for prefix in config.kernel),
-        *((prefix, Zone.ROOT) for prefix in config.root_prefixes),
+        *((prefix, Zone.ROOT) for prefix in config.composition_root),
     )
     matching = tuple(
         (len(prefix), zone) for prefix, zone in candidates if is_within(module, prefix)

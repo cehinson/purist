@@ -8,11 +8,44 @@ pure, immutable, exhaustively typed domain logic, with all I/O and wiring at the
 
 `strictpy` has no runtime dependencies. It uses only the Python standard library.
 
+## Usage
+
+Configure zones in `pyproject.toml`:
+
+```toml
+[tool.strictpy]
+core             = ["myapp.domain"]          # pure, immutable, exhaustive
+kernel           = ["myapp.numerics"]        # pure outside, may mutate locals
+composition_root = ["myapp.main", "myapp.__main__"]
+core_tests       = ["tests/domain"]
+baseline         = ".strictpy-baseline.json"
+```
+
+Everything not listed is shell. Then:
+
+```sh
+strictpy check                  # all files in the project
+strictpy check --format hook F  # for agent hooks: stderr + exit 2 on problems
+strictpy baseline               # record existing problems; only new ones fail
+strictpy zones                  # which zone each module is in
+strictpy rules                  # list rules
+strictpy explain EFF005         # explain one rule
+```
+
+Suppress one rule on one line, with a reason:
+
+```python
+x = vendor.f(y)  # strictpy: allow[EFF001] reason="vendored, prints only in debug"
+```
+
+v0.1 runs the syntax-tier rules: LAY001-004, EFF001/003/005/006, IMM001/002/006/007,
+MOD001-004, SUM004, ERR001-004, TST001, SUP001-003. See [docs/RULES.md](docs/RULES.md).
+
 ## Development
 
 ```sh
 make install   # uv sync: ruff and mypy into .venv
 make format    # ruff format + safe fixes
-make check     # lint (ruff, mypy) + tests
+make check     # lint (ruff, mypy) + tests + strictpy on itself
 make help      # all targets
 ```

@@ -4,6 +4,7 @@ import argparse
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Final
 
 from strictpy.catalog import RULES_BY_ID, rule_meta
 from strictpy.check import Source, check_sources, with_line_text
@@ -22,9 +23,9 @@ from strictpy.output.formats import (
 )
 from strictpy.suppress.baseline import fingerprints, new_violations, shrink
 
-EXIT_CLEAN = 0
-EXIT_VIOLATIONS = 1
-EXIT_ERROR = 2
+EXIT_CLEAN: Final = 0
+EXIT_VIOLATIONS: Final = 1
+EXIT_ERROR: Final = 2
 
 
 def main(argv: Sequence[str] | None = None) -> int:
