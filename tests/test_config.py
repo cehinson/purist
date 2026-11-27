@@ -8,7 +8,7 @@ class ZoneOfTest(unittest.TestCase):
     config = Config(
         core=("app.domain",),
         kernel=("app.domain.numerics",),
-        composition_root="app.main",
+        composition_root=("app.main", "app.__main__"),
     )
 
     def test_unlisted_module_is_shell(self) -> None:
@@ -25,6 +25,7 @@ class ZoneOfTest(unittest.TestCase):
 
     def test_composition_root(self) -> None:
         self.assertEqual(zone_of("app.main", self.config), Zone.ROOT)
+        self.assertEqual(zone_of("app.__main__", self.config), Zone.ROOT)
 
     def test_first_party(self) -> None:
         self.assertEqual(self.config.first_party, frozenset({"app"}))
@@ -48,7 +49,7 @@ class ParseConfigTest(unittest.TestCase):
             Config(
                 core=("app.domain",),
                 kernel=("app.num",),
-                composition_root="app.main",
+                composition_root=("app.main",),
                 disable=frozenset({"MOD002"}),
             ),
         )
@@ -58,7 +59,8 @@ class ParseConfigTest(unittest.TestCase):
 
     def test_wrong_type_is_an_error(self) -> None:
         self.assertIsInstance(parse_config({"core": [1, 2]}), ConfigError)
-        self.assertIsInstance(parse_config({"composition_root": ["a"]}), ConfigError)
+        self.assertIsInstance(parse_config({"composition_root": 3}), ConfigError)
+        self.assertIsInstance(parse_config({"baseline": ["a"]}), ConfigError)
 
 
 if __name__ == "__main__":

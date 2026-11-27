@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install format lint test check
+.PHONY: help install format lint test selfcheck check
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
@@ -19,4 +19,7 @@ lint: ## Run ruff and mypy
 test: ## Run the unit tests
 	uv run python -m unittest discover -s tests -t . -q
 
-check: lint test ## Run everything CI runs
+selfcheck: ## Run strictpy on its own source
+	uv run strictpy check src
+
+check: lint test selfcheck ## Run everything CI runs

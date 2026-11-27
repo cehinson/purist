@@ -16,6 +16,18 @@ strictpy = "strictpy.cli:main"
 requires = ["uv_build>=0.13.7,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.strictpy]
+core = [
+    "strictpy.catalog",
+    "strictpy.check",
+    "strictpy.config.model",
+    "strictpy.model",
+    "strictpy.output",
+    "strictpy.suppress",
+    "strictpy.syntax",
+]
+composition_root = ["strictpy.cli", "strictpy.__main__"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

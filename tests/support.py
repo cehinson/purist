@@ -16,7 +16,7 @@ MARK = re.compile(r"#\s*E:\s*([A-Z0-9, ]+)")
 DEFAULT_CONFIG = Config(
     core=("app.domain",),
     kernel=("app.numerics",),
-    composition_root="app.main",
+    composition_root=("app.main",),
     core_tests=("tests/domain",),
 )
 
