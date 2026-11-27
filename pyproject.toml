@@ -86,8 +86,32 @@ enable_error_code = [
 ]
 files = ["src", "tests"]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+
+[tool.coverage.run]
+branch = true
+source = ["src/strictpy"]
+# CLI tests run `python -m strictpy` in a subprocess; measure those too.
+patch = ["subprocess"]
+
+[tool.coverage.report]
+fail_under = 88  # ratchet: raise as gaps close, ending at 100
+show_missing = true
+skip_covered = true
+exclude_also = [
+    # mypy's exhaustive-match proves these can't run.
+    "case _:\\n\\s+assert_never\\(",
+    "if __name__ == .__main__.:",
+]
+
 [dependency-groups]
 dev = [
+    "hypothesis>=6.170.17",
     "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "pytest-xdist>=3.8.0",
     "ruff>=0.17.6",
 ]
