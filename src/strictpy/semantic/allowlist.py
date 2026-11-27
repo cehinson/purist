@@ -14,8 +14,22 @@ class Allowlist:
     prefixes: tuple[str, ...]
 
     def allows(self, fullname: str) -> bool:
-        """True if `fullname` is listed or falls under a listed prefix."""
-        return fullname in self.exact or any(fullname.startswith(p) for p in self.prefixes)
+        """True if `fullname` is listed or under a listed prefix.
+
+        A listed class also covers its own constructor: `builtins.zip` allows
+        `builtins.zip.__init__`.
+        """
+        names = (fullname, *_constructed_class(fullname))
+        return any(
+            name in self.exact or any(name.startswith(p) for p in self.prefixes) for name in names
+        )
+
+
+def _constructed_class(fullname: str) -> tuple[str, ...]:
+    for suffix in (".__init__", ".__new__"):
+        if fullname.endswith(suffix):
+            return (fullname.removesuffix(suffix),)
+    return ()
 
 
 def build_allowlist(patterns: Iterable[str]) -> Allowlist:

@@ -8,10 +8,12 @@ from strictpy.config.model import ALL_ZONES, NOT_ROOT
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import NamedT
+from strictpy.semantic.purity import Impure
+from strictpy.syntax.callgraph import call_site
 from strictpy.syntax.context import FileContext
+from strictpy.syntax.effects import EFFECTFUL_CALLS
 from strictpy.syntax.engine import SyntaxRule
 from strictpy.syntax.patterns import is_fresh_mutable
-from strictpy.syntax.rules.eff import EFFECTFUL_CALLS
 
 IMPORT_TIME_EFFECTS: Final = EFFECTFUL_CALLS | frozenset(
     {
@@ -339,8 +341,40 @@ def _check_typed_module_values(node: ast.AST, ctx: FileContext) -> tuple[Diagnos
     return tuple(found)
 
 
+MOD003_GRAPH: Final = dataclasses.replace(MOD003, level=Level.GRAPH)
+ALLOWED_AT_IMPORT: Final = frozenset({"logging.getLogger"})
+
+
+def _check_impure_initializers(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+    view = ctx.semantic
+    purity = None if view is None else view.purity
+    if view is None or purity is None or not isinstance(node, ast.Module):
+        return ()
+    found: list[Diagnostic] = []
+    for stmt in module_statements(node):
+        match stmt:
+            case (
+                ast.Assign(value=value)
+                | ast.AnnAssign(value=ast.expr() as value)
+                | ast.AugAssign(value=value)
+            ):
+                calls = tuple(c for c in ast.walk(value) if isinstance(c, ast.Call))
+            case _:
+                calls = ()
+        for call in calls:
+            if ctx.qualified_name(call.func) in ALLOWED_AT_IMPORT:
+                continue
+            site = call_site(call, frozenset(), ctx, view)
+            if site is not None and isinstance(purity.of_call(site), Impure):
+                what = f"`{site.shown}(...)` runs at import time and is impure: "
+                found.append(ctx.diagnostic(MOD003_GRAPH, stmt, what + purity.explain(site)))
+                break
+    return tuple(found)
+
+
 RULES: Final = (
     SyntaxRule(meta=MOD001, node_types=(ast.Module,), check=_check_mutable_module_values),
+    SyntaxRule(meta=MOD003_GRAPH, node_types=(ast.Module,), check=_check_impure_initializers),
     SyntaxRule(meta=MOD001_TYPED, node_types=(ast.Module,), check=_check_typed_module_values),
     SyntaxRule(meta=MOD002, node_types=(ast.Module,), check=_check_final),
     SyntaxRule(meta=MOD003, node_types=(ast.Module,), check=_check_import_time),

@@ -19,6 +19,7 @@ from strictpy.semantic.facts import (
     UnionT,
     UnknownT,
 )
+from strictpy.semantic.purity import CallSite, Impure
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.engine import SyntaxRule
@@ -30,6 +31,14 @@ SUBMIT_METHODS: Final = frozenset({"submit", "apply", "apply_async"})
 MAP_METHODS: Final = frozenset({"map", "map_async", "imap", "imap_unordered", "starmap"})
 WORKER_CONSTRUCTORS: Final = frozenset({"threading.Thread", "multiprocessing.Process"})
 
+PAR001: Final = RuleMeta(
+    id="PAR001",
+    title="Work sent to threads and processes is pure",
+    zones=frozenset({Zone.SHELL, Zone.ROOT}),
+    level=Level.GRAPH,
+    why="pure work can't race on shared state; impure work run in parallel can.",
+    fix="send a core (pure) function, and do the effects in the shell after the results return.",
+)
 PAR002: Final = RuleMeta(
     id="PAR002",
     title="Arguments to worker threads and processes are deeply immutable",
@@ -134,4 +143,41 @@ def _check_worker_arguments(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic
     return tuple(found)
 
 
-RULES: Final = (SyntaxRule(meta=PAR002, node_types=(ast.Call,), check=_check_worker_arguments),)
+def _worker_function(call: ast.Call, ctx: FileContext, view: SemanticView) -> ast.expr | None:
+    """The function expression a call hands to a worker, if this call starts one."""
+    match call.func:
+        case ast.Attribute(value=receiver, attr=method) if (
+            method in SUBMIT_METHODS | MAP_METHODS and _is_executor(view.type_of(receiver), view)
+        ):
+            return call.args[0] if call.args else None
+        case ast.Attribute(attr="run_in_executor"):
+            return call.args[1] if len(call.args) > 1 else None
+        case func if ctx.qualified_name(func) == "asyncio.to_thread":
+            return call.args[0] if call.args else None
+        case func if ctx.qualified_name(func) in WORKER_CONSTRUCTORS:
+            targets = tuple(k.value for k in call.keywords if k.arg == "target")
+            return targets[0] if targets else None
+        case _:
+            return None
+
+
+def _check_worker_function(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+    view = ctx.semantic
+    purity = None if view is None else view.purity
+    if view is None or purity is None or not isinstance(node, ast.Call):
+        return ()
+    function = _worker_function(node, ctx, view)
+    callee = None if function is None else view.definition_of(function)
+    if function is None or callee is None:
+        return ()
+    site = CallSite(callee, ast.unparse(function), ctx.span(function))
+    if not isinstance(purity.of_call(site), Impure):
+        return ()
+    what = f"`{site.shown}` runs on a worker and is impure: {purity.explain(site)}"
+    return (ctx.diagnostic(PAR001, function, what),)
+
+
+RULES: Final = (
+    SyntaxRule(meta=PAR001, node_types=(ast.Call,), check=_check_worker_function),
+    SyntaxRule(meta=PAR002, node_types=(ast.Call,), check=_check_worker_arguments),
+)
