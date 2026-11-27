@@ -7,11 +7,10 @@ from typing import Final
 from strictpy.config.model import ALL_ZONES, Zone
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
-from strictpy.semantic.properties import TypeJudge
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.classes import classify, local_exception_names, record_decorator
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.engine import SyntaxRule
+from strictpy.syntax.engine import Diagnostics, on, on_typed
 from strictpy.syntax.index import Kind
 from strictpy.syntax.patterns import is_fresh_mutable, parameters
 
@@ -53,43 +52,27 @@ IMM007: Final = RuleMeta(
 )
 
 
-def _check_core_class(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    match node:
-        case ast.ClassDef(name=name):
-            kind = classify(node, ctx, local_exception_names(ctx.tree, ctx))
-            if kind is Kind.PLAIN:
-                return (ctx.diagnostic(IMM001, node, f"core class `{name}` is a plain class"),)
-            return ()
-        case _:
-            return ()
+def _check_core_class(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
+    if classify(node, ctx, local_exception_names(ctx.tree, ctx)) is not Kind.PLAIN:
+        return ()
+    return (ctx.diagnostic(IMM001, node, f"core class `{node.name}` is a plain class"),)
 
 
-def _check_frozen(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    match node:
-        case ast.ClassDef(name=name):
-            if classify(node, ctx, frozenset()) is not Kind.MUTABLE_RECORD:
-                return ()
-            record = record_decorator(node, ctx)
-            anchor = node if record is None else record[0]
-            return (ctx.diagnostic(IMM002, anchor, f"`{name}` is not frozen"),)
-        case _:
-            return ()
+def _check_frozen(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
+    if classify(node, ctx, frozenset()) is not Kind.MUTABLE_RECORD:
+        return ()
+    record = record_decorator(node, ctx)
+    anchor = node if record is None else record[0]
+    return (ctx.diagnostic(IMM002, anchor, f"`{node.name}` is not frozen"),)
 
 
-def _check_class_attributes(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    match node:
-        case ast.ClassDef(name=class_name, body=body):
-            return tuple(
-                ctx.diagnostic(
-                    IMM006, stmt, f"class attribute `{class_name}.{name}` is a mutable value"
-                )
-                for stmt in body
-                for name, value in _class_assignments(stmt)
-                if not (name.startswith("__") and name.endswith("__"))
-                and is_fresh_mutable(value, ctx)
-            )
-        case _:
-            return ()
+def _check_class_attributes(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
+    return tuple(
+        ctx.diagnostic(IMM006, stmt, f"class attribute `{node.name}.{name}` is a mutable value")
+        for stmt in node.body
+        for name, value in _class_assignments(stmt)
+        if not (name.startswith("__") and name.endswith("__")) and is_fresh_mutable(value, ctx)
+    )
 
 
 def _class_assignments(stmt: ast.stmt) -> tuple[tuple[str, ast.expr], ...]:
@@ -102,7 +85,7 @@ def _class_assignments(stmt: ast.stmt) -> tuple[tuple[str, ast.expr], ...]:
             return ()
 
 
-def _check_setattr(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+def _check_setattr(node: ast.Call, ctx: FileContext) -> Diagnostics:
     function = ctx.enclosing_function(node)
     if function is None or function.name in CONSTRUCTION_METHODS:
         return ()
@@ -155,16 +138,11 @@ IMM005: Final = RuleMeta(
 IMM006_TYPED: Final = dataclasses.replace(IMM006, level=Level.TYPED)
 
 
-def _judge(ctx: FileContext) -> tuple[SemanticView, TypeJudge] | None:
-    view = ctx.semantic
-    return None if view is None else (view, view.judge)
+type Function = ast.FunctionDef | ast.AsyncFunctionDef
 
 
-def _check_fields(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    typed = _judge(ctx)
-    if typed is None or not isinstance(node, ast.ClassDef):
-        return ()
-    view, judge = typed
+def _check_fields(node: ast.ClassDef, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    judge = view.judge
     fullname = ctx.class_fullname(node)
     facts = None if fullname is None else view.class_facts(fullname)
     if facts is None or not (facts.frozen_record is True or facts.is_named_tuple):
@@ -185,11 +163,8 @@ def _check_fields(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
     )
 
 
-def _check_returns(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    typed = _judge(ctx)
-    if typed is None or not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-        return ()
-    view, judge = typed
+def _check_returns(node: Function, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    judge = view.judge
     signature = view.signature(node)
     if signature is None or _is_dunder(node.name) or judge.is_deeply_immutable(signature.returns):
         return ()
@@ -197,11 +172,8 @@ def _check_returns(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
     return (ctx.diagnostic(IMM004, node, what),)
 
 
-def _check_params(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    typed = _judge(ctx)
-    if typed is None or not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-        return ()
-    view, judge = typed
+def _check_params(node: Function, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    judge = view.judge
     signature = view.signature(node)
     if signature is None or _is_dunder(node.name):
         return ()  # dunder signatures are fixed by the protocols they implement
@@ -218,11 +190,10 @@ def _check_params(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
     )
 
 
-def _check_typed_class_attributes(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    typed = _judge(ctx)
-    if typed is None or not isinstance(node, ast.ClassDef):
-        return ()
-    view, judge = typed
+def _check_typed_class_attributes(
+    node: ast.ClassDef, ctx: FileContext, view: SemanticView
+) -> Diagnostics:
+    judge = view.judge
     fullname = ctx.class_fullname(node)
     facts = None if fullname is None else view.class_facts(fullname)
     if facts is None or facts.is_enum:
@@ -246,7 +217,7 @@ def _check_typed_class_attributes(node: ast.AST, ctx: FileContext) -> tuple[Diag
     return tuple(found)
 
 
-def _receiver_name(func: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext) -> str | None:
+def _receiver_name(func: Function, ctx: FileContext) -> str | None:
     if not ctx.is_method(func):
         return None
     positional = (*func.args.posonlyargs, *func.args.args)
@@ -257,15 +228,15 @@ def _is_dunder(name: str) -> bool:
     return name.startswith("__") and name.endswith("__")
 
 
-_FUNCTIONS: Final = (ast.FunctionDef, ast.AsyncFunctionDef)
-
 RULES: Final = (
-    SyntaxRule(meta=IMM001, node_types=(ast.ClassDef,), check=_check_core_class),
-    SyntaxRule(meta=IMM002, node_types=(ast.ClassDef,), check=_check_frozen),
-    SyntaxRule(meta=IMM003, node_types=(ast.ClassDef,), check=_check_fields),
-    SyntaxRule(meta=IMM004, node_types=_FUNCTIONS, check=_check_returns),
-    SyntaxRule(meta=IMM005, node_types=_FUNCTIONS, check=_check_params),
-    SyntaxRule(meta=IMM006, node_types=(ast.ClassDef,), check=_check_class_attributes),
-    SyntaxRule(meta=IMM006_TYPED, node_types=(ast.ClassDef,), check=_check_typed_class_attributes),
-    SyntaxRule(meta=IMM007, node_types=(ast.Call,), check=_check_setattr),
+    on(IMM001, ast.ClassDef, _check_core_class),
+    on(IMM002, ast.ClassDef, _check_frozen),
+    on_typed(IMM003, ast.ClassDef, _check_fields),
+    on_typed(IMM004, ast.FunctionDef, _check_returns),
+    on_typed(IMM004, ast.AsyncFunctionDef, _check_returns),
+    on_typed(IMM005, ast.FunctionDef, _check_params),
+    on_typed(IMM005, ast.AsyncFunctionDef, _check_params),
+    on(IMM006, ast.ClassDef, _check_class_attributes),
+    on_typed(IMM006_TYPED, ast.ClassDef, _check_typed_class_attributes),
+    on(IMM007, ast.Call, _check_setattr),
 )

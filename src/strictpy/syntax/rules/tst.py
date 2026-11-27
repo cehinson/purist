@@ -4,12 +4,11 @@ import ast
 from typing import Final
 
 from strictpy.config.model import ALL_ZONES, is_within
-from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.engine import SyntaxRule
+from strictpy.syntax.engine import Diagnostics, on
 from strictpy.syntax.patterns import parameters
-from strictpy.syntax.rules.lay import import_targets
+from strictpy.syntax.rules.lay import ImportNode, import_targets
 
 MOCK_MODULES: Final = frozenset({"unittest.mock", "mock", "pytest_mock"})
 MOCK_FIXTURES: Final = frozenset({"mocker", "monkeypatch"})
@@ -24,7 +23,7 @@ TST001: Final = RuleMeta(
 )
 
 
-def _check_mock_import(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+def _check_mock_import(node: ImportNode, ctx: FileContext) -> Diagnostics:
     if not ctx.is_core_test:
         return ()
     hits = tuple(
@@ -38,8 +37,10 @@ def _check_mock_import(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...
     return (ctx.diagnostic(TST001, node, f"core test imports `{hits[0]}`"),)
 
 
-def _check_mock_fixture(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    if not ctx.is_core_test or not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+def _check_mock_fixture(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext
+) -> Diagnostics:
+    if not ctx.is_core_test:
         return ()
     fixtures = tuple(param.arg for param in parameters(node) if param.arg in MOCK_FIXTURES)
     if not fixtures:
@@ -48,8 +49,8 @@ def _check_mock_fixture(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ..
 
 
 RULES: Final = (
-    SyntaxRule(meta=TST001, node_types=(ast.Import, ast.ImportFrom), check=_check_mock_import),
-    SyntaxRule(
-        meta=TST001, node_types=(ast.FunctionDef, ast.AsyncFunctionDef), check=_check_mock_fixture
-    ),
+    on(TST001, ast.Import, _check_mock_import),
+    on(TST001, ast.ImportFrom, _check_mock_import),
+    on(TST001, ast.FunctionDef, _check_mock_fixture),
+    on(TST001, ast.AsyncFunctionDef, _check_mock_fixture),
 )

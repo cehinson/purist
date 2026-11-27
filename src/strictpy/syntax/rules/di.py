@@ -21,8 +21,9 @@ from strictpy.semantic.facts import (
     UnknownT,
 )
 from strictpy.semantic.properties import TypeJudge
+from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.engine import SyntaxRule
+from strictpy.syntax.engine import Diagnostics, on_typed
 from strictpy.syntax.patterns import parameters
 
 DI001: Final = RuleMeta(
@@ -49,10 +50,6 @@ DI003: Final = RuleMeta(
     why="a service inside core is an effect that was passed in.",
     fix="pass the value the service would produce; let the shell call the service.",
 )
-
-
-def _judge(ctx: FileContext) -> TypeJudge | None:
-    return None if ctx.semantic is None else ctx.semantic.judge
 
 
 def _first_party(facts: ClassFacts, judge: TypeJudge) -> bool:
@@ -110,12 +107,9 @@ def _shell_protocol(t: TypeRef, judge: TypeJudge, ctx: FileContext) -> ClassFact
             return None
 
 
-def _check_construction(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    judge = _judge(ctx)
-    view = ctx.semantic
-    if judge is None or view is None or ctx.zone is Zone.ROOT or ctx.is_test:
-        return ()
-    if not isinstance(node, ast.Call):
+def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    judge = view.judge
+    if ctx.zone is Zone.ROOT or ctx.is_test:
         return ()
     callee = view.type_of(node.func)
     if not isinstance(callee, TypeObjT):
@@ -130,11 +124,8 @@ def _check_construction(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ..
     return (ctx.diagnostic(DI001, node, f"builds service `{name}` outside the composition root"),)
 
 
-def _check_dependencies(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    judge = _judge(ctx)
-    view = ctx.semantic
-    if judge is None or view is None or not isinstance(node, ast.ClassDef):
-        return ()
+def _check_dependencies(node: ast.ClassDef, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    judge = view.judge
     fullname = ctx.class_fullname(node)
     owner = None if fullname is None else judge.classes.get(fullname)
     if owner is None or not owner.is_service:
@@ -156,13 +147,10 @@ def _check_dependencies(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ..
     return tuple(found)
 
 
-def _check_core_params(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    judge = _judge(ctx)
-    view = ctx.semantic
-    if judge is None or view is None:
-        return ()
-    if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-        return ()
+def _check_core_params(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext, view: SemanticView
+) -> Diagnostics:
+    judge = view.judge
     signature = view.signature(node)
     if signature is None:
         return ()
@@ -179,9 +167,8 @@ def _check_core_params(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...
 
 
 RULES: Final = (
-    SyntaxRule(meta=DI001, node_types=(ast.Call,), check=_check_construction),
-    SyntaxRule(meta=DI002, node_types=(ast.ClassDef,), check=_check_dependencies),
-    SyntaxRule(
-        meta=DI003, node_types=(ast.FunctionDef, ast.AsyncFunctionDef), check=_check_core_params
-    ),
+    on_typed(DI001, ast.Call, _check_construction),
+    on_typed(DI002, ast.ClassDef, _check_dependencies),
+    on_typed(DI003, ast.FunctionDef, _check_core_params),
+    on_typed(DI003, ast.AsyncFunctionDef, _check_core_params),
 )

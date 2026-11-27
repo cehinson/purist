@@ -4,10 +4,9 @@ import ast
 from typing import Final
 
 from strictpy.config.model import NOT_ROOT, PURE_ZONES, Zone, is_within, zone_of
-from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.engine import SyntaxRule
+from strictpy.syntax.engine import Diagnostics, on
 
 EFFECT_MODULES: Final = frozenset(
     {
@@ -100,7 +99,10 @@ LAY004: Final = RuleMeta(
 )
 
 
-def import_targets(node: ast.AST, ctx: FileContext) -> tuple[str, ...]:
+type ImportNode = ast.Import | ast.ImportFrom
+
+
+def import_targets(node: ImportNode, ctx: FileContext) -> tuple[str, ...]:
     """Fully qualified names an import statement refers to."""
     match node:
         case ast.Import(names=aliases):
@@ -110,8 +112,6 @@ def import_targets(node: ast.AST, ctx: FileContext) -> tuple[str, ...]:
             if base is None:
                 return ()
             return tuple(base if alias.name == "*" else f"{base}.{alias.name}" for alias in aliases)
-        case _:
-            return ()
 
 
 def _is_first_party(module: str, ctx: FileContext) -> bool:
@@ -119,7 +119,7 @@ def _is_first_party(module: str, ctx: FileContext) -> bool:
     return top in ctx.config.first_party or top == ctx.module.split(".")[0]
 
 
-def _first_party_in_zone(node: ast.AST, ctx: FileContext, zone: Zone) -> tuple[str, ...]:
+def _first_party_in_zone(node: ImportNode, ctx: FileContext, zone: Zone) -> tuple[str, ...]:
     return tuple(
         target
         for target in import_targets(node, ctx)
@@ -127,7 +127,7 @@ def _first_party_in_zone(node: ast.AST, ctx: FileContext, zone: Zone) -> tuple[s
     )
 
 
-def _check_shell_import(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+def _check_shell_import(node: ImportNode, ctx: FileContext) -> Diagnostics:
     shell = _first_party_in_zone(node, ctx, Zone.SHELL)
     if not shell:
         return ()
@@ -136,7 +136,7 @@ def _check_shell_import(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ..
     )
 
 
-def _check_root_import(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+def _check_root_import(node: ImportNode, ctx: FileContext) -> Diagnostics:
     if ctx.is_test:
         return ()  # tests wire real objects through the root's builders
     root = _first_party_in_zone(node, ctx, Zone.ROOT)
@@ -145,7 +145,7 @@ def _check_root_import(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...
     return (ctx.diagnostic(LAY002, node, f"imports the composition root `{root[0]}`"),)
 
 
-def _check_effect_module(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+def _check_effect_module(node: ImportNode, ctx: FileContext) -> Diagnostics:
     hits = tuple(
         effect
         for target in import_targets(node, ctx)
@@ -159,19 +159,16 @@ def _check_effect_module(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, .
     )
 
 
-def _check_async(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    match node:
-        case ast.AsyncFunctionDef(name=name):
-            return (ctx.diagnostic(LAY004, node, f"`async def {name}` in {ctx.zone.value} code"),)
-        case _:
-            return ()
+def _check_async(node: ast.AsyncFunctionDef, ctx: FileContext) -> Diagnostics:
+    return (ctx.diagnostic(LAY004, node, f"`async def {node.name}` in {ctx.zone.value} code"),)
 
-
-_IMPORTS: Final = (ast.Import, ast.ImportFrom)
 
 RULES: Final = (
-    SyntaxRule(meta=LAY001, node_types=_IMPORTS, check=_check_shell_import),
-    SyntaxRule(meta=LAY002, node_types=_IMPORTS, check=_check_root_import),
-    SyntaxRule(meta=LAY003, node_types=_IMPORTS, check=_check_effect_module),
-    SyntaxRule(meta=LAY004, node_types=(ast.AsyncFunctionDef,), check=_check_async),
+    on(LAY001, ast.Import, _check_shell_import),
+    on(LAY001, ast.ImportFrom, _check_shell_import),
+    on(LAY002, ast.Import, _check_root_import),
+    on(LAY002, ast.ImportFrom, _check_root_import),
+    on(LAY003, ast.Import, _check_effect_module),
+    on(LAY003, ast.ImportFrom, _check_effect_module),
+    on(LAY004, ast.AsyncFunctionDef, _check_async),
 )

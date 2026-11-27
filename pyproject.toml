@@ -101,7 +101,7 @@ source = ["src/strictpy"]
 patch = ["subprocess"]
 
 [tool.coverage.report]
-fail_under = 88  # ratchet: raise as gaps close, ending at 100
+fail_under = 94  # ratchet: raise as gaps close, ending at 100
 show_missing = true
 skip_covered = true
 exclude_also = [
