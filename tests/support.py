@@ -1,6 +1,7 @@
 """Test helpers: run syntax rules on inline sources marked with `# E: RULE` comments."""
 
 import ast
+import dataclasses
 import re
 import tempfile
 import textwrap
@@ -42,10 +43,11 @@ def make_context(
     is_core_test: bool = False,
     config: Config = DEFAULT_CONFIG,
     index: ProjectIndex = EMPTY_INDEX,
+    is_test: bool = False,
 ) -> FileContext:
     module_name = MODULE_FOR_ZONE[zone] if module is None else module
     actual_zone = zone_of(module_name, config)
-    return build_context(
+    context = build_context(
         ast.parse(textwrap.dedent(source)),
         path="test.py",
         module=module_name,
@@ -55,6 +57,7 @@ def make_context(
         is_core_test=is_core_test,
         index=index,
     )
+    return dataclasses.replace(context, is_test=is_test)
 
 
 def run(

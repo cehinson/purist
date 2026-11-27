@@ -242,6 +242,8 @@ class _Lowering:
             case TypeType(item=Instance(type=info)):
                 self.record(info)
                 return TypeObjT(info.fullname)
+            case TypeType():
+                return TypeObjT("builtins.object")  # type[T] for a type variable or union
             case NoneType():
                 return NoneT()
             case TypeVarType(name=name) | ParamSpecType(name=name) | TypeVarTupleType(name=name):

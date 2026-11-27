@@ -303,6 +303,8 @@ def _check_import_time(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...
 
 
 def _check_environment(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+    if ctx.is_test:
+        return ()  # tests read their own settings, such as a test database URL
     match node:
         case ast.Name() | ast.Attribute():
             name = ctx.qualified_name(node)

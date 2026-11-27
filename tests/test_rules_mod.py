@@ -1,8 +1,9 @@
 import unittest
 
 from strictpy.config.model import Zone
+from strictpy.syntax.engine import run_syntax_rules
 from strictpy.syntax.rules import mod
-from tests.support import RuleTestCase
+from tests.support import RuleTestCase, make_context
 
 
 class Mod001And002Test(RuleTestCase):
@@ -87,6 +88,11 @@ class Mod004Test(RuleTestCase):
             """,
             zone=Zone.SHELL,
         )
+
+    def test_mod004_tests_may_read_environment(self) -> None:
+        source = "import os\n\ndef url():\n    return os.environ['TEST_DATABASE_URL']\n"
+        ctx = make_context(source, zone=Zone.SHELL, is_test=True)
+        self.assertEqual(run_syntax_rules(ctx, self.rules), ())
 
     def test_root_may_read_environment(self) -> None:
         self.assert_marks("import os\n\ndef main():\n    return os.environ\n", zone=Zone.ROOT)

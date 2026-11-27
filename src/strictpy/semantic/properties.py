@@ -113,6 +113,31 @@ class TypeJudge:
         """Deeply immutable, or a read-only view (`Sequence`, `Mapping`, ...) of such values."""
         return self._immutable(t, frozenset(), read_only_ok=True)
 
+    def holds_collaborator(self, t: TypeRef) -> bool:
+        """A service or protocol (or a union with one): a dependency, not data.
+
+        Containers like `list` and `dict` are data even though they are plain classes.
+        """
+        match t:
+            case NamedT(fullname=name):
+                facts = self.classes.get(name)
+                if facts is None or self.is_mutable_container(t):
+                    return False
+                return facts.is_service or facts.is_protocol
+            case UnionT(members=members):
+                return any(self.holds_collaborator(member) for member in members)
+            case (
+                TupleT()
+                | LiteralT()
+                | CallableT()
+                | TypeObjT()
+                | NoneT()
+                | TypeVarT()
+                | AnyT()
+                | UnknownT()
+            ):
+                return False
+
     def is_mutable_container(self, t: TypeRef) -> bool:
         """A builtin or stdlib container that can be changed in place."""
         match t:
@@ -189,6 +214,8 @@ class TypeJudge:
             case UnionT(members=members):
                 return all(self._immutable(m, seen, read_only_ok=read_only_ok) for m in members)
             case NamedT(fullname=name, args=args):
+                if read_only_ok and name == "builtins.object":
+                    return True  # nothing can be changed through `object` without narrowing
                 if name in IMMUTABLE_CONTAINERS or (read_only_ok and name in READ_ONLY_VIEWS):
                     return all(self._immutable(a, seen, read_only_ok=read_only_ok) for a in args)
                 if name in IMMUTABLE_SCALARS or self._declared_immutable(name):
