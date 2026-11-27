@@ -1,0 +1,70 @@
+[project]
+name = "strictpy"
+version = "0.1.0"
+description = "An opinionated Python linter for pure, immutable, exhaustively typed code."
+readme = "README.md"
+authors = [
+    { name = "charles", email = "40196123+cehinson@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",      # pycodestyle, pyflakes
+    "I",                # import sorting
+    "N",                # naming
+    "UP",               # pyupgrade
+    "B",                # bugbear
+    "A",                # builtin shadowing
+    "C4",               # comprehensions
+    "SIM",              # simplify
+    "RET",              # return
+    "PIE",              # misc
+    "PL",               # pylint
+    "RUF",              # ruff-specific
+    "ANN",              # annotations
+    "BLE",              # blind except
+    "FBT",              # boolean trap
+    "PGH",              # pygrep hooks (blanket type: ignore)
+    "T20",              # print
+    "ERA",              # commented-out code
+    "S110", "S112",     # try-except-pass / continue
+    "PTH",              # pathlib
+]
+ignore = [
+    "PLR2004",          # magic values in comparisons: too noisy for AST code
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR2004", "ANN"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+disallow_any_explicit = true
+warn_unreachable = true
+strict_equality = true
+enable_error_code = [
+    "exhaustive-match",
+    "ignore-without-code",
+    "redundant-expr",
+    "truthy-bool",
+    "possibly-undefined",
+    "explicit-override",
+]
+files = ["src", "tests"]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "ruff>=0.17.6",
+]
