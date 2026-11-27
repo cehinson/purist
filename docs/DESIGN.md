@@ -639,9 +639,12 @@ The baseline can only shrink. Updating it removes fixed entries and never adds n
 | `strictpy check [paths]` | All rules, plus mypy errors. |
 | `strictpy check --fast [paths]` | Syntax rules only. |
 | `strictpy check --diff=REF` | Only changes since `REF`. |
+| `strictpy check --fix` | Apply safe fixes to what `check` reports, then check again. `--dry-run` prints them as a diff instead. |
 | `strictpy explain RULE` | Show a rule's explanation and example. |
 | `strictpy zones` | Show each module's zone. |
 | `strictpy baseline` | Create or shrink the baseline. |
+
+**Autofix** only makes edits that can't change behavior or break type checking: today, `Final` for MOD002. On a real project, 365 fixes left mypy clean and all 644 domain tests passing; `ruff check --fix` and `ruff format` then sort the new imports and wrap long lines. A fix must not create work in other tools, so implicit type aliases get no autofix (MOD002 in RULES.md says why). A fix is a set of edits on the original text (`Autofix`), produced by the rule and applied by the core (`fixes.py`). Names that fixes need are imported once per file, after strictpy has chosen which fixes apply, so a suppressed or baselined finding never leaves an unused import. Overlapping fixes are left for the next run, and line endings are kept.
 
 **Formats:** `text`, `json`, `hook`, and `sarif`. **Exit codes:** `0` clean, `1` violations, `2` tool or config error. In `hook` format, results go to stderr and violations exit `2`.
 
@@ -750,7 +753,7 @@ flowchart LR
 | **v0.1** ✅ | Config and zones, syntax engine, all S rules, suppressions (SUP001–003), baseline, CLI with `text`/`json`/`hook`, recommended ruff and mypy settings. | Runs clean on itself and on one real project with no false positives. |
 | **v0.2** ✅ | mypy backend, type facts, type judgments, all T rules (IMM003–006, MOD001, SUM001–003, DI001–003, EFF004, PAR002), mypy errors reported through `strictpy`, SARIF. The fact cache was dropped: mypy's cache is fast enough (§5.6). | Runs clean on strictpy itself, with types, in under a second. |
 | **v0.3** ✅ | Call graph, three-valued purity inference, stdlib allowlist plus `pure_functions`, G rules (EFF002, MOD003 graph part, PAR001), reason chains, diff mode with SUP004. | strictpy itself: 199 of 204 core functions proven pure, no EFF002 findings, under a second. |
-| **v0.4** ✅ | Tried on a real FastAPI/SQLAlchemy/pydantic project. Findings explain their cause; `Any` is never mutable; common idioms accepted (§11) with shipped library knowledge; strictpy checks its own tests; RES rules for resources; pytest, Hypothesis, and 100% coverage (§9). | On that project: 812 findings down to 609 with none new, and no false positives from the RES rules. |
+| **v0.4** ✅ | Tried on a real FastAPI/SQLAlchemy/pydantic project. Findings explain their cause; `Any` is never mutable; common idioms accepted (§11) with shipped library knowledge; strictpy checks its own tests; RES rules for resources; `check --fix` for MOD002; pytest, Hypothesis, and 100% coverage (§9). | On that project: 812 findings down to 609 with none new, and no false positives from the RES rules. |
 
 v0.1 is useful on its own and comes first. It catches the patterns that cause the most damage (mutable globals, import-time effects, swallowed errors, async in core, mocks in core tests) with no type analysis.
 

@@ -286,6 +286,7 @@ DEFAULT_HEADERS: Final = MappingProxyType({"Accept": "json"})  # ✅
 **Why:** Without `Final`, a "constant" can be reassigned and becomes a global.
 
 **Type aliases:** `Final` would stop a name being usable as a type, so an implicit alias gets its own message.
+**Autofix:** `strictpy check --fix` adds `Final` and its import. It skips names bound more than once at module level or declared `global`, where `Final` would be a type error. Implicit type aliases are left to you: `type X = ...` can change runtime behavior (FastAPI and pydantic read `Annotated` metadata), and `X: TypeAlias` is flagged by ruff's UP040 on Python 3.12+. Run `ruff check --fix` and `ruff format` afterwards to sort the added imports and wrap long lines.
 
 ```python
 MAX_RETRIES = 3          # ❌

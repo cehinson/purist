@@ -32,6 +32,8 @@ strictpy check --fast           # syntax rules only, no mypy
 strictpy check --format hook F  # for agent hooks: stderr + exit 2 on problems
 strictpy check --format sarif   # for GitHub code scanning
 strictpy check --diff origin/main  # only changed lines; new suppressions fail (SUP004)
+strictpy check --fix            # apply safe fixes (adds `Final`), then report the rest
+strictpy check --fix --dry-run  # show the fixes as a diff; change nothing
 strictpy baseline               # record existing problems; only new ones fail
 strictpy baseline --dry-run     # show what would change, write nothing
 strictpy zones                  # which zone each module is in

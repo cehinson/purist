@@ -21,6 +21,7 @@ core = [
     "strictpy.catalog",
     "strictpy.check",
     "strictpy.config.model",
+    "strictpy.fixes",
     "strictpy.model",
     "strictpy.output",
     "strictpy.semantic",
