@@ -5,9 +5,15 @@ from typing import Final
 
 from strictpy.model.rules import RuleMeta
 from strictpy.syntax.engine import SyntaxRule
-from strictpy.syntax.rules import eff, imm, lay, mod
+from strictpy.syntax.rules import eff, err, imm, lay, mod
 
-ALL_RULES: Final[tuple[SyntaxRule, ...]] = (*lay.RULES, *eff.RULES, *imm.RULES, *mod.RULES)
+ALL_RULES: Final[tuple[SyntaxRule, ...]] = (
+    *lay.RULES,
+    *eff.RULES,
+    *imm.RULES,
+    *mod.RULES,
+    *err.RULES,
+)
 
 RULES_BY_ID: Final = MappingProxyType({rule.meta.id: rule.meta for rule in ALL_RULES})
 
