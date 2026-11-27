@@ -12,6 +12,7 @@ from strictpy.catalog import RULES_BY_ID, rule_meta
 from strictpy.check import Source, check_sources, with_line_text
 from strictpy.config.load import find_pyproject, load_config
 from strictpy.config.model import Config, ConfigError, zone_of
+from strictpy.io.allowlist_file import load_allowlist
 from strictpy.io.baseline_file import BaselineError, read_baseline, write_baseline
 from strictpy.io.files import discover, load_sources
 from strictpy.model.diagnostics import Diagnostic
@@ -104,7 +105,8 @@ def _check(  # noqa: PLR0913
     facts: TypeFacts | None,
     args: argparse.Namespace,
 ) -> int:
-    diagnostics = (*read_errors, *check_sources(sources, config, facts))
+    allowlist = load_allowlist(config.pure_functions)
+    diagnostics = (*read_errors, *check_sources(sources, config, facts, allowlist=allowlist))
     baseline = (
         None
         if args.no_baseline or config.baseline is None
@@ -151,7 +153,7 @@ def _baseline(
     if isinstance(existing, BaselineError):
         sys.stderr.write(f"strictpy: {existing.message}\n")
         return EXIT_ERROR
-    found = check_sources(sources, config, facts)
+    found = check_sources(sources, config, facts, allowlist=load_allowlist(config.pure_functions))
     current = frozenset(fingerprints(with_line_text(found, sources)))
     updated = shrink(current, existing)
     if not dry_run:

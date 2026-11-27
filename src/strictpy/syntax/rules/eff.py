@@ -260,7 +260,7 @@ EFF004: Final = RuleMeta(
 )
 
 
-def _caller_owned(func: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext) -> frozenset[str]:
+def caller_owned(func: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext) -> frozenset[str]:
     """Parameters that still refer to the caller's data: never rebound, not the receiver."""
     names = [param.arg for param in parameters(func)]
     if ctx.is_method(func) and names:
@@ -273,7 +273,7 @@ def _caller_owned(func: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext
     return frozenset(names) - rebound
 
 
-def _mutation(node: ast.AST, owned: frozenset[str], ctx: FileContext) -> str | None:
+def parameter_mutation(node: ast.AST, owned: frozenset[str], ctx: FileContext) -> str | None:
     match node:
         case ast.Assign(targets=targets) | ast.Delete(targets=targets):
             hits = tuple(t for t in targets if _root(t) & owned and not isinstance(t, ast.Name))
@@ -307,13 +307,13 @@ def _root(target: ast.expr) -> frozenset[str]:
 def _check_parameter_mutation(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
     if ctx.semantic is None or not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
         return ()
-    owned = _caller_owned(node, ctx)
+    owned = caller_owned(node, ctx)
     if not owned:
         return ()
     return tuple(
         ctx.diagnostic(EFF004, inner, f"{what}, mutating a parameter")
         for inner in ast.walk(node)
-        if (what := _mutation(inner, owned, ctx)) is not None
+        if (what := parameter_mutation(inner, owned, ctx)) is not None
     )
 
 

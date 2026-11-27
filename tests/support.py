@@ -10,6 +10,7 @@ from pathlib import Path
 from strictpy.backends.mypy_backend import MypyBackend
 from strictpy.check import Source, check_sources
 from strictpy.config.model import Config, Zone, zone_of
+from strictpy.io.allowlist_file import load_allowlist
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.syntax.context import FileContext, build_context
 from strictpy.syntax.engine import SyntaxRule, run_syntax_rules
@@ -117,7 +118,8 @@ def run_typed(
         is_test=is_test,
     )
     ids = frozenset(rule.meta.id for rule in rules)
-    found = check_sources((source_file,), config, facts, rules)
+    allowlist = load_allowlist(config.pure_functions)
+    found = check_sources((source_file,), config, facts, rules, allowlist)
     return tuple(d for d in found if d.rule_id in ids)
 
 
