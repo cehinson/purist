@@ -4,7 +4,7 @@
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
 
-install: ## Install dev tools (ruff, mypy) into .venv
+install: ## Install dev tools (ruff, mypy, pytest, hypothesis) into .venv
 	uv sync
 
 format: ## Format code and apply safe lint fixes
@@ -16,8 +16,8 @@ lint: ## Run ruff and mypy
 	uv run ruff check .
 	uv run mypy
 
-test: ## Run the unit tests
-	uv run python -m unittest discover -s tests -t . -q
+test: ## Run the tests in parallel and require full line and branch coverage
+	uv run pytest -q -n auto --cov
 
 selfcheck: ## Run strictpy on its own source
 	uv run strictpy check src
