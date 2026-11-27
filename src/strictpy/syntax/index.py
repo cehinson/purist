@@ -45,15 +45,22 @@ class ProjectIndex:
     """Classes defined across the files being checked, by qualified name."""
 
     classes: MappingProxyType[str, ClassEntry]
+    frozen_configs: MappingProxyType[str, bool] = MappingProxyType({})
+    """Module-level pydantic config constants, by full name: whether they set frozen=True."""
 
     def merged(self, entries: Iterable[ClassEntry]) -> "ProjectIndex":
         """A new index with `entries` added."""
-        return build_index((*self.classes.values(), *entries))
+        return build_index((*self.classes.values(), *entries), self.frozen_configs.items())
 
 
-def build_index(entries: Iterable[ClassEntry]) -> ProjectIndex:
-    """An index of the given class entries."""
-    return ProjectIndex(MappingProxyType({entry.qualname: entry for entry in entries}))
+def build_index(
+    entries: Iterable[ClassEntry], configs: Iterable[tuple[str, bool]] = ()
+) -> ProjectIndex:
+    """An index of the given class entries and pydantic config constants."""
+    return ProjectIndex(
+        MappingProxyType({entry.qualname: entry for entry in entries}),
+        MappingProxyType(dict(configs)),
+    )
 
 
 EMPTY_INDEX: Final = build_index(())

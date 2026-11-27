@@ -18,7 +18,8 @@ ENUM_BASES: Final = frozenset(
 )
 PROTOCOL_BASES: Final = frozenset({"typing.Protocol", "typing_extensions.Protocol"})
 NAMED_TUPLE_BASES: Final = frozenset({"typing.NamedTuple", "typing_extensions.NamedTuple"})
-PYDANTIC_BASES: Final = frozenset({"pydantic.BaseModel"})
+PYDANTIC_BASES: Final = frozenset({"pydantic.BaseModel", "pydantic.main.BaseModel"})
+CONFIG_DICTS: Final = frozenset({"pydantic.ConfigDict", "pydantic.config.ConfigDict"})
 NEUTRAL_BASES: Final = frozenset(
     {
         "builtins.object",
@@ -65,8 +66,12 @@ def record_decorator(cls: ast.ClassDef, ctx: FileContext) -> tuple[ast.expr, boo
     return None
 
 
-def is_pydantic_frozen(cls: ast.ClassDef) -> bool:
-    """True if a pydantic model sets `frozen=True` in its class keywords or `model_config`."""
+def is_pydantic_frozen(cls: ast.ClassDef, ctx: FileContext) -> bool | None:
+    """Whether a pydantic model is frozen; None if its config can't be resolved.
+
+    Handles `frozen=True` class keywords, an inline `model_config = ConfigDict(...)`, and
+    `model_config = NAME` where NAME is a project config constant in the index.
+    """
     if any(_is_true_keyword(keyword, "frozen") for keyword in cls.keywords):
         return True
     for stmt in cls.body:
@@ -75,10 +80,46 @@ def is_pydantic_frozen(cls: ast.ClassDef) -> bool:
                 ast.Assign(targets=[ast.Name(id="model_config")], value=value)
                 | ast.AnnAssign(target=ast.Name(id="model_config"), value=ast.expr() as value)
             ):
-                return _config_is_frozen(value)
+                return _config_value_frozen(value, ctx)
             case _:
                 pass
     return False
+
+
+def config_constants(ctx: FileContext) -> tuple[tuple[str, bool], ...]:
+    """Module-level `NAME = ConfigDict(...)` constants: (full name, sets frozen=True)."""
+    found: list[tuple[str, bool]] = []
+    for stmt in ctx.tree.body:
+        match stmt:
+            case (
+                ast.Assign(targets=[ast.Name(id=name)], value=value)
+                | ast.AnnAssign(target=ast.Name(id=name), value=ast.expr() as value)
+            ) if _is_config_literal(value, ctx):
+                found.append((f"{ctx.module}.{name}", _config_is_frozen(value)))
+            case _:
+                pass
+    return tuple(found)
+
+
+def _is_config_literal(value: ast.expr, ctx: FileContext) -> bool:
+    match value:
+        case ast.Call(func=func):
+            return ctx.qualified_name(func) in CONFIG_DICTS
+        case ast.Dict():
+            return True
+        case _:
+            return False
+
+
+def _config_value_frozen(value: ast.expr, ctx: FileContext) -> bool | None:
+    match value:
+        case ast.Name(id=name) if name not in ctx.imports:
+            return ctx.index.frozen_configs.get(f"{ctx.module}.{name}")
+        case ast.Name() | ast.Attribute():
+            reference = ctx.qualified_name(value)
+            return None if reference is None else ctx.index.frozen_configs.get(reference)
+        case _:
+            return _config_is_frozen(value)
 
 
 def classify(cls: ast.ClassDef, ctx: FileContext, local_exceptions: frozenset[str]) -> Kind:
@@ -88,7 +129,13 @@ def classify(cls: ast.ClassDef, ctx: FileContext, local_exceptions: frozenset[st
         return Kind.FROZEN_VALUE if record[1] else Kind.MUTABLE_RECORD
     bases = tuple(base_name(base, ctx) for base in cls.bases)
     if any(name in PYDANTIC_BASES for name in bases):
-        return Kind.FROZEN_VALUE if is_pydantic_frozen(cls) else Kind.MUTABLE_RECORD
+        match is_pydantic_frozen(cls, ctx):
+            case True:
+                return Kind.FROZEN_VALUE
+            case False:
+                return Kind.MUTABLE_RECORD
+            case None:
+                return Kind.UNKNOWN
     if any(name in ENUM_BASES for name in bases):
         return Kind.ENUM
     if any(name in NAMED_TUPLE_BASES for name in bases):

@@ -2,7 +2,7 @@
 
 import ast
 import dataclasses
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import final
@@ -11,14 +11,14 @@ from strictpy.catalog import KNOWN_IDS
 from strictpy.config.model import PURE_ZONES, Config, zone_of
 from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
-from strictpy.semantic.facts import TypeFacts
+from strictpy.semantic.facts import ClassFacts, TypeFacts
 from strictpy.semantic.properties import TypeJudge
 from strictpy.semantic.purity import PurityTable, infer_purity
 from strictpy.semantic.view import SemanticView
 from strictpy.suppress.baseline import Located
 from strictpy.suppress.comments import apply_suppressions, parse_suppressions
 from strictpy.syntax.callgraph import function_nodes
-from strictpy.syntax.classes import class_entries
+from strictpy.syntax.classes import class_entries, config_constants
 from strictpy.syntax.context import FileContext, build_context
 from strictpy.syntax.engine import SyntaxRule, parse_source, run_syntax_rules
 from strictpy.syntax.index import build_index
@@ -58,12 +58,18 @@ def check_sources(
         for source, tree in parsed
         if isinstance(tree, ast.Module)
     )
-    index = build_index(entry for _, ctx in contexts for entry in class_entries(ctx))
-    judge = type_judge(sources, config, facts)
+    index = build_index(
+        (entry for _, ctx in contexts for entry in class_entries(ctx)),
+        (constant for _, ctx in contexts for constant in config_constants(ctx)),
+    )
+    resolved = None if facts is None else resolve_models(facts, index.frozen_configs)
+    judge = type_judge(sources, config, resolved)
     typed = tuple(
         (
             source,
-            dataclasses.replace(ctx, index=index, semantic=semantic_view(ctx.module, facts, judge)),
+            dataclasses.replace(
+                ctx, index=index, semantic=semantic_view(ctx.module, resolved, judge)
+            ),
         )
         for source, ctx in contexts
     )
@@ -109,6 +115,35 @@ def type_judge(sources: tuple[Source, ...], config: Config, facts: TypeFacts | N
     )
     classes = MappingProxyType({}) if facts is None else facts.classes
     return TypeJudge(classes, extra_immutable=config.immutable_types, first_party=first_party)
+
+
+def resolve_models(facts: TypeFacts, configs: Mapping[str, bool]) -> TypeFacts:
+    """Settle whether each pydantic model is frozen, using the project's config constants.
+
+    A model's own config wins, then its nearest model base's. With no config anywhere a
+    model is mutable, as in pydantic. A config strictpy can't resolve stays unknown.
+    """
+    classes = facts.classes
+    settled = {
+        name: dataclasses.replace(info, frozen_record=_model_frozen(info, classes, configs))
+        for name, info in classes.items()
+        if info.is_model
+    }
+    return dataclasses.replace(facts, classes=MappingProxyType({**classes, **settled}))
+
+
+def _model_frozen(
+    info: ClassFacts, classes: Mapping[str, ClassFacts], configs: Mapping[str, bool]
+) -> bool | None:
+    for ancestor in info.ancestors:
+        current = classes.get(ancestor)
+        if current is None or not current.is_model:
+            continue
+        if current.frozen_record is not None:
+            return current.frozen_record
+        if current.config_ref is not None:
+            return configs.get(current.config_ref)
+    return False
 
 
 def _with_purity(ctx: FileContext, purity: PurityTable) -> FileContext:

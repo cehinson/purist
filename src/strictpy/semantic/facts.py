@@ -145,6 +145,10 @@ class ClassFacts:
     """Fields of dataclass, attrs, and NamedTuple classes."""
     class_attributes: tuple[Variable, ...]
     """Other variables assigned in the class body."""
+    is_model: bool = False
+    """A pydantic model. `frozen_record` None means its config could not be resolved."""
+    config_ref: str | None = None
+    """For `model_config = NAME`: the full name of NAME, resolved by strictpy."""
 
     @property
     def is_value(self) -> bool:
@@ -155,9 +159,13 @@ class ClassFacts:
 
     @property
     def is_service(self) -> bool:
-        """Anything with behavior and identity: not a value, record, protocol, or newtype."""
+        """Anything with behavior and identity: not a value, record, model, protocol, newtype."""
         return not (
-            self.is_value or self.frozen_record is False or self.is_protocol or self.is_newtype
+            self.is_value
+            or self.frozen_record is False
+            or self.is_model
+            or self.is_protocol
+            or self.is_newtype
         )
 
 
