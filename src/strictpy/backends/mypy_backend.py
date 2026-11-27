@@ -22,6 +22,7 @@ from mypy.nodes import (
     ClassDef,
     Decorator,
     Expression,
+    FakeInfo,
     ForStmt,
     FuncDef,
     IfStmt,
@@ -190,7 +191,9 @@ class _Lowering:
             and node.fullname == f"{tree.fullname}.{name}"
         }
         for definition in _classes(tree.defs):
-            self.record(definition.info)
+            # A class in code mypy finds unreachable is never analyzed; its info is a stub.
+            if not isinstance(definition.info, FakeInfo):
+                self.record(definition.info)
         return ModuleTypes(
             module=tree.fullname,
             expressions=MappingProxyType(expressions),

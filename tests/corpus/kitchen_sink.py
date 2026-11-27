@@ -314,6 +314,17 @@ def matcher(value: object, color: Color, shape: Point | Order) -> str:
             return str(other)
 
 
+def unreachable_class(value: int) -> None:
+    # mypy never analyzes a class in unreachable code; its TypeInfo is a stub (crashed once).
+    match value:
+        case _:
+            pass
+        case _:
+
+            class Orphan:
+                x = 1
+
+
 async def agen() -> AsyncIterator[int]:
     for i in range(3):
         yield i
