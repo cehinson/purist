@@ -104,11 +104,11 @@ class MypyBackend:
                 MappingProxyType({}), MappingProxyType({}), _errors(error.messages, root)
             )
         lowering = _Lowering()
-        targets = frozenset(source.module for source in sources)
+        texts = {source.module: source.text or "" for source in sources}
         modules = {
-            name: lowering.module(tree, result.types)
+            name: lowering.module(tree, result.types, texts[name].splitlines())
             for name, tree in result.files.items()
-            if name in targets
+            if name in texts
         }
         return TypeFacts(
             modules=MappingProxyType(modules),
@@ -156,7 +156,9 @@ class _Lowering:
         self.classes: dict[str, ClassFacts] = {}
         self._pending: set[str] = set()
 
-    def module(self, tree: MypyFile, types: Mapping[Expression, Type]) -> ModuleTypes:
+    def module(
+        self, tree: MypyFile, types: Mapping[Expression, Type], lines: list[str]
+    ) -> ModuleTypes:
         expressions: dict[SpanKey, TypeRef] = {}
         definitions: dict[SpanKey, str] = {}
         for expr in get_subexpressions(tree):
@@ -165,6 +167,8 @@ class _Lowering:
                 continue
             if type(expr).__name__ == "TempNode":
                 continue
+            if not (_is_ascii(lines, expr.line) and _is_ascii(lines, expr.end_line)):
+                continue  # see _is_ascii
             key = (expr.line, expr.column, expr.end_line, expr.end_column)
             expressions.setdefault(key, self.type(found))
             target = _definition(found)
@@ -289,6 +293,17 @@ class _Lowering:
             if name is not None
         )
         return Signature(params=params, returns=self.type(callable_type.ret_type))
+
+
+def _is_ascii(lines: list[str], line: int) -> bool:
+    """Whether a line is plain ASCII.
+
+    On lines with non-ASCII characters, mypy's columns match neither `ast`'s byte offsets
+    nor character offsets, so a span key could point at the wrong expression. Types on
+    those lines are dropped: rules see no type there, which hides problems but never
+    invents them.
+    """
+    return 0 < line <= len(lines) and lines[line - 1].isascii()
 
 
 def _definition(t: Type) -> str | None:

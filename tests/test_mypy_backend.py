@@ -142,6 +142,21 @@ class MypyBackendTest(unittest.TestCase):
         self.assertIn("sample.Repo.get", names)
         self.assertNotIn("sample.Service", names)
 
+    def test_analyze_non_ascii_lines_get_no_types(self) -> None:
+        source = (
+            "def f(xs: tuple[str, ...]) -> str:\n"
+            '    head = "→" + xs[0].upper()\n'
+            "    return head.lower()\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "uni.py").write_text(source, encoding="utf-8")
+            facts = MypyBackend().analyze((root / "uni.py",), root)
+        module = facts.modules["uni"]
+        lines = {key[0] for key in module.expressions}
+        self.assertNotIn(2, lines)  # mypy's columns are unreliable on this line
+        self.assertIn("builtins.str.lower", module.definitions.values())
+
     def test_analyze_callables_lower_to_callable(self) -> None:
         expressions = self.facts.modules["sample"].expressions
         self.assertIn(CallableT(), expressions.values())
