@@ -120,7 +120,17 @@ class TypeJudge:
                 return name in MUTABLE_CONTAINERS or any(
                     base in MUTABLE_CONTAINERS for base in self._mro(name)
                 )
-            case _:
+            case (
+                TupleT()
+                | UnionT()
+                | LiteralT()
+                | CallableT()
+                | TypeObjT()
+                | NoneT()
+                | TypeVarT()
+                | AnyT()
+                | UnknownT()
+            ):
                 return False
 
     def is_closed(self, t: TypeRef) -> bool:
@@ -137,7 +147,7 @@ class TypeJudge:
                 if facts is None:
                     return False
                 return facts.is_enum or facts.is_final or self._effectively_final(facts)
-            case _:
+            case TupleT() | CallableT() | TypeObjT() | TypeVarT() | AnyT() | UnknownT():
                 return False
 
     def describe(self, t: TypeRef) -> str:
@@ -229,4 +239,5 @@ class TypeJudge:
 
 
 def _short(fullname: str) -> str:
-    return fullname.removeprefix("builtins.")
+    """The last part of a dotted name: `typing.Mapping` gives `Mapping`."""
+    return fullname.rsplit(".", maxsplit=1)[-1]
