@@ -5,7 +5,7 @@ see a backend's types. Expression types are keyed by source span, which matches 
 `ast` spans the rules already walk.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import final
 
@@ -19,6 +19,8 @@ class NamedT:
 
     fullname: str
     args: tuple["TypeRef", ...] = ()
+    alias: str | None = field(default=None, compare=False)
+    """The type alias it was written as (`JsonValue`), for messages. Not part of equality."""
 
 
 @final
@@ -36,6 +38,8 @@ class UnionT:
     """A union of types."""
 
     members: tuple["TypeRef", ...]
+    alias: str | None = field(default=None, compare=False)
+    """The type alias it was written as (`Detail`), for messages. Not part of equality."""
 
 
 @final
@@ -151,6 +155,8 @@ class ClassFacts:
     """For `model_config = NAME`: the full name of NAME, resolved by strictpy."""
     methods: frozenset[str] = frozenset()
     """Names of the class's methods, including inherited ones."""
+    is_typed_dict: bool = False
+    """A `TypedDict`: a plain `dict` at runtime."""
 
     @property
     def is_value(self) -> bool:

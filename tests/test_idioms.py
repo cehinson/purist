@@ -214,6 +214,49 @@ class UnknownIsNotMutableTest(RuleTestCase):
         )
 
 
+class TypedDictAndAliasTest(unittest.TestCase):
+    def test_typed_dicts_are_mutable_and_shared_pydantic_configs_are_not(self) -> None:
+        found = run_typed(
+            """
+            from typing import Final, TypedDict
+            from pydantic import ConfigDict
+
+            STRICT: Final = ConfigDict(frozen=True, extra="forbid")
+
+            class Movie(TypedDict):
+                title: str
+
+            DEFAULT: Final = Movie(title="x")
+            """,
+            mod.RULES,
+            zone=Zone.CORE,
+            config=with_library_defaults(Config(core=("app.domain",))),
+        )
+        messages = [d.what for d in found if d.rule_id == "MOD001"]
+        self.assertEqual(messages, ["module-level `DEFAULT` has mutable type `Movie`"])
+
+    def test_messages_name_aliases_instead_of_expanding_them(self) -> None:
+        found = run_typed(
+            """
+            type Json = dict[str, Json] | list[Json] | str | int | None
+            Detail = str | int | None
+
+            def parse(data: dict[str, Json], extra: list[Detail]) -> None:
+                print(data, extra)
+            """,
+            imm.RULES,
+            zone=Zone.CORE,
+        )
+        messages = [d.what for d in found if d.rule_id == "IMM005"]
+        self.assertEqual(
+            messages,
+            [
+                "parameter `data` has mutable type `dict[str, Json]`",
+                "parameter `extra` has mutable type `list[Detail]`",
+            ],
+        )
+
+
 class ConftestTest(unittest.TestCase):
     def test_conftest_is_the_test_suites_composition_root(self) -> None:
         text = "from hypothesis import settings\n\nsettings.register_profile('ci')\n"
