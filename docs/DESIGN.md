@@ -1,0 +1,742 @@
+# strictpy — Design Document
+
+| | |
+|---|---|
+| **Status** | Proposed |
+| **Last updated** | 2026-11-27 |
+| **Rule reference** | [RULES.md](RULES.md) |
+
+`strictpy` is a working name.
+
+---
+
+## Table of Contents
+
+1. [Summary](#1-summary)
+2. [Goals](#2-goals)
+3. [The programming model](#3-the-programming-model)
+   - [3.1 Core and shell](#31-core-and-shell)
+   - [3.2 Zones](#32-zones)
+   - [3.3 Terms](#33-terms)
+   - [3.4 Example](#34-example)
+4. [Rules](#4-rules)
+   - [4.1 The bar for a rule](#41-the-bar-for-a-rule)
+   - [4.2 Error messages](#42-error-messages)
+   - [4.3 Rule catalog](#43-rule-catalog)
+   - [4.4 Existing tools](#44-existing-tools)
+5. [Architecture](#5-architecture)
+   - [5.1 Technology](#51-technology)
+   - [5.2 Pipeline](#52-pipeline)
+   - [5.3 Package layout](#53-package-layout)
+   - [5.4 Core data types](#54-core-data-types)
+   - [5.5 Syntax pass](#55-syntax-pass)
+   - [5.6 Semantic pass](#56-semantic-pass)
+   - [5.7 Purity inference](#57-purity-inference)
+6. [Adoption: suppressions and baseline](#6-adoption-suppressions-and-baseline)
+7. [Running strictpy](#7-running-strictpy)
+   - [7.1 CLI](#71-cli)
+   - [7.2 Integrations](#72-integrations)
+   - [7.3 Performance](#73-performance)
+8. [Configuration](#8-configuration)
+9. [Testing](#9-testing)
+10. [Delivery plan](#10-delivery-plan)
+11. [Edge-case decisions](#11-edge-case-decisions)
+
+---
+
+## 1. Summary
+
+`strictpy` is an opinionated Python linter. It enforces one design: a **pure, immutable, fully typed core** with all I/O and wiring in a thin **shell**.
+
+It enforces five things:
+
+1. **Dependency injection.** Services get their dependencies passed in.
+2. **Pure functions.** Core code has no I/O, hidden state, or side effects.
+3. **Immutable data.** Frozen dataclasses, tuples, and no mutable globals.
+4. **Exhaustive matching.** Every state is handled. No wildcards on closed types.
+5. **Sum types.** States are closed unions, not flags and optional fields.
+
+`strictpy` is written in Python and has **no runtime dependencies**. It uses only the standard library. The syntax tier uses the stdlib `ast` module. The type tier uses **the project's own mypy**: it imports mypy from the environment it runs in, and the project already has mypy installed for the strict preset. If mypy is not available, only the syntax tier runs. It runs mypy once, with a strict preset, and reports mypy's own errors together with its own, so a project needs one command for all type and design checks. ruff stays a separate tool, with a preset we ship.
+
+---
+
+## 2. Goals
+
+- **Readable, maintainable code over the long term.** Every rule must serve this.
+- **Precise rules.** A rule only fires when the code really breaks it. A noisy rule is a bug in `strictpy`.
+- **Fixable errors.** Every error says what is wrong, why, and what the fix looks like. Humans and AI agents should be able to act on it directly.
+- **Opinionated.** Rules have no thresholds or tuning knobs. The only coarse controls are zones, per-line suppressions, and a baseline.
+- **Fast feedback.** The syntax tier runs on every edit in well under a second.
+
+`strictpy` is **not** a style checker, formatter, or replacement type checker. Naming, comments, and function length are left to code review.
+
+---
+
+## 3. The programming model
+
+### 3.1 Core and shell
+
+The **core** makes decisions. The **shell** talks to the world. Data is parsed into frozen domain types once, at the edge. After that, the core trusts its types.
+
+```mermaid
+flowchart LR
+    IN["Outside world<br/>HTTP, files, env, clock"] --> PARSE["Shell<br/>parse input into<br/>frozen domain types"]
+    PARSE --> CORE["Core<br/>pure decision,<br/>returns a sum type"]
+    CORE --> ACT["Shell<br/>match on the result,<br/>perform effects"]
+    ACT --> OUT["Outside world"]
+```
+
+### 3.2 Zones
+
+Every module belongs to one zone. The zone decides which rules apply.
+
+| Zone | Holds | Guarantees |
+|---|---|---|
+| **Core** | Domain logic | Pure, deeply immutable, exhaustively matched |
+| **Kernel** | Hot-path code (numeric loops, numpy) | Pure from the outside. May mutate local buffers and return freshly built mutable objects. |
+| **Shell** | I/O, adapters, services, concurrency | No import-time effects. Dependencies injected. Work sent to threads is pure. |
+| **Composition root** | Entry point and wiring | May build services, read env and argv, and catch all exceptions. |
+
+Modules not listed in config are **shell**. Imports only go one way. An arrow means "may import":
+
+```mermaid
+flowchart LR
+    ROOT["Composition root"] --> SHELL["Shell"]
+    ROOT --> CORE["Core"]
+    ROOT --> KERNEL["Kernel"]
+    SHELL --> CORE
+    SHELL --> KERNEL
+    CORE <--> KERNEL
+```
+
+**Concurrency lives in the shell.** `async` exists to wait on effects (I/O, time, other tasks), so core and kernel are synchronous. The shell runs I/O concurrently and hands the results to the core. When logic needs more data partway through, the core returns a "need X" variant and the shell fetches it (the *sans-I/O* pattern).
+
+**Parallelism also lives in the shell,** and this design makes it safe. The shell may send only pure functions and deeply immutable arguments to threads, processes, or interpreters (rules `PAR001` and `PAR002`). That rules out data races for that work, which matters on free-threaded Python.
+
+### 3.3 Terms
+
+| Term | Meaning |
+|---|---|
+| **Value class** | Frozen dataclass, `NamedTuple`, `Enum`, frozen attrs or pydantic model, or exception class. |
+| **Service class** | Any other class that is not a `Protocol`. Classification is structural. There is no marker. |
+| **Closed type** | `Enum`, `Literal[...]`, `bool`, a `@final` class, or a union of closed types. |
+| **Deeply immutable** | Cannot change at any depth: `int`, `str`, `bytes`, `None`, `Enum`, `frozenset[T]`, `tuple[T, ...]`, `MappingProxyType`, or a frozen value class whose fields are all deeply immutable. Unknown third-party types are **mutable** unless listed in config. |
+| **Pure function** | No direct effects, and calls only pure functions. Inferred for project code and allowlisted for libraries. **Unknown means impure.** |
+
+### 3.4 Example
+
+```python
+# myapp/domain/checkout.py — CORE
+type Decision = Approved | Rejected
+
+@final
+@dataclass(frozen=True, slots=True)
+class Approved:
+    order: Orde
+
+@final
+@dataclass(frozen=True, slots=True)
+class Rejected:
+    reason: RejectReason
+
+def checkout(cart: Cart, prices: PriceList, user: User, now: datetime) -> Decision:
+    match user.status:
+        case UserStatus.ACTIVE:
+            return Approved(build_order(cart, prices, now))
+        case UserStatus.SUSPENDED:
+            return Rejected(RejectReason.ACCOUNT_SUSPENDED)
+        case UserStatus.UNVERIFIED:
+            return Rejected(RejectReason.NEEDS_VERIFICATION)
+```
+
+```python
+# myapp/adapters/http.py — SHELL
+async def handle_checkout(cart_id: CartId, deps: Deps) -> Response:
+    cart, prices, user = await asyncio.gather(
+        deps.carts.get(cart_id),
+        deps.pricing.current(),
+        deps.users.get_by_cart(cart_id),
+    )
+    decision = checkout(cart, prices, user, now=deps.clock.now())
+    match decision:
+        case Approved(order):
+            await deps.orders.save(order)
+            return ok(order)
+        case Rejected(reason):
+            return error(reason)
+```
+
+- The core gets `now` as a **value**. Only the shell holds the `Clock` service.
+- Failures are a **domain union** (`Approved | Rejected`), not exceptions or a generic `Result`.
+- Adding a `UserStatus` makes every `match` that does not handle it fail the check.
+
+---
+
+## 4. Rules
+
+### 4.1 The bar for a rule
+
+A rule ships only if it is:
+
+1. **Decidable** from the syntax tree, or from the syntax tree plus types.
+2. **Precise.** Almost no false positives.
+3. **Fixable** in one obvious way.
+4. **About a property** (purity, immutability, exhaustiveness, layering), not taste.
+5. **Not redundant.** If another rule or an existing tool already catches it, it is not added.
+
+Every rule is checked against a corpus of real projects before it ships ([Section 9](#9-testing)). There are no opt-in rules in v1. Candidates such as "two optional fields should be a sum type" are added only if corpus data shows they meet the bar.
+
+Each rule needs one level of analysis:
+
+- **S**: syntax only. Runs per file and fast.
+- **T**: needs types.
+- **G**: needs the whole-program call graph.
+
+### 4.2 Error messages
+
+The message is the product. For AI agents, it is the instruction they follow. Every message has **what**, **why**, and **fix**:
+
+```text
+myapp/domain/pricing.py:42:15  EFF001  core function `score_order` calls `datetime.now()`
+  why:  core code must be deterministic; time is an input, not a lookup.
+  fix:  add a `now: datetime` parameter; the shell reads it from its Clock service.
+```
+
+For transitive purity errors, the message shows the **reason chain**:
+
+```text
+myapp/domain/pricing.py:18:1  EFF002  core function `total` is not pure
+  why:  total → apply_discount (pricing.py:30) → log_event (events.py:12) → logging.info
+  fix:  return the event as a value and let the shell log it.
+```
+
+### 4.3 Rule catalog
+
+[RULES.md](RULES.md) has a bad/good example for every rule.
+
+#### LAY — Layering
+
+| ID | Zones | Rule | Level |
+|---|---|---|---|
+| LAY001 | core, kernel | No imports of shell modules or the composition root. | S |
+| LAY002 | all | Nothing imports the composition root. | S |
+| LAY003 | core, kernel | No imports of effect-only modules (`os`, `sys`, `subprocess`, `socket`, `logging`, `random`, `time`, `threading`, `multiprocessing`, `asyncio`, HTTP and DB clients). | S |
+| LAY004 | core, kernel | No `async def` or `await`. | S |
+
+#### EFF — Effects
+
+| ID | Zones | Rule | Level |
+|---|---|---|---|
+| EFF001 | core, kernel | No calls to known effectful functions (`print`, `open`, `datetime.now`, `uuid4`, `Path.read_text`, …). | S / T |
+| EFF002 | core, kernel | Calls only functions that are known to be pure. | G |
+| EFF003 | core, kernel | No `global` or `nonlocal`. | S |
+| EFF004 | core, kernel | No mutating parameters. | T |
+| EFF005 | core | Local mutable values must not escape (returned, yielded, stored, or captured). | S |
+| EFF006 | kernel | Must not return a parameter or anything reachable from one. Returned mutable values must be freshly built. | S |
+
+#### IMM — Immutability
+
+| ID | Zones | Rule | Level |
+|---|---|---|---|
+| IMM001 | core | Classes are value classes, `Protocol`s, or exceptions. | S |
+| IMM002 | all | Dataclasses, attrs, and pydantic models are frozen. | S |
+| IMM003 | all | Value class fields are deeply immutable. | T |
+| IMM004 | core | Return types are deeply immutable. | T |
+| IMM005 | core | Parameter types are deeply immutable or read-only (`Sequence`, `Mapping`, `AbstractSet`, `Iterable`). | T |
+| IMM006 | all | Class attributes are deeply immutable and `Final`. | T |
+| IMM007 | all | `object.__setattr__` on `self` only inside `__post_init__`. | S |
+
+#### MOD — Module level
+
+| ID | Zones | Rule | Level |
+|---|---|---|---|
+| MOD001 | all | Module-level bindings are deeply immutable. | T |
+| MOD002 | all | Module-level constants are annotated `Final`. | S |
+| MOD003 | all but root | No side effects at import time. | S / G |
+| MOD004 | all but root | `os.environ`, `os.getenv`, `sys.argv`, and config files are read only in the composition root. | S |
+
+#### DI — Dependency injection
+
+| ID | Zones | Rule | Level |
+|---|---|---|---|
+| DI001 | all but root and tests | Service classes are built only in the composition root. | T |
+| DI002 | all | A service's dependencies are typed as `Protocol`s, not concrete classes. | T |
+| DI003 | core, kernel | Parameters must not be service-typed. Pass values, not services. | T |
+
+#### SUM — Sum types and matching
+
+| ID | Zones | Rule | Level |
+|---|---|---|---|
+| SUM001 | all | No wildcard or catch-all capture on a closed subject, except `case _: assert_never(x)`. | T |
+| SUM002 | all | No `if/elif` dispatch on a closed type. Use `match`. | T |
+| SUM003 | core | Class patterns require a closed subject. | T |
+| SUM004 | all | Concrete classes are final. Only `Protocol`, `Exception`, `Enum`, and fully abstract ABCs may be subclassed. | S |
+
+#### ERR — Errors
+
+| ID | Zones | Rule | Level |
+|---|---|---|---|
+| ERR001 | core, kernel | No `except Exception`, `except BaseException`, or bare `except`. | S |
+| ERR002 | core, kernel | `raise` only for programmer errors (`AssertionError`, `assert_never`), plus `ValueError` in `__post_init__`. Domain failures are returned as a union. | S |
+| ERR003 | all but root | No `try: import … except ImportError:` fallbacks. | S |
+| ERR004 | shell | No `except Exception` or `BaseException`. Catch-alls belong in the composition root. | S |
+
+#### PAR — Parallelism
+
+| ID | Zones | Rule | Level |
+|---|---|---|---|
+| PAR001 | shell, root | Callables passed to threads, executors, pools, or interpreters must be pure. | G |
+| PAR002 | shell, root | Arguments passed to them must be deeply immutable. | T |
+
+#### TST — Tests
+
+| ID | Zones | Rule | Level |
+|---|---|---|---|
+| TST001 | core tests | No `unittest.mock`, `mocker`, or `monkeypatch`. Core tests use plain values. | S |
+
+#### SUP — Suppressions
+
+| ID | Rule |
+|---|---|
+| SUP001 | A suppression names one rule and gives a reason. |
+| SUP002 | Unknown rule IDs in suppressions are errors. |
+| SUP003 | Unused suppressions are errors. |
+| SUP004 | With `--diff`, a change may not add suppressions. |
+
+### 4.4 Existing tools
+
+We don't rebuild what exists. `strictpy` ships two presets.
+
+**mypy** (run inside `strictpy`, see [5.6](#56-semantic-pass)):
+
+```toml
+[tool.mypy]
+strict = true
+disallow_any_explicit = true
+disallow_any_expr = true
+warn_unreachable = true
+strict_equality = true
+enable_error_code = [
+    "exhaustive-match", "ignore-without-code", "redundant-expr",
+    "truthy-bool", "possibly-undefined", "explicit-override",
+]
+```
+
+**ruff:**
+
+```toml
+[tool.ruff.lint]
+extend-select = [
+    "E722", "BLE001", "S110", "S112",   # bare / blind / silent except
+    "FBT",                              # boolean positional arguments
+    "B006", "B008", "RUF009", "RUF012", # mutable or call defaults, mutable class attrs
+    "PLW0603",                          # global statement
+    "PGH003",                           # blanket type: ignore
+    "T201", "T203",                     # print / pprint
+    "ANN",                              # annotations
+]
+```
+
+We picked **mypy over basedpyright** because `strictpy` already runs mypy for type information. One type checker means one source of truth and no disagreement between tools.
+
+---
+
+## 5. Architecture
+
+### 5.1 Technology
+
+| Choice | Decision |
+|---|---|
+| Language | **Python.** Fast enough (measured in [7.3](#73-performance)), and the same language as the users and the type checker. |
+| Syntax trees | **Stdlib `ast`.** CPython's own parser: exact, current, and fast. |
+| Type information | **mypy as a library**, hidden behind a `TypeBackend` interface. mypy is not a declared dependency. The backend imports the project's mypy at runtime and falls back to the syntax tier if mypy is missing. |
+| Dependencies | **None.** Stdlib only: `ast`, `tokenize`, `tomllib`, `hashlib`, `json`, `argparse`, `concurrent.futures`. Tests use `unittest`. |
+| Not used | ruff (no plugin API), mypy plugins (not a linting API), pyright (TypeScript, no plugins), tree-sitter (no types, and no speed gain where it matters), Rust (the slow part is type inference, which Rust has no library for). |
+
+When ty or pyrefly offers a stable API, we add a backend behind `TypeBackend`. No rule changes.
+
+### 5.2 Pipeline
+
+```mermaid
+flowchart LR
+    CLI["CLI"] --> CFG["Load config"]
+    CFG --> DISC["Find files,<br/>assign zones"]
+    DISC --> SYN["Syntax pass<br/>(ast, parallel)"]
+    DISC --> BACK["mypy backend"]
+    BACK --> MYPYERR["mypy errors"]
+    BACK --> FACTS["Module facts"]
+    FACTS --> PUR["Purity inference"]
+    FACTS --> SEM["Semantic rules"]
+    PUR --> SEM
+    SYN --> FILT["Suppressions<br/>+ baseline"]
+    SEM --> FILT
+    MYPYERR --> FILT
+    FILT --> OUT["Output"]
+```
+
+1. Load `[tool.strictpy]` into a frozen `Config`.
+2. Find files and assign each module a zone.
+3. **Syntax pass:** parse each file with `ast` and run the S rules. Files run in parallel.
+4. **mypy backend:** run mypy once. Collect its errors and lower its typed trees into **module facts**.
+5. **Purity inference** over the facts.
+6. **Semantic rules** (T and G) over the facts.
+7. Apply suppressions and the baseline, then print.
+
+`--fast` stops after step 3.
+
+### 5.3 Package layout
+
+`strictpy` follows its own rules. Everything is core except file access, mypy, git, and the CLI.
+
+```text
+strictpy/
+├── cli.py                  # composition root
+├── config/
+│   ├── model.py            # core:  Config, Zone, zone lookup
+│   └── load.py             # shell: pyproject.toml → Config
+├── model/
+│   ├── diagnostics.py      # core:  Span, Diagnostic
+│   ├── rules.py            # core:  RuleMeta, SyntaxRule, SemanticRule
+│   └── facts.py            # core:  ModuleFacts, FunctionFacts, TypeRef
+├── syntax/
+│   ├── engine.py           # core:  single-pass dispatch
+│   ├── context.py          # core:  FileContext (parents, scopes, imports)
+│   └── rules/              # core:  lay.py, eff.py, imm.py, …
+├── semantic/
+│   ├── engine.py           # core
+│   ├── immutability.py     # core:  is_deeply_immutable
+│   ├── purity.py           # core:  call graph, SCCs, propagation
+│   └── rules/              # core
+├── backends/
+│   ├── base.py             # core:  TypeBackend Protocol
+│   └── mypy_backend.py     # shell: the only module that imports mypy
+├── suppress/
+│   ├── comments.py         # core:  parse suppressions from tokens
+│   └── baseline.py         # core:  fingerprints
+├── output/formats.py       # core:  text / JSON / hook / SARIF
+├── data/pure_stdlib.toml   # allowlist of pure stdlib functions
+└── io/                     # shell: files, cache, git
+```
+
+### 5.4 Core data types
+
+```python
+class Zone(Enum):
+    CORE = "core"
+    KERNEL = "kernel"
+    SHELL = "shell"
+    ROOT = "root"
+
+class Level(Enum):
+    SYNTAX = "S"
+    TYPED = "T"
+    GRAPH = "G"
+
+@final
+@dataclass(frozen=True, slots=True)
+class Span:
+    path: st
+    line: int
+    col: int
+    end_line: int
+    end_col: int
+
+@final
+@dataclass(frozen=True, slots=True)
+class Diagnostic:
+    rule_id: st
+    span: Span
+    what: st
+    why: st
+    fix: st
+
+@final
+@dataclass(frozen=True, slots=True)
+class RuleMeta:
+    id: st
+    zones: frozenset[Zone]
+    level: Level
+
+@final
+@dataclass(frozen=True, slots=True)
+class SyntaxRule:
+    meta: RuleMeta
+    node_types: tuple[type[ast.AST], ...]
+    check: Callable[[ast.AST, FileContext], tuple[Diagnostic, ...]]
+```
+
+Rules are pure functions. They **return** diagnostics rather than report them as a side effect.
+
+### 5.5 Syntax pass
+
+The engine walks each tree **once** and gives each node only to the rules registered for its type and active in the file's zone.
+
+```python
+def run_syntax_rules(tree: ast.Module, ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> tuple[Diagnostic, ...]:
+    by_type = index_by_node_type(rules, ctx.zone)
+    found: list[Diagnostic] = []          # local mutation, does not escape
+    for node in ast.walk(tree):
+        for rule in by_type.get(type(node), ()):
+            found.extend(rule.check(node, ctx))
+    return tuple(found)
+```
+
+`FileContext` is built once per file before the walk. It holds the zone, a parent map, a scope table (parameters, locals, and globals per function), and the import table.
+
+Example rule:
+
+```python
+def _check_global(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+    match node:
+        case ast.Global() | ast.Nonlocal():
+            return (ctx.diagnostic(
+                EFF003_META, node,
+                what=f"`{type(node).__name__.lower()}` in {ctx.zone.value} code",
+                why="hidden shared state makes results depend on call order.",
+                fix="pass the value in and return the new value.",
+            ),)
+        case _:
+            return ()
+
+EFF003: Final = SyntaxRule(meta=EFF003_META, node_types=(ast.Global, ast.Nonlocal), check=_check_global)
+```
+
+### 5.6 Semantic pass
+
+Rules never see mypy's trees. The backend **lowers** mypy's typed trees into small, frozen **facts**, and rules only read facts.
+
+```mermaid
+flowchart LR
+    SRC["Source files"] --> MYPY["mypy build API"]
+    MYPY --> ERR["mypy errors<br/>(reported as-is)"]
+    MYPY --> LOWER["Lower typed trees"]
+    LOWER --> FACTS["Module facts"]
+    FACTS --> RULES["Semantic rules"]
+    FACTS <--> CACHE["Fact cache<br/>(by module hash)"]
+```
+
+This keeps rules simple, makes facts cacheable, and keeps mypy in one module.
+
+```python
+class TypeBackend(Protocol):
+    def analyze(self, modules: tuple[ModuleSource, ...]) -> BackendResult: ...
+
+@final
+@dataclass(frozen=True, slots=True)
+class BackendResult:
+    facts: tuple[ModuleFacts, ...]
+    type_errors: tuple[Diagnostic, ...]     # mypy's own errors, passed through
+
+type TypeRef = NamedT | TupleT | UnionT | LiteralT | CallableT | NoneT | AnyT
+
+@final
+@dataclass(frozen=True, slots=True)
+class FunctionFacts:
+    fullname: st
+    zone: Zone
+    span: Span
+    params: tuple[ParamFact, ...]
+    returns: TypeRef
+    calls: tuple[CallFact, ...]               # resolved callee, or Unknown
+    direct_effects: tuple[EffectFact, ...]
+    matches: tuple[MatchFact, ...]
+    dispatch_chains: tuple[DispatchFact, ...]
+
+@final
+@dataclass(frozen=True, slots=True)
+class ModuleFacts:
+    name: st
+    zone: Zone
+    imports: tuple[ImportFact, ...]
+    bindings: tuple[BindingFact, ...]
+    classes: tuple[ClassFacts, ...]
+    functions: tuple[FunctionFacts, ...]
+```
+
+**Immutability is `strictpy` logic, not backend logic.** `is_deeply_immutable(t: TypeRef, classes: ClassIndex) -> bool` is a pure recursive function. Backends only describe types.
+
+**mypy backend settings:** `export_types = True`, `preserve_asts = True`, incremental cache on, and checked files marked as targets so their trees are kept. We pin a supported mypy version range and test against each version in it.
+
+### 5.7 Purity inference
+
+```mermaid
+flowchart LR
+    FF["Function facts"] --> DIRECT["Direct effects"]
+    FF --> GRAPH["Call graph"]
+    GRAPH --> SCC["Strongly connected<br/>components"]
+    ALLOW["Allowlist"] --> PROP["Propagate in reverse<br/>topological order"]
+    DIRECT --> PROP
+    SCC --> PROP
+    PROP --> RES["Pure / Impure<br/>+ reason chain"]
+```
+
+1. Collect each function's **direct effects**: denylisted calls, `global`, parameter mutation, domain `raise`, and so on.
+2. Build the **call graph** from resolved callees. Method calls resolve through the receiver's type.
+3. Group mutual recursion into **strongly connected components** (Tarjan).
+4. **Propagate** in reverse topological order. A component is impure if any member has a direct effect or calls something impure.
+5. Library functions are pure only if they are **allowlisted**. Unknown callees are **impure**.
+
+```python
+type Purity = Pure | Impure
+
+@final
+@dataclass(frozen=True, slots=True)
+class Impure:
+    chain: tuple[Span, ...]     # total → apply_discount → log_event → logging.info
+```
+
+**Higher-order functions.** Calling a `Callable` parameter counts as pure inside the function. Each call site is checked instead: the function passed in must be pure. This keeps `map`-style code working without a full effect system.
+
+**Allowlist.** We ship a curated `pure_stdlib.toml`. Projects add third-party functions in their own allowlist file, and that file is owned by humans (protect it with `CODEOWNERS`).
+
+---
+
+## 6. Adoption: suppressions and baseline
+
+**Suppressions** are per line, name one rule, and require a reason. There are no file-wide or blanket disables. To relax a whole area, put it in a different zone.
+
+```python
+total = vendor.apply(rates)  # strictpy: allow[EFF002] reason="vendored, pure, not annotated"
+```
+
+**Baseline.** An existing project runs `strictpy baseline` once. Current violations are recorded, and only new ones fail. Entries are fingerprints, not line numbers, so they survive unrelated edits:
+
+```python
+def fingerprint(d: Diagnostic, symbol: str, line_text: str) -> str:
+    return sha256(f"{d.rule_id}|{d.span.path}|{symbol}|{normalize(line_text)}")
+```
+
+The baseline can only shrink. Updating it removes fixed entries and never adds new ones.
+
+**Diff mode** (`--diff=origin/main`) reports only changed lines and fails if the change adds suppressions (`SUP004`). This stops agents from suppressing their way past rules.
+
+---
+
+## 7. Running strictpy
+
+### 7.1 CLI
+
+| Command | Purpose |
+|---|---|
+| `strictpy check [paths]` | All rules, plus mypy errors. |
+| `strictpy check --fast [paths]` | Syntax rules only. |
+| `strictpy check --diff=REF` | Only changes since `REF`. |
+| `strictpy explain RULE` | Show a rule's explanation and example. |
+| `strictpy zones` | Show each module's zone. |
+| `strictpy baseline` | Create or shrink the baseline. |
+
+**Formats:** `text`, `json`, `hook`, and `sarif`. **Exit codes:** `0` clean, `1` violations, `2` tool or config error. In `hook` format, results go to stderr and violations exit `2`.
+
+### 7.2 Integrations
+
+| Where | Command |
+|---|---|
+| Agent hook (e.g. Claude Code `PostToolUse`) | `strictpy check --fast --format=hook <file>` |
+| pre-commit | `strictpy check --fast` |
+| CI | `strictpy check --diff=origin/main --format=sarif` |
+
+### 7.3 Performance
+
+Measured with stdlib `ast` on Python 3.14's standard library (996 files, ~420,000 lines), single-threaded:
+
+| Step | Time |
+|---|---|
+| Parse all files | 1.76 s |
+| One walk with 6 rules | 1.87 s |
+
+A 50,000-line project takes about half a second for the syntax tier, before parallelism. The semantic tier is bounded by mypy: seconds when warm, longer when cold.
+
+```mermaid
+flowchart LR
+    subgraph fast["Fast tier: every edit"]
+        direction LR
+        E["Edit"] --> S["Syntax rules<br/>on that file"] --> F["Result in<br/>under 1 s"]
+    end
+    subgraph full["Full tier: CI"]
+        direction LR
+        C["Changed files<br/>+ dependents"] --> A["All rules<br/>+ mypy"] --> R["Report"]
+    end
+```
+
+**What we do:** two tiers; per-file result cache keyed by content hash; fact and purity cache keyed by module hash plus dependency hashes; and a parallel syntax pass.
+
+**What we don't do yet:** a daemon or an LSP server. We add them only if the warm semantic tier turns out too slow in practice.
+
+---
+
+## 8. Configuration
+
+The configuration surface is deliberately small:
+
+```toml
+[tool.strictpy]
+core             = ["myapp.domain"]
+kernel           = ["myapp.numerics"]
+composition_root = "myapp.main"
+core_tests       = ["tests/domain"]
+
+pure_allowlist   = "strictpy-pure.toml"
+immutable_types  = ["decimal.Decimal", "uuid.UUID"]
+
+baseline         = ".strictpy-baseline.json"
+disable          = []          # whole-rule opt-out, for adoption only
+```
+
+Everything not listed is shell. Zones match by longest module prefix.
+
+---
+
+## 9. Testing
+
+1. **Rule fixtures.** One fixture file per rule, with expected errors written inline:
+
+   ```python
+   # zone: core
+   def stamp(x: int) -> str:
+       return f"{x} at {datetime.now()}"   # E: EFF001
+
+   def ok(x: int, now: datetime) -> str:
+       return f"{x} at {now}"
+   ```
+
+2. **Message snapshots.** The full text of every message is snapshot-tested.
+3. **Property tests.** `is_deeply_immutable` and purity propagation are tested with Hypothesis.
+4. **Self-hosting.** CI runs `strictpy` on itself.
+5. **Corpus gate.** Every rule runs against a fixed set of real open-source projects with zones configured. Every hit is reviewed. A rule ships only when its false positives are near zero.
+
+---
+
+## 10. Delivery plan
+
+```mermaid
+flowchart LR
+    P1["v0.1<br/>Syntax rules<br/>+ baseline"] --> P2["v0.2<br/>mypy backend<br/>+ typed rules"]
+    P2 --> P3["v0.3<br/>Purity inference<br/>+ diff mode"]
+```
+
+| Release | Contents | Ship when |
+|---|---|---|
+| **v0.1** | Config and zones, syntax engine, all S rules, suppressions (SUP001–003), baseline, CLI with `text`/`json`/`hook`, ruff and mypy presets. | Runs clean on itself and on one real project with no false positives. |
+| **v0.2** | mypy backend, facts, deep immutability, all T rules, mypy errors reported through `strictpy`, fact cache, SARIF. | Runs in CI on a real project within an acceptable time. |
+| **v0.3** | Call graph, purity inference, stdlib allowlist, all G rules, reason chains, diff mode with SUP004. | EFF002 runs on a real project with readable chains and a small project allowlist. |
+
+v0.1 is useful on its own and comes first. It catches the patterns that cause the most damage (mutable globals, import-time effects, swallowed errors, async in core, mocks in core tests) with no type analysis.
+
+---
+
+## 11. Edge-case decisions
+
+| Case | Decision | Why |
+|---|---|---|
+| Iterators and generators returned from core | **Not allowed.** Return a tuple. Generators may be used inside a function. | Iterators get used up once and carry state. Large or streaming data goes in the kernel or shell. |
+| `functools.cache` / `lru_cache` | **Allowed** in core. | The cache cannot be observed from outside, so results stay pure. |
+| Exception objects | **Exempt** from immutability rules. | Python sets attributes on them, and core only raises programmer errors anyway. |
+| `pathlib.Path` in core | **Allowed** as a value. I/O methods (`read_text`, `exists`, …) are effects. | Path manipulation is pure. Touching the disk is not. |
+| Failure results | **Domain unions**, no shipped `Result` type. | `Rejected(reason)` reads better than `Err(...)` and keeps errors typed and specific. |
+| Validation in `__post_init__` | **May raise `ValueError`.** | It protects class invariants. Parsing untrusted input returns a union and lives at the edge. |
+| Value vs service | **Structural.** No `@service` marker. | One less thing to forget. The definition in 3.3 is unambiguous. |
+| Protocols in core | **Allowed as value protocols.** Core parameters can't use Protocols defined in the shell (DI003). | Structural typing of values is useful. Services in core are not. |
+| Kernel return values | Must not be a parameter or reachable from one (EFF006). Checked by syntax. | Simple, precise, and it covers the real danger: aliasing caller data. |
+| Unknown third-party types | **Mutable** unless in `immutable_types`. | Sound default, cheap to override. |
+| Unknown functions | **Impure** unless allowlisted. | Same reasoning. |
+| Rule thresholds | **None.** | Thresholds are taste and fail the bar in 4.1. |
