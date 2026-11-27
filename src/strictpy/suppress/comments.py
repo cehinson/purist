@@ -38,7 +38,15 @@ SUP003: Final = RuleMeta(
     why="a suppression that no longer matches anything hides future problems on that line.",
     fix="remove the suppression.",
 )
-SUPPRESSION_RULES: Final = (SUP001, SUP002, SUP003)
+SUP004: Final = RuleMeta(
+    id="SUP004",
+    title="No new suppressions in a change",
+    zones=ALL_ZONES,
+    level=Level.SYNTAX,
+    why="relaxing a rule is a human decision, not something a change should slip in.",
+    fix="fix the problem; or change the zone, `pure_functions`, or baseline in review.",
+)
+SUPPRESSION_RULES: Final = (SUP001, SUP002, SUP003, SUP004)
 
 
 @final
