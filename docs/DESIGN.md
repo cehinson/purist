@@ -56,7 +56,7 @@ It enforces five things:
 4. **Exhaustive matching.** Every state is handled. No wildcards on closed types.
 5. **Sum types.** States are closed unions, not flags and optional fields.
 
-`strictpy` is written in Python and has **no runtime dependencies**. It uses only the standard library. The syntax tier uses the stdlib `ast` module. The type tier uses **the project's own mypy**: it imports mypy from the environment it runs in, and the project already has mypy installed for the strict preset. If mypy is not available, only the syntax tier runs. It runs mypy once, with a strict preset, and reports mypy's own errors together with its own, so a project needs one command for all type and design checks. ruff stays a separate tool, with a preset we ship.
+`strictpy` is written in Python and has **no runtime dependencies**. It uses only the standard library. The syntax tier uses the stdlib `ast` module. The type tier uses **the project's own mypy**: it imports mypy from the environment it runs in. If mypy is not available, only the syntax tier runs. It runs mypy once, with **the project's own mypy configuration**, and reports mypy's own errors together with its own, so a project needs one command for all type and design checks. ruff stays a separate tool. We recommend settings for both (§4.4).
 
 ---
 
@@ -305,9 +305,9 @@ myapp/domain/pricing.py:18:1  EFF002  core function `total` is not pure
 
 ### 4.4 Existing tools
 
-We don't rebuild what exists. `strictpy` ships two presets.
+We don't rebuild what exists. We recommend two presets. Copy them into `pyproject.toml`; `strictpy` does not apply them for you.
 
-**mypy** (run inside `strictpy`, see [5.6](#56-semantic-pass)):
+**mypy** (run inside `strictpy` with the project's configuration, see [5.6](#56-semantic-pass)):
 
 ```toml
 [tool.mypy]
@@ -666,9 +666,9 @@ flowchart LR
     end
 ```
 
-**What we do:** two tiers; per-file result cache keyed by content hash; fact and purity cache keyed by module hash plus dependency hashes; and a parallel syntax pass.
+**What we do:** two tiers, and mypy's own incremental cache for the type tier. On strictpy itself (about 5,600 lines), `strictpy check` takes about 1 s with types and `--fast` about 0.3 s.
 
-**What we don't do yet:** a daemon or an LSP server. We add them only if the warm semantic tier turns out too slow in practice.
+**What we don't do yet:** a result cache, a parallel syntax pass, a daemon, or an LSP server. At these speeds none of them is needed. We add them only if a real project turns out too slow.
 
 ---
 
@@ -684,16 +684,18 @@ composition_root = ["myapp.main", "myapp.__main__"]   # entry points
 core_tests       = ["tests/domain"]
 tests            = ["tests"]       # may build services (DI001); the default
 
-pure_allowlist   = "strictpy-pure.toml"
 immutable_types  = ["money.Money"]  # third-party values; covers subclasses too
 pure_functions   = ["money.*"]      # third-party functions known to be pure
+
+source_roots     = ["src", "."]     # where module names start; the default
+exclude          = ["tests/corpus"] # paths never checked
 
 baseline           = ".strictpy-baseline.json"
 suppression_budget = 0             # new suppressions a change may add (--diff)
 disable          = []          # whole-rule opt-out, for adoption only
 ```
 
-Everything not listed is shell. Zones match by longest module prefix.
+Everything not listed is shell. Zones match by longest module prefix. Unknown keys are an error, so a typo can't silently turn a rule off.
 
 ---
 
@@ -729,7 +731,7 @@ flowchart LR
 
 | Release | Contents | Ship when |
 |---|---|---|
-| **v0.1** | Config and zones, syntax engine, all S rules, suppressions (SUP001–003), baseline, CLI with `text`/`json`/`hook`, ruff and mypy presets. | Runs clean on itself and on one real project with no false positives. |
+| **v0.1** ✅ | Config and zones, syntax engine, all S rules, suppressions (SUP001–003), baseline, CLI with `text`/`json`/`hook`, recommended ruff and mypy settings. | Runs clean on itself and on one real project with no false positives. |
 | **v0.2** ✅ | mypy backend, type facts, type judgments, all T rules (IMM003–006, MOD001, SUM001–003, DI001–003, EFF004, PAR002), mypy errors reported through `strictpy`, SARIF. The fact cache was dropped: mypy's cache is fast enough (§5.6). | Runs clean on strictpy itself, with types, in under a second. |
 | **v0.3** ✅ | Call graph, three-valued purity inference, stdlib allowlist plus `pure_functions`, G rules (EFF002, MOD003 graph part, PAR001), reason chains, diff mode with SUP004. | strictpy itself: 199 of 204 core functions proven pure, no EFF002 findings, under a second. |
 
@@ -751,5 +753,5 @@ v0.1 is useful on its own and comes first. It catches the patterns that cause th
 | Protocols in core | **Allowed as value protocols.** Core parameters can't use Protocols defined in the shell (DI003). | Structural typing of values is useful. Services in core are not. |
 | Kernel return values | Must not be a parameter or reachable from one (EFF006). Checked by syntax. | Simple, precise, and it covers the real danger: aliasing caller data. |
 | Unknown third-party types | **Mutable** unless in `immutable_types`. | Sound default, cheap to override. |
-| Unknown functions | **Impure** unless allowlisted. | Same reasoning. |
+| Unknown functions | **Unknown**, never reported. Allowlisted ones are pure; known effects are impure. | A finding must be provable. Calling an unknown function says nothing about effects, and reporting it would be noise (§5.7). |
 | Rule thresholds | **None.** | Thresholds are taste and fail the bar in 4.1. |
