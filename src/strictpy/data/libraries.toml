@@ -31,6 +31,26 @@ immutable = [
     "pydantic.type_adapter.TypeAdapter",
 ]
 
+# Context managers with close() that need no `with` (RES001): their resources are
+# released when the body has been read.
+not_resources = [
+    "requests.models.Response",
+    "httpx._models.Response",
+    "sqlalchemy.engine.result.ResultInternal",  # results close once fully read
+    "sqlalchemy.engine.base.Transaction",       # ended by commit() or rollback(); `with`
+                                                # commits, and the connection's `with`
+                                                # rolls back what is left
+    "psycopg.cursor.Cursor",                    # client-side: results are buffered
+    "psycopg.cursor_async.AsyncCursor",
+    "starlette.testclient.TestClient",          # in memory; `with` only runs lifespan events
+]
+
+# Subclasses of the above that do hold something open (the nearest listed class in the
+# MRO decides).
+resources = [
+    "psycopg._server_cursor_base.ServerCursorMixin",  # a named cursor lives on the server
+]
+
 # Mutable objects a framework expects at module level: apps, routers, command groups,
 # table definitions. Shell modules may declare them at import time (MOD001, MOD003).
 # Core and kernel modules may not.

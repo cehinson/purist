@@ -149,6 +149,8 @@ class ClassFacts:
     """A pydantic model. `frozen_record` None means its config could not be resolved."""
     config_ref: str | None = None
     """For `model_config = NAME`: the full name of NAME, resolved by strictpy."""
+    methods: frozenset[str] = frozenset()
+    """Names of the class's methods, including inherited ones."""
 
     @property
     def is_value(self) -> bool:

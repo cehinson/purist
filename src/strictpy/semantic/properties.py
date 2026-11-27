@@ -95,6 +95,16 @@ MUTABLE_CONTAINERS: Final = frozenset(
 )
 
 
+EXIT_METHODS: Final = frozenset({"__exit__", "__aexit__"})
+CLOSE_METHODS: Final = frozenset({"close", "aclose", "shutdown", "cleanup", "terminate"})
+"""A context manager with one of these has a lifetime: files, clients, executors, ..."""
+STDLIB_NOT_RESOURCES: Final = frozenset(
+    {"io.StringIO", "io.BytesIO", "_io.StringIO", "_io.BytesIO"}
+)
+"""In-memory buffers: closing them frees nothing."""
+WITH_DOES_NOT_CLOSE: Final = frozenset({"sqlite3.Connection"})
+"""`with` on these ends a transaction but leaves the resource open."""
+
 STDLIB_FRAMEWORK_GLOBALS: Final = frozenset(
     {"logging.Logger", "contextvars.ContextVar", "_contextvars.ContextVar"}
 )
@@ -135,6 +145,50 @@ class TypeJudge:
     first_party: frozenset[str]
     framework_globals: frozenset[str] = frozenset()
     """Mutable framework objects the shell may keep at module level (`framework_globals`)."""
+    not_resources: frozenset[str] = frozenset()
+    """Context managers with `close()` that need no `with` (`not_resources`)."""
+    resources: frozenset[str] = frozenset()
+    """Subclasses of `not_resources` that do need `with` (`resources`)."""
+
+    def is_resource(self, t: TypeRef) -> bool:
+        """Something with a lifetime: a context manager that also has `close()` or similar.
+
+        The nearest class in the MRO listed in `resources` or `not_resources` decides, so a
+        server-side cursor stays a resource although plain cursors are not. A union is a
+        resource if every member other than `None` is.
+        """
+        match t:
+            case NamedT(fullname=name):
+                facts = self.classes.get(name)
+                if (
+                    facts is None
+                    or not (facts.methods & EXIT_METHODS)
+                    or not (facts.methods & CLOSE_METHODS)
+                ):
+                    return False
+                skipped = self.not_resources | STDLIB_NOT_RESOURCES
+                listed = (a for a in facts.ancestors if a in skipped or a in self.resources)
+                return next(listed, None) not in skipped
+            case UnionT(members=members):
+                present = tuple(m for m in members if not isinstance(m, NoneT))
+                return bool(present) and all(self.is_resource(m) for m in present)
+            case (
+                TupleT()
+                | LiteralT()
+                | CallableT()
+                | TypeObjT()
+                | NoneT()
+                | TypeVarT()
+                | AnyT()
+                | UnknownT()
+            ):
+                return False
+
+    def with_leaves_open(self, t: TypeRef) -> bool:
+        """`with` on this type does not close it (`sqlite3.Connection` only commits)."""
+        return isinstance(t, NamedT) and any(
+            name in WITH_DOES_NOT_CLOSE for name in (t.fullname, *self._mro(t.fullname))
+        )
 
     def mutable_reason(
         self, t: TypeRef, *, read_only_ok: bool = False, framework_ok: bool = False

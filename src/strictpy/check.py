@@ -119,6 +119,8 @@ def type_judge(sources: tuple[Source, ...], config: Config, facts: TypeFacts | N
         extra_immutable=config.immutable_types,
         first_party=first_party,
         framework_globals=config.framework_globals,
+        not_resources=config.not_resources,
+        resources=config.resources,
     )
 
 

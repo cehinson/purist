@@ -22,6 +22,8 @@ def with_library_defaults(config: Config) -> Config:
         pure_functions=(*_strings(data, "pure"), *config.pure_functions),
         immutable_types=config.immutable_types | frozenset(_strings(data, "immutable")),
         framework_globals=config.framework_globals | frozenset(_strings(data, "framework_globals")),
+        not_resources=config.not_resources | frozenset(_strings(data, "not_resources")),
+        resources=config.resources | frozenset(_strings(data, "resources")),
     )
 
 
