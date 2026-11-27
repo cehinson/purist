@@ -5,8 +5,8 @@ see a backend's types. Expression types are keyed by source span, which matches 
 `ast` spans the rules already walk.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import final
 
 from strictpy.model.diagnostics import Diagnostic
@@ -167,10 +167,10 @@ class ModuleTypes:
     """Types for one module."""
 
     module: str
-    expressions: Mapping[SpanKey, TypeRef]
-    functions: Mapping[tuple[int, str], Signature]
+    expressions: MappingProxyType[SpanKey, TypeRef]
+    functions: MappingProxyType[tuple[int, str], Signature]
     """By (`def` line, name)."""
-    variables: Mapping[str, Variable]
+    variables: MappingProxyType[str, Variable]
     """Module-level variables defined in this module."""
 
 
@@ -179,7 +179,7 @@ class ModuleTypes:
 class TypeFacts:
     """Everything a backend found for a project."""
 
-    modules: Mapping[str, ModuleTypes]
-    classes: Mapping[str, ClassFacts]
+    modules: MappingProxyType[str, ModuleTypes]
+    classes: MappingProxyType[str, ClassFacts]
     type_errors: tuple[Diagnostic, ...]
     """The type checker's own errors, reported through strictpy."""

@@ -4,8 +4,8 @@ These are strictpy's own rules about types. Backends only describe types; they n
 decide whether one is immutable.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final, final
 
 from strictpy.semantic.facts import (
@@ -100,7 +100,7 @@ MUTABLE_CONTAINERS: Final = frozenset(
 class TypeJudge:
     """Answers questions about types, using the project's class facts."""
 
-    classes: Mapping[str, ClassFacts]
+    classes: MappingProxyType[str, ClassFacts]
     extra_immutable: frozenset[str]
     """Third-party types the project declares immutable (`immutable_types`)."""
     first_party: frozenset[str]
@@ -181,7 +181,7 @@ class TypeJudge:
             case NamedT(fullname=name, args=args):
                 if name in IMMUTABLE_CONTAINERS or (read_only_ok and name in READ_ONLY_VIEWS):
                     return all(self._immutable(a, seen, read_only_ok=read_only_ok) for a in args)
-                if name in IMMUTABLE_SCALARS or name in self.extra_immutable:
+                if name in IMMUTABLE_SCALARS or self._declared_immutable(name):
                     return True
                 return self._immutable_class(name, seen, read_only_ok=read_only_ok)
 
@@ -191,8 +191,11 @@ class TypeJudge:
         facts = self.classes.get(name)
         if facts is None:
             return False
-        if facts.is_enum or facts.is_exception or facts.is_protocol:
+        if facts.is_enum or facts.is_exception:
             return True
+        if facts.is_protocol:
+            # First-party protocols describe values; stdlib ones (Iterator, ...) are state.
+            return self._is_first_party(facts)
         if facts.is_newtype:
             return any(
                 self._immutable(NamedT(base), seen | {name}, read_only_ok=read_only_ok)
@@ -207,8 +210,18 @@ class TypeJudge:
 
     def _effectively_final(self, facts: ClassFacts) -> bool:
         """First-party concrete classes can't be subclassed (SUM004), so they are closed."""
-        first_party = facts.module.split(".", maxsplit=1)[0] in self.first_party
-        return first_party and not (facts.is_protocol or facts.is_abstract or facts.is_exception)
+        return self._is_first_party(facts) and not (
+            facts.is_protocol or facts.is_abstract or facts.is_exception
+        )
+
+    def _declared_immutable(self, name: str) -> bool:
+        """Listed in `immutable_types`, or a subclass of a listed type."""
+        return name in self.extra_immutable or any(
+            base in self.extra_immutable for base in self._mro(name)
+        )
+
+    def _is_first_party(self, facts: ClassFacts) -> bool:
+        return facts.module.split(".", maxsplit=1)[0] in self.first_party
 
     def _mro(self, name: str) -> tuple[str, ...]:
         facts = self.classes.get(name)

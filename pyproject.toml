@@ -28,6 +28,8 @@ core = [
     "strictpy.syntax",
 ]
 composition_root = ["strictpy.cli", "strictpy.__main__"]
+# Syntax trees are inputs strictpy only reads; treat them as values.
+immutable_types = ["ast.AST"]
 
 [tool.ruff]
 line-length = 100

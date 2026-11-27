@@ -2,6 +2,7 @@
 
 import ast
 import dataclasses
+from collections.abc import Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import final
@@ -82,7 +83,7 @@ def with_line_text(
     )
 
 
-def _line(lines: list[str] | tuple[()], number: int) -> str:
+def _line(lines: Sequence[str], number: int) -> str:
     return lines[number - 1] if 0 < number <= len(lines) else ""
 
 

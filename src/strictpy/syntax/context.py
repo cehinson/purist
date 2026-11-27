@@ -1,7 +1,6 @@
 """Per-file facts that rules share: zone, parents, imports, and name resolution. Core."""
 
 import ast
-from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import final
@@ -28,8 +27,8 @@ class FileContext:
     is_core_test: bool
     config: Config
     tree: ast.Module
-    parents: Mapping[ast.AST, ast.AST]
-    imports: Mapping[str, str]
+    parents: MappingProxyType[ast.AST, ast.AST]
+    imports: MappingProxyType[str, str]
     bound_names: frozenset[str]
     index: ProjectIndex = EMPTY_INDEX
     semantic: SemanticView | None = None
@@ -65,6 +64,28 @@ class FileContext:
             if isinstance(ancestor, ast.FunctionDef | ast.AsyncFunctionDef):
                 return ancestor
         return None
+
+    def class_fullname(self, node: ast.ClassDef) -> str | None:
+        """`module.Outer.Inner` for classes nested only in classes; None inside functions."""
+        names = [node.name]
+        for ancestor in self.ancestors(node):
+            match ancestor:
+                case ast.ClassDef(name=name):
+                    names.append(name)
+                case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.Lambda():
+                    return None
+                case _:
+                    pass
+        return ".".join((self.module, *reversed(names)))
+
+    def is_method(self, func: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+        """True for a function defined directly in a class body, other than a staticmethod."""
+        if not isinstance(self.parent(func), ast.ClassDef):
+            return False
+        return not any(
+            self.qualified_name(decorator) == "builtins.staticmethod"
+            for decorator in func.decorator_list
+        )
 
     def is_module_level(self, node: ast.AST) -> bool:
         """True if `node` runs at import time (not inside a function, lambda, or class)."""

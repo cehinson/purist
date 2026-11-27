@@ -7,7 +7,7 @@ classes are separate scopes and are not entered.
 """
 
 import ast
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import final
 
@@ -99,7 +99,7 @@ def _stmt(stmt: ast.stmt, state: State, tracker: Tracker) -> tuple[State, tuple[
 
 
 def _branches(
-    blocks: tuple[list[ast.stmt], ...], state: State, tracker: Tracker
+    blocks: tuple[Sequence[ast.stmt], ...], state: State, tracker: Tracker
 ) -> tuple[State, tuple[Finding, ...]]:
     arms = tuple(_block(block, state, tracker) for block in blocks)
     states = tuple(arm_state for arm_state, _ in arms)
@@ -114,8 +114,8 @@ def _merge(
 
 
 def _loop(
-    body: list[ast.stmt],
-    orelse: list[ast.stmt],
+    body: Sequence[ast.stmt],
+    orelse: Sequence[ast.stmt],
     state: State,
     tracker: Tracker,
     header: tuple[ast.expr, ast.expr] | None,
@@ -152,7 +152,9 @@ def _try(
     return after_final, (*found_body, *found_handlers, *found_else, *found_final)
 
 
-def _bind_all(targets: list[ast.expr], value: ast.expr, state: State, tracker: Tracker) -> State:
+def _bind_all(
+    targets: Sequence[ast.expr], value: ast.expr, state: State, tracker: Tracker
+) -> State:
     current = state
     for target in targets:
         current = _bind(target, value, current, tracker)
@@ -222,7 +224,7 @@ def _root(expr: ast.expr) -> frozenset[str]:
             return frozenset()
 
 
-def _has_starred(values: list[ast.expr]) -> bool:
+def _has_starred(values: Sequence[ast.expr]) -> bool:
     return any(isinstance(value, ast.Starred) for value in values)
 
 

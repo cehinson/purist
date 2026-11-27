@@ -1,0 +1,105 @@
+import unittest
+
+from strictpy.config.model import Zone
+from strictpy.syntax.rules import imm
+from tests.support import RuleTestCase
+
+TYPED = tuple(rule for rule in imm.RULES if rule.meta.id in {"IMM003", "IMM004", "IMM005"})
+CLASS_ATTRIBUTES = tuple(r for r in imm.RULES if r.meta.id == "IMM006")
+
+
+class Imm003Test(RuleTestCase):
+    rules = TYPED
+
+    def test_imm003_mutable_fields_in_frozen_records_reported(self) -> None:
+        self.assert_typed_marks(
+            """
+            from dataclasses import dataclass
+            from typing import NamedTuple
+
+            @dataclass(frozen=True)
+            class Tag:
+                name: str
+
+            @dataclass(frozen=True)
+            class Report:
+                title: str
+                rows: tuple[list[int], ...]  # E: IMM003
+                tags: tuple[Tag, ...]
+                lookup: dict[str, int]  # E: IMM003
+
+            class Point(NamedTuple):
+                x: int
+                history: list[int]  # E: IMM003
+            """,
+            zone=Zone.SHELL,
+        )
+
+
+class Imm004And005Test(RuleTestCase):
+    rules = TYPED
+
+    def test_imm004_imm005_core_signatures_reported(self) -> None:
+        self.assert_typed_marks(
+            """
+            from collections.abc import Iterator, Mapping, Sequence
+            from dataclasses import dataclass
+
+            @dataclass(frozen=True)
+            class Order:
+                total: int
+
+                def items(self) -> tuple[int, ...]:
+                    return ()
+
+                def __iter__(self) -> Iterator[int]:
+                    return iter(())
+
+            def tags(names: Sequence[str]) -> list[str]:  # E: IMM004
+                return list(names)
+
+            def stream(xs: tuple[int, ...]) -> Iterator[int]:  # E: IMM004
+                yield from xs
+
+            def total(items: list[int], prices: Mapping[str, int]) -> int:  # E: IMM005
+                return sum(items)
+
+            def nested(rows: Sequence[list[int]]) -> int:  # E: IMM005
+                return len(rows)
+
+            def fine(order: Order, key: str | None, *values: int) -> tuple[int, ...]:
+                return values
+            """,
+        )
+
+    def test_imm004_shell_is_not_checked(self) -> None:
+        self.assert_typed_marks("def tags() -> list[str]:\n    return []\n", zone=Zone.SHELL)
+
+
+class Imm006TypedTest(RuleTestCase):
+    rules = CLASS_ATTRIBUTES
+
+    def test_imm006_typed_class_attributes_reported(self) -> None:
+        self.assert_typed_marks(
+            """
+            from enum import Enum
+            from typing import ClassVar, Final
+
+            def make() -> dict[str, int]:
+                return {}
+
+            class Registry:
+                handlers = make()  # E: IMM006
+                limit = 3  # E: IMM006
+                name: Final = "registry"
+                codes: ClassVar[frozenset[int]] = frozenset()  # E: IMM006
+
+            class Color(Enum):
+                RED = 1
+            """,
+            zone=Zone.SHELL,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

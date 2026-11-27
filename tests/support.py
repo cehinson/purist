@@ -2,9 +2,13 @@
 
 import ast
 import re
+import tempfile
 import textwrap
 import unittest
+from pathlib import Path
 
+from strictpy.backends.mypy_backend import MypyBackend
+from strictpy.check import Source, check_sources
 from strictpy.config.model import Config, Zone, zone_of
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.syntax.context import FileContext, build_context
@@ -82,6 +86,41 @@ def expected_marks(source: str) -> tuple[tuple[int, str], ...]:
     return tuple(sorted(marks))
 
 
+def run_typed(
+    source: str,
+    rules: tuple[SyntaxRule, ...],
+    *,
+    zone: Zone = Zone.CORE,
+    module: str | None = None,
+    is_test: bool = False,
+    config: Config = DEFAULT_CONFIG,
+) -> tuple[Diagnostic, ...]:
+    """Run rules with real mypy types: the source is written into a temporary package."""
+    module_name = MODULE_FOR_ZONE[zone] if module is None else module
+    text = textwrap.dedent(source)
+    parts = module_name.split(".")
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for depth in range(1, len(parts)):
+            package = root.joinpath(*parts[:depth])
+            package.mkdir(exist_ok=True)
+            (package / "__init__.py").write_text("", encoding="utf-8")
+        file = root.joinpath(*parts).with_suffix(".py")
+        file.write_text(text, encoding="utf-8")
+        facts = MypyBackend().analyze((file,), root)
+    source_file = Source(
+        path="test.py",
+        module=module_name,
+        is_package=False,
+        is_core_test=False,
+        text=text,
+        is_test=is_test,
+    )
+    ids = frozenset(rule.meta.id for rule in rules)
+    found = check_sources((source_file,), config, facts, rules)
+    return tuple(d for d in found if d.rule_id in ids)
+
+
 class RuleTestCase(unittest.TestCase):
     rules: tuple[SyntaxRule, ...] = ()
 
@@ -104,6 +143,22 @@ class RuleTestCase(unittest.TestCase):
             is_package=is_package,
             is_core_test=is_core_test,
             config=config,
+        )
+        found = tuple(sorted((d.span.line, d.rule_id) for d in diagnostics))
+        self.assertEqual(found, expected_marks(source))
+
+    def assert_typed_marks(
+        self,
+        source: str,
+        *,
+        zone: Zone = Zone.CORE,
+        module: str | None = None,
+        is_test: bool = False,
+        config: Config = DEFAULT_CONFIG,
+    ) -> None:
+        """Like `assert_marks`, but with mypy types available to the rules."""
+        diagnostics = run_typed(
+            source, self.rules, zone=zone, module=module, is_test=is_test, config=config
         )
         found = tuple(sorted((d.span.line, d.rule_id) for d in diagnostics))
         self.assertEqual(found, expected_marks(source))
