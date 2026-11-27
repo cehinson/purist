@@ -310,6 +310,12 @@ class _Lowering:
             class_attributes=class_attributes,
             is_model=pydantic is not None,
             config_ref=config_ref,
+            methods=frozenset(
+                key
+                for base in info.mro
+                for key, symbol in base.names.items()
+                if isinstance(symbol.node, FuncDef | Decorator | OverloadedFuncDef)
+            ),
         )
         self._pending.discard(name)
 

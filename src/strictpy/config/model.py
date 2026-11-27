@@ -37,6 +37,10 @@ class Config:
     """Extra functions known to be pure: full names or `prefix.*` patterns."""
     framework_globals: frozenset[str] = frozenset()
     """Mutable framework classes the shell may keep at module level (routers, tables)."""
+    not_resources: frozenset[str] = frozenset()
+    """Context managers with `close()` that need no `with` (RES001), e.g. HTTP responses."""
+    resources: frozenset[str] = frozenset()
+    """Subclasses of `not_resources` that do need `with`, e.g. server-side cursors."""
     source_roots: tuple[str, ...] = ("src", ".")
     exclude: tuple[str, ...] = ()
     baseline: str | None = None

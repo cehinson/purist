@@ -148,6 +148,52 @@ class MutableReasonTest(unittest.TestCase):
         self.assertFalse(JUDGE.is_framework_global(TupleT((INT,), variadic=False)))
 
 
+LIFETIME: Final = frozenset({"__enter__", "__exit__", "close"})
+RESOURCE_JUDGE: Final = TypeJudge(
+    MappingProxyType(
+        {
+            "db.Cursor": class_facts("db.Cursor", methods=LIFETIME),
+            "db.ServerCursor": class_facts(
+                "db.ServerCursor",
+                ancestors=("db.ServerCursor", "db.ServerMixin", "db.Cursor", "builtins.object"),
+                methods=LIFETIME,
+            ),
+            "db.File": class_facts("db.File", methods=LIFETIME),
+            "db.Lock": class_facts("db.Lock", methods=frozenset({"__exit__", "release"})),
+            "sqlite3.Connection": class_facts("sqlite3.Connection", methods=LIFETIME),
+        }
+    ),
+    extra_immutable=frozenset(),
+    first_party=frozenset(),
+    not_resources=frozenset({"db.Cursor"}),
+    resources=frozenset({"db.ServerMixin"}),
+)
+
+
+class ResourceTest(unittest.TestCase):
+    def test_is_resource_needs_exit_and_close(self) -> None:
+        self.assertTrue(RESOURCE_JUDGE.is_resource(NamedT("db.File")))
+        self.assertFalse(RESOURCE_JUDGE.is_resource(NamedT("db.Lock")))
+        self.assertFalse(RESOURCE_JUDGE.is_resource(NamedT("unknown.Thing")))
+        self.assertFalse(RESOURCE_JUDGE.is_resource(INT))
+
+    def test_is_resource_nearest_listed_class_decides(self) -> None:
+        self.assertFalse(RESOURCE_JUDGE.is_resource(NamedT("db.Cursor")))
+        self.assertTrue(RESOURCE_JUDGE.is_resource(NamedT("db.ServerCursor")))
+
+    def test_is_resource_unions_and_other_shapes(self) -> None:
+        file = NamedT("db.File")
+        self.assertTrue(RESOURCE_JUDGE.is_resource(UnionT((file, NoneT()))))
+        self.assertFalse(RESOURCE_JUDGE.is_resource(UnionT((file, INT))))
+        self.assertFalse(RESOURCE_JUDGE.is_resource(UnionT((NoneT(),))))
+        self.assertFalse(RESOURCE_JUDGE.is_resource(TupleT((file,), variadic=False)))
+
+    def test_with_leaves_open_only_for_sqlite_connections(self) -> None:
+        self.assertTrue(RESOURCE_JUDGE.with_leaves_open(NamedT("sqlite3.Connection")))
+        self.assertFalse(RESOURCE_JUDGE.with_leaves_open(NamedT("db.File")))
+        self.assertFalse(RESOURCE_JUDGE.with_leaves_open(NoneT()))
+
+
 class ClosedTypeTest(unittest.TestCase):
     def test_is_closed_enums_literals_and_unions(self) -> None:
         self.assertTrue(JUDGE.is_closed(NamedT("app.Color")))
