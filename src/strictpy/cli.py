@@ -20,6 +20,7 @@ from strictpy.output.formats import (
     render_json,
     render_rule,
     render_rule_list,
+    render_sarif,
     render_text,
     summary,
 )
@@ -124,6 +125,8 @@ def _check(  # noqa: PLR0913
             sys.stdout.write(render_text(shown) + summary(len(shown), hidden))
         case Format.JSON:
             sys.stdout.write(render_json(shown))
+        case Format.SARIF:
+            sys.stdout.write(render_sarif(shown, RULES_BY_ID, _version()))
         case Format.HOOK:
             if shown:
                 sys.stderr.write(render_text(shown) + summary(len(shown), hidden))
@@ -204,6 +207,7 @@ examples:
   strictpy check src/app tests         only these paths
   strictpy check --fast FILE           syntax rules only (no mypy), well under a second
   strictpy check --format json         machine-readable output on stdout
+  strictpy check --format sarif        SARIF 2.1.0, for GitHub code scanning
   strictpy check --format hook FILE    agent hooks: problems on stderr, exit 2
   strictpy check --no-baseline         include problems recorded in the baseline
 """

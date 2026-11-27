@@ -1,10 +1,14 @@
-"""Text and JSON output. Core."""
+"""Text, JSON, and SARIF output. Core."""
 
 import json
+from collections.abc import Mapping
 from enum import Enum
+from typing import Final
 
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import RuleMeta
+
+SARIF_SCHEMA: Final = "https://json.schemastore.org/sarif-2.1.0.json"
 
 
 class Format(Enum):
@@ -13,6 +17,56 @@ class Format(Enum):
     TEXT = "text"
     JSON = "json"
     HOOK = "hook"
+    SARIF = "sarif"
+
+
+def render_sarif(
+    diagnostics: tuple[Diagnostic, ...], rules: Mapping[str, RuleMeta], version: str
+) -> str:
+    """SARIF 2.1.0, for GitHub code scanning and other tools."""
+    used = sorted({d.rule_id for d in diagnostics})
+    descriptors = tuple(
+        {
+            "id": rule_id,
+            "name": rule_id if meta is None else meta.title,
+            "shortDescription": {"text": rule_id if meta is None else meta.title},
+            "help": {"text": "" if meta is None else f"Why: {meta.why} Fix: {meta.fix}"},
+        }
+        for rule_id in used
+        for meta in (rules.get(rule_id),)
+    )
+    results = tuple(
+        {
+            "ruleId": d.rule_id,
+            "level": "error",
+            "message": {"text": f"{d.what}. Why: {d.why} Fix: {d.fix}"},
+            "locations": (
+                {
+                    "physicalLocation": {
+                        "artifactLocation": {"uri": d.span.path, "uriBaseId": "%SRCROOT%"},
+                        "region": {
+                            "startLine": d.span.line,
+                            "startColumn": d.span.col + 1,
+                            "endLine": d.span.end_line,
+                            "endColumn": d.span.end_col + 1,
+                        },
+                    }
+                },
+            ),
+        }
+        for d in diagnostics
+    )
+    document = {
+        "$schema": SARIF_SCHEMA,
+        "version": "2.1.0",
+        "runs": (
+            {
+                "tool": {"driver": {"name": "strictpy", "version": version, "rules": descriptors}},
+                "results": results,
+            },
+        ),
+    }
+    return json.dumps(document, indent=2) + "\n"
 
 
 def render_text(diagnostics: tuple[Diagnostic, ...]) -> str:
