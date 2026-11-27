@@ -288,6 +288,16 @@ myapp/domain/pricing.py:18:1  EFF002  core function `total` is not pure
 | PAR001 | shell, root | Callables passed to threads, executors, pools, or interpreters must be pure. | G |
 | PAR002 | shell, root | Arguments passed to them must be deeply immutable. | T |
 
+#### RES — Resources
+
+Anything with a lifetime is managed by a context manager. A **resource** is a context manager that also has `close()`, `aclose()`, `shutdown()`, `cleanup()`, or `terminate()`: files, sockets, clients, sessions, executors, temporary directories, subprocesses. Locks and `decimal` contexts are not resources: creating one starts no lifetime.
+
+| ID | Zones | Rule | Level |
+|---|---|---|---|
+| RES001 | all | A resource a function creates is entered with `with` (or an `ExitStack`), or handed off: returned, yielded, stored, or passed on. In the composition root, passing it to a service doesn't count, because services borrow what the root owns. | T |
+| RES002 | all | No `x.close()` in `finally` and no bare `lock.acquire()`: use `with`. | S |
+| RES003 | all | A class with `close()`/`aclose()` is a context manager. | T |
+
 #### TST — Tests
 
 | ID | Zones | Rule | Level |
@@ -687,6 +697,8 @@ tests            = ["tests"]       # test code (the default); some rules skip it
 immutable_types  = ["money.Money"]  # third-party values; covers subclasses too
 pure_functions   = ["money.*"]      # third-party functions known to be pure
 framework_globals = ["web.Router"]  # mutable objects the shell may declare at module level
+not_resources    = ["api.Response"] # have close() but release themselves (RES001)
+resources        = ["api.Stream"]   # subclasses of those that don't
 
 source_roots     = ["src", "."]     # where module names start; the default
 exclude          = ["tests/corpus"] # paths never checked
@@ -698,7 +710,7 @@ disable          = []          # whole-rule opt-out, for adoption only
 
 Everything not listed is shell. Zones match by longest module prefix. Unknown keys are an error, so a typo can't silently turn a rule off.
 
-The last three keys add to what strictpy ships in `strictpy/data/libraries.toml`, which covers FastAPI, Starlette, Flask, Typer, Click, Celery, SQLAlchemy, pydantic, and Hypothesis. Idiomatic code using them needs no configuration. Generated code, such as Alembic migrations, belongs in `exclude`.
+The five library keys add to what strictpy ships in `strictpy/data/libraries.toml`, which covers FastAPI, Starlette, Flask, Typer, Click, Celery, SQLAlchemy, pydantic, and Hypothesis. Idiomatic code using them needs no configuration. Generated code, such as Alembic migrations, belongs in `exclude`.
 
 ---
 
@@ -764,3 +776,5 @@ v0.1 is useful on its own and comes first. It catches the patterns that cause th
 | Catch-all in the shell that logs the traceback or re-raises | **Allowed** (ERR004). | Cleanup and per-item loops need it, and nothing is hidden. Core still may not catch everything. |
 | Test code | **Checked**, except rules about object design (IMM002, SUM004, DI001, DI002, LAY002, MOD004, PAR001, PAR002). `conftest.py` is the suite's composition root. | Shared mutable state and import-time effects make tests flaky, so those rules stay. Fakes with state, doubles that subclass, and concurrency tests are how tests work. |
 | pydantic validators | **May raise `ValueError`** (ERR002), like `__post_init__`. | Same job: reject a value that breaks an invariant. |
+| Context managers that release themselves (HTTP responses, database results and client cursors, transactions) | **Not resources** (`not_resources`, shipped for common libraries). The nearest listed class in the MRO decides, so a server-side cursor stays a resource. | Their `close()` exists, but reading them releases them, and requiring `with` around every query would be noise. |
+| `with sqlite3.connect()` | **Reported** (RES001). | It commits but does not close. `contextlib.closing` does. |

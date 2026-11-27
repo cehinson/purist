@@ -48,9 +48,9 @@ x = vendor.f(y)  # strictpy: allow[EFF001] reason="vendored, prints only in debu
 Rules run in two tiers:
 
 - **Syntax tier** (always; `--fast` runs only this): LAY001-004, EFF001/003/005/006,
-  IMM001/002/006/007, MOD001-004, SUM004, ERR001-004, TST001, SUP001-003.
+  IMM001/002/006/007, MOD001-004, SUM004, ERR001-004, RES002, TST001, SUP001-003.
 - **Type tier** (needs mypy in the same environment): IMM003-006, MOD001, SUM001-003,
-  DI001-003, EFF004, PAR002, plus mypy's own errors as `MYPY`. mypy is not a dependency of
+  DI001-003, EFF004, PAR002, RES001/003, plus mypy's own errors as `MYPY`. mypy is not a dependency of
   strictpy: if it is not installed, strictpy says so and runs the syntax tier.
 - **Purity** (with the type tier): EFF002, MOD003's graph part, and PAR001 use a call graph
   of every checked function. Library functions count as pure only if listed; add yours with

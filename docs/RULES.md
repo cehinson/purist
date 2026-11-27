@@ -19,6 +19,7 @@ The design behind the rules is in [DESIGN.md](DESIGN.md).
 - [SUM — Sum types and matching](#sum--sum-types-and-matching)
 - [ERR — Errors](#err--errors)
 - [PAR — Parallelism](#par--parallelism)
+- [RES — Resources](#res--resources)
 - [MYPY — Type errors](#mypy--type-errors)
 - [TST — Tests](#tst--tests)
 - [SUP — Suppressions](#sup--suppressions)
@@ -505,6 +506,67 @@ pool.map(score_order, orders)        # ✅ score_order is a core function
 ```python
 pool.submit(score_all, orders_list)           # ❌ list
 pool.submit(score_all, tuple(orders_list))    # ✅
+```
+
+---
+
+## RES — Resources
+
+Anything with a lifetime is managed by a context manager. A **resource** is a context manager that also has `close()`, `aclose()`, `shutdown()`, `cleanup()`, or `terminate()`: files, sockets, HTTP clients, database connections and sessions, executors, temporary directories, subprocesses. Locks, `mock.patch`, and `decimal` contexts are not: creating one starts no lifetime.
+
+Objects that have `close()` but release themselves are not resources either: HTTP responses (`requests`, `httpx`), SQLAlchemy results and transactions, psycopg client-side cursors, Starlette's `TestClient`, and in-memory buffers (`StringIO`, `BytesIO`). Add your own with `not_resources = [...]`. A subclass that does hold something open can be listed in `resources = [...]`; the nearest listed class in the MRO decides (psycopg's server-side cursors are shipped this way).
+
+### RES001 — Resources are closed by `with`
+**Zones:** all · **Level:** T
+**Why:** A resource closed by hand, or by the garbage collector, leaks when an exception skips the close.
+**Rule:** A resource a function creates must be entered (`with`, `async with`, `ExitStack.enter_context`, `contextlib.closing`) or handed off: returned, yielded, stored, or passed to another call. Temporaries are reported: `open(p).read()`, `for line in open(p)`, a dropped `open(p)`. In the composition root, passing a resource to a service doesn't count as handing it off: services borrow what the root owns.
+**Not reported:** `make().close()`; a fluent call that returns the same resource into a `with` (`with engine.connect().execution_options(...) as c:`); calls inside `pytest.raises` or `assertRaises`; module-level resources.
+**Also:** `with sqlite3.connect(...)` commits but does not close. Use `with contextlib.closing(sqlite3.connect(...)) as db:`.
+
+```python
+text = open(path).read()            # ❌ use Path(path).read_text()
+pool = ThreadPoolExecutor()         # ❌ never shut down
+pool.submit(job)
+
+with ThreadPoolExecutor() as pool:  # ✅
+    pool.submit(job)
+
+def connect(url: str) -> Connection:
+    conn = Connection(url)          # ✅ handed to the caller, who enters it
+    return conn
+```
+
+### RES002 — No manual close or release
+**Zones:** all · **Level:** S
+**Why:** `with` closes on every path, including exceptions, in one line.
+**Rule:** Reports `name.close()` (or `aclose`, `release`, `shutdown`, `cleanup`, `terminate`, `unlock`) in a `finally`, and a bare `lock.acquire()` statement.
+
+```python
+lock.acquire()                      # ❌
+try:
+    ...
+finally:
+    lock.release()                  # ❌
+
+with lock:                          # ✅
+    ...
+```
+
+### RES003 — Classes that close are context managers
+**Zones:** all · **Level:** T
+**Why:** If a class has a lifetime, callers should be able to manage it with `with`.
+**Rule:** A class that defines `close()`, `aclose()`, or `shutdown()` has `__enter__` or `__aenter__`, its own or inherited. Protocols are exempt.
+
+```python
+class Client:                       # ❌ has close(), but no __enter__
+    def close(self) -> None: ...
+
+class Client:                       # ✅
+    def close(self) -> None: ...
+    def __enter__(self) -> Self:
+        return self
+    def __exit__(self, *exc: object) -> None:
+        self.close()
 ```
 
 ---
