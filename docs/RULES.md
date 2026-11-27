@@ -90,12 +90,16 @@ def stamp(order: Order, now: datetime) -> Stamped:
 ### EFF002 — Call only pure functions
 **Zones:** core, kernel · **Level:** G
 **Why:** A function that calls an impure function is impure.
-**Rule:** Every callee must be inferred pure (project code) or allowlisted (libraries). Unknown callees are impure. The error shows the reason chain.
+**Rule:** Every callee must be inferred pure (project code) or allowlisted (libraries). Library calls that are not on the allowlist are impure.
+**Reported at:** calls that *leave* core and kernel (library calls, shell functions). A core or kernel callee's own effects are already reported inside it (EFF001, EFF003, EFF004, or EFF002 there), so one problem gives one report.
+**Never reported:** calls strictpy can't judge: no type information, or a first-party function outside the files being checked. These are *Unknown*, and Unknown is never an error.
+**Allowlist:** strictpy ships a list of pure stdlib names (`strictpy/data/pure_stdlib.toml`). Add your own with `pure_functions = ["vendor.money.*", "lib.parse"]`. A listed class also covers its constructor.
 
 ```text
-EFF002  core function `total` is not pure
-  why:  total → apply_discount (pricing.py:30) → log_event (events.py:12) → logging.info
+src/app/domain/pricing.py:14:12  EFF002  `shelve.open(...)` is impure: calls `shelve.open`, which is not known to be pure
 ```
+
+**Not checked:** functions passed in as parameters or `Callable` values. Calling them is treated as pure; the caller decides what runs.
 
 ### EFF003 — No `global` or `nonlocal`
 **Zones:** core, kernel · **Level:** S
@@ -285,6 +289,7 @@ MAX_RETRIES: Final = 3   # ✅
 **Why:** Import-time effects run in tests, tools, and every importer. They also hide dependencies.
 **Rule:** Module-level expressions may only be literals, value-class constructors, and pure function calls.
 **Shell exception:** `logging.getLogger(__name__)`.
+**Graph part:** a module-level initializer that calls an impure function is reported with the reason chain, e.g. `` `load(...)` runs at import time and is impure: load: calls `open()` ``.
 
 ```python
 client = httpx.Client()     # ❌ build in the composition root and inject
@@ -463,7 +468,7 @@ except httpx.TimeoutException:  # ✅
 ### PAR001 — Work sent to threads and processes is pure
 **Zones:** shell, root · **Level:** G
 **Why:** Pure work can't race on shared state.
-**Applies to:** `Thread(target=)`, `executor.submit/map`, `Pool.map/apply`, `asyncio.to_thread`, `loop.run_in_executor`, `InterpreterPoolExecutor`.
+**Applies to:** `Thread(target=)`, `Process(target=)`, `submit`/`map`-style methods on executors and pools (including `InterpreterPoolExecutor`), `asyncio.to_thread`, `loop.run_in_executor`. The message shows the reason chain. Lambdas and functions strictpy can't resolve are not reported.
 
 ```python
 pool.submit(sync_inventory, db)      # ❌ impure
@@ -517,4 +522,8 @@ x = vendor.f(y)  # strictpy: allow                                              
 ### SUP003 — Unused suppressions are errors
 
 ### SUP004 — Diff mode does not allow new suppressions
-With `--diff=REF`, a change that adds a suppression fails. Relaxing a rule is a human decision: change the zone, update the allowlist, or approve the baseline.
+With `--diff REF`, only problems on lines changed since `REF` (and in untracked files) are reported, and every suppression the change adds beyond `suppression_budget` (default 0) is reported as SUP004. Relaxing a rule is a human decision: change the zone, update `pure_functions`, or approve the baseline.
+
+```sh
+strictpy check --diff origin/main
+```

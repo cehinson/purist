@@ -28,6 +28,7 @@ strictpy check                  # all files in the project
 strictpy check --fast           # syntax rules only, no mypy
 strictpy check --format hook F  # for agent hooks: stderr + exit 2 on problems
 strictpy check --format sarif   # for GitHub code scanning
+strictpy check --diff origin/main  # only changed lines; new suppressions fail (SUP004)
 strictpy baseline               # record existing problems; only new ones fail
 strictpy baseline --dry-run     # show what would change, write nothing
 strictpy zones                  # which zone each module is in
@@ -48,6 +49,9 @@ Rules run in two tiers:
 - **Type tier** (needs mypy in the same environment): IMM003-006, MOD001, SUM001-003,
   DI001-003, EFF004, PAR002, plus mypy's own errors as `MYPY`. mypy is not a dependency of
   strictpy: if it is not installed, strictpy says so and runs the syntax tier.
+- **Purity** (with the type tier): EFF002, MOD003's graph part, and PAR001 use a call graph
+  of every checked function. Library functions count as pure only if listed; add yours with
+  `pure_functions = ["vendor.money.*"]`.
 
 See [docs/RULES.md](docs/RULES.md).
 
