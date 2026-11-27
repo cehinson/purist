@@ -55,6 +55,19 @@ def load_sources(
     return tuple(sources), tuple(errors)
 
 
+def write_source(file: Path, text: str) -> str | None:
+    """Write fixed source back, keeping the file's line endings. An error message, or None.
+
+    `text` has `\\n` line endings, as `read_text` gave it.
+    """
+    try:
+        newline = "\r\n" if b"\r\n" in file.read_bytes() else "\n"
+        file.write_text(text, encoding="utf-8", newline=newline)
+    except OSError as error:
+        return f"cannot write {file}: {error}"
+    return None
+
+
 def module_name(file: Path, root: Path, config: Config) -> tuple[str, bool]:
     """Dotted module name for a file, from the most specific source root that contains it."""
     roots = sorted((root / source_root).resolve() for source_root in config.source_roots)

@@ -1,6 +1,7 @@
 """Command line interface. Composition root: reads config and files, wires, prints."""
 
 import argparse
+import difflib
 import importlib.metadata
 import importlib.util
 import sys
@@ -12,9 +13,10 @@ from strictpy.catalog import RULES_BY_ID, rule_meta
 from strictpy.check import Source, check_sources, source_zone, with_line_text
 from strictpy.config.load import find_pyproject, load_config
 from strictpy.config.model import Config, ConfigError
+from strictpy.fixes import Fixed, fix_source
 from strictpy.io.allowlist_file import load_allowlist, with_library_defaults
 from strictpy.io.baseline_file import BaselineError, read_baseline, write_baseline
-from strictpy.io.files import discover, load_sources
+from strictpy.io.files import discover, load_sources, write_source
 from strictpy.io.git import GitError, changed_lines
 from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.output.formats import (
@@ -58,6 +60,9 @@ def _run(args: argparse.Namespace) -> int:
             return _explain(args.rule)
         case _:
             pass
+    if args.command == "check" and args.dry_run and not args.fix:
+        sys.stderr.write("strictpy: --dry-run only works with --fix\n")
+        return EXIT_ERROR
     project = _load_project()
     if isinstance(project, ConfigError):
         sys.stderr.write(f"strictpy: {project.message}\n")
@@ -139,20 +144,77 @@ def _check(  # noqa: PLR0913
         )
         added = new_suppressions(suppressions, changed, config.suppression_budget)
         shown = tuple(sorted((*only_changed(shown, changed), *added), key=sort_key))
+    if args.fix:
+        fixes = _fixes(sources, shown)
+        if args.dry_run:
+            return _show_fixes(fixes)
+        if fixes:
+            return _write_fixes(root, fixes, args)
+    fixable = sum(d.autofix is not None for d in shown)
     output_format = Format(args.format)
     match output_format:
         case Format.TEXT:
-            sys.stdout.write(render_text(shown) + summary(len(shown), hidden))
+            sys.stdout.write(render_text(shown) + summary(len(shown), hidden, fixable))
         case Format.JSON:
             sys.stdout.write(render_json(shown))
         case Format.SARIF:
             sys.stdout.write(render_sarif(shown, RULES_BY_ID, _version()))
         case Format.HOOK:
             if shown:
-                sys.stderr.write(render_text(shown) + summary(len(shown), hidden))
+                sys.stderr.write(render_text(shown) + summary(len(shown), hidden, fixable))
                 return EXIT_ERROR
             return EXIT_CLEAN
     return EXIT_VIOLATIONS if shown else EXIT_CLEAN
+
+
+def _fixes(
+    sources: tuple[Source, ...], shown: tuple[Diagnostic, ...]
+) -> tuple[tuple[Source, Fixed], ...]:
+    """The files `--fix` changes: only problems `check` would report here are fixed."""
+    by_path: dict[str, list[Diagnostic]] = {}
+    for diagnostic in shown:
+        if diagnostic.autofix is not None:
+            by_path.setdefault(diagnostic.span.path, []).append(diagnostic)
+    fixed = (
+        (source, fix_source(source.path, source.text, by_path[source.path]))
+        for source in sources
+        if source.path in by_path
+    )
+    return tuple((source, result) for source, result in fixed if result.count)
+
+
+def _show_fixes(fixes: tuple[tuple[Source, Fixed], ...]) -> int:
+    """`--fix --dry-run`: a unified diff on stdout; exit 1 if anything would change."""
+    for source, fixed in fixes:
+        sys.stdout.writelines(
+            difflib.unified_diff(
+                source.text.splitlines(keepends=True),
+                fixed.text.splitlines(keepends=True),
+                f"a/{source.path}",
+                f"b/{source.path}",
+            )
+        )
+    count = sum(fixed.count for _, fixed in fixes)
+    sys.stderr.write(f"Would fix {_plural(count, 'problem')} in {_plural(len(fixes), 'file')}.\n")
+    return EXIT_VIOLATIONS if fixes else EXIT_CLEAN
+
+
+def _write_fixes(
+    root: Path, fixes: tuple[tuple[Source, Fixed], ...], args: argparse.Namespace
+) -> int:
+    """Write the fixed files, then check again and report what is left."""
+    for source, fixed in fixes:
+        error = write_source(root / source.path, fixed.text)
+        if error is not None:
+            sys.stderr.write(f"strictpy: {error}\n")
+            return EXIT_ERROR
+    count = sum(fixed.count for _, fixed in fixes)
+    sys.stderr.write(f"Fixed {_plural(count, 'problem')} in {_plural(len(fixes), 'file')}.\n")
+    return _run(argparse.Namespace(**{**vars(args), "fix": False}))
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
 def _baseline(
@@ -231,6 +293,8 @@ examples:
   strictpy check --format hook FILE    agent hooks: problems on stderr, exit 2
   strictpy check --no-baseline         include problems recorded in the baseline
   strictpy check --diff origin/main    only lines this branch changed; no new suppressions
+  strictpy check --fix                 apply safe fixes (adds `Final`), then report the rest
+  strictpy check --fix --dry-run       show the fixes as a diff; change nothing
 """
 BASELINE_EXAMPLES: Final = """\
 examples:
@@ -277,6 +341,16 @@ def _parser() -> argparse.ArgumentParser:
         metavar="REF",
         help="only report problems on lines changed since REF (e.g. origin/main), "
         "and new suppressions (SUP004)",
+    )
+    check.add_argument(
+        "--fix",
+        action="store_true",
+        help="apply safe fixes to the problems found, then report what is left",
+    )
+    check.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="with --fix: print the changes as a diff; write nothing",
     )
 
     baseline = commands.add_parser(

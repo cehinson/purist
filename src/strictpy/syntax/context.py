@@ -6,7 +6,7 @@ from types import MappingProxyType
 from typing import final
 
 from strictpy.config.model import Config, Zone
-from strictpy.model.diagnostics import Diagnostic, Span
+from strictpy.model.diagnostics import Autofix, Diagnostic, Edit, Span
 from strictpy.model.rules import RuleMeta
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.index import EMPTY_INDEX, ProjectIndex
@@ -135,7 +135,12 @@ class FileContext:
         )
 
     def diagnostic(
-        self, meta: RuleMeta, node: ast.AST, what: str, fix: str | None = None
+        self,
+        meta: RuleMeta,
+        node: ast.AST,
+        what: str,
+        fix: str | None = None,
+        autofix: Autofix | None = None,
     ) -> Diagnostic:
         """A diagnostic for `node`, using the rule's default explanation and fix."""
         return Diagnostic(
@@ -144,7 +149,19 @@ class FileContext:
             what=what,
             why=meta.why,
             fix=meta.fix if fix is None else fix,
+            autofix=autofix,
         )
+
+    def insert_at_end(self, node: ast.AST, text: str) -> Edit:
+        """An edit inserting `text` right after `node`."""
+        span = self.span(node)
+        end = Span(self.path, span.end_line, span.end_col, span.end_line, span.end_col)
+        return Edit(end, text)
+
+    def insert_at_start(self, node: ast.AST, text: str) -> Edit:
+        """An edit inserting `text` right before `node`."""
+        span = self.span(node)
+        return Edit(Span(self.path, span.line, span.col, span.line, span.col), text)
 
 
 def build_context(  # noqa: PLR0913

@@ -2,10 +2,11 @@
 
 import ast
 import dataclasses
+from collections import Counter
 from typing import Final
 
 from strictpy.config.model import ALL_ZONES, NOT_ROOT, PURE_ZONES
-from strictpy.model.diagnostics import Diagnostic
+from strictpy.model.diagnostics import Autofix, Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.properties import with_reason
 from strictpy.semantic.purity import Impure, PurityTable
@@ -114,6 +115,18 @@ TYPE_VARIABLE_FACTORIES: Final = frozenset(
     for module in ("typing", "typing_extensions")
     for name in ("TypeVar", "ParamSpec", "TypeVarTuple", "NewType")
 )
+
+NESTED_SCOPES: Final = (
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.Lambda,
+    ast.ClassDef,
+    ast.ListComp,
+    ast.SetComp,
+    ast.DictComp,
+    ast.GeneratorExp,
+)
+"""Their bodies bind names in their own scope, not the module's."""
 
 TYPE_FORMS: Final = frozenset(
     {
@@ -263,7 +276,73 @@ def _is_type_expression(value: ast.expr, ctx: FileContext) -> bool:
             return False
 
 
+def _rebound_names(tree: ast.Module) -> frozenset[str]:
+    """Module-level names bound more than once, or declared `global` anywhere.
+
+    `Final` on these would be a type error, so MOD002 offers no autofix for them.
+    """
+    counts = Counter(name for node in _module_scope(tree) for name in _bound_by(node))
+    declared = {
+        name for node in ast.walk(tree) if isinstance(node, ast.Global) for name in node.names
+    }
+    return frozenset({name for name, count in counts.items() if count > 1} | declared)
+
+
+def _module_scope(node: ast.AST) -> tuple[ast.AST, ...]:
+    """Nodes whose bindings land in the module's namespace (not inside defs or classes)."""
+    return tuple(
+        found
+        for child in ast.iter_child_nodes(node)
+        for found in (
+            (child,) if isinstance(child, NESTED_SCOPES) else (child, *_module_scope(child))
+        )
+    )
+
+
+def _bound_by(node: ast.AST) -> tuple[str, ...]:
+    match node:
+        case ast.Name(id=name, ctx=ast.Store() | ast.Del()):
+            return (name,)
+        case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) | ast.ClassDef(name=name):
+            return (name,)
+        case ast.alias(name=name, asname=asname):
+            return (asname or name.split(".")[0],)
+        case _:
+            return ()
+
+
+def _add_final(stmt: ast.Assign | ast.AnnAssign, ctx: FileContext) -> Autofix | None:
+    """`X = v` to `X: Final = v`, or `X: T = v` to `X: Final[T] = v`. None if `Final` can't
+    be named here."""
+    named = _typing_name("Final", ctx)
+    if named is None:
+        return None
+    written, imports = named
+    if isinstance(stmt, ast.AnnAssign):
+        edits = (
+            ctx.insert_at_start(stmt.annotation, f"{written}["),
+            ctx.insert_at_end(stmt.annotation, "]"),
+        )
+        return Autofix(edits, imports)
+    return Autofix((ctx.insert_at_end(stmt.targets[0], f": {written}"),), imports)
+
+
+def _typing_name(name: str, ctx: FileContext) -> tuple[str, frozenset[str]] | None:
+    """How to write `typing.<name>` in this file, and what must be imported for it."""
+    wanted = {f"typing.{name}", f"typing_extensions.{name}"}
+    for local, target in sorted(ctx.imports.items()):
+        if target in wanted:
+            return local, frozenset()
+    for local, target in sorted(ctx.imports.items()):
+        if target in {"typing", "typing_extensions"}:
+            return f"{local}.{name}", frozenset()
+    if name in ctx.bound_names:
+        return None  # the plain name means something else here
+    return name, frozenset({f"typing.{name}"})
+
+
 def _check_final(node: ast.Module, ctx: FileContext) -> Diagnostics:
+    rebound = _rebound_names(node)
     found: list[Diagnostic] = []
     for stmt in module_statements(node):
         if not isinstance(stmt, ast.Assign | ast.AnnAssign) or _is_exempt_binding(stmt, ctx):
@@ -282,10 +361,14 @@ def _check_final(node: ast.Module, ctx: FileContext) -> Diagnostics:
                         f"module-level type alias `{name}` is implicit",
                         fix=f"write `{name}: TypeAlias = ...`, or `type {name} = ...` where "
                         "your libraries accept it (`Final` would stop it being a type).",
+                        # No autofix: `type` can change runtime behavior (FastAPI, pydantic),
+                        # and ruff's UP040 flags `TypeAlias` on Python 3.12+.
                     )
                 )
             case [ast.Name(id=name)]:
-                found.append(ctx.diagnostic(MOD002, stmt, f"module-level `{name}` is not `Final`"))
+                what = f"module-level `{name}` is not `Final`"
+                autofix = None if name in rebound else _add_final(stmt, ctx)
+                found.append(ctx.diagnostic(MOD002, stmt, what, autofix=autofix))
             case _:
                 found.append(
                     ctx.diagnostic(

@@ -92,19 +92,21 @@ def render_json(diagnostics: tuple[Diagnostic, ...]) -> str:
             "message": d.what,
             "why": d.why,
             "fix": d.fix,
+            "fixable": d.autofix is not None,
         }
         for d in diagnostics
     )
     return json.dumps(items, indent=2) + "\n"
 
 
-def summary(found: int, baselined: int) -> str:
+def summary(found: int, baselined: int, fixable: int = 0) -> str:
     """One line saying how the check went."""
     hidden = f" ({baselined} more in the baseline)" if baselined else ""
     if found == 0:
         return f"All checks passed.{hidden}\n"
     noun = "problem" if found == 1 else "problems"
-    return f"Found {found} {noun}.{hidden}\n"
+    fixes = f" {fixable} fixable with `strictpy check --fix`." if fixable else ""
+    return f"Found {found} {noun}.{hidden}{fixes}\n"
 
 
 def render_rule(meta: RuleMeta) -> str:

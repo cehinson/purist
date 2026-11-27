@@ -105,6 +105,52 @@ class CliTest(unittest.TestCase):
         self.assertIn("Would write 1 entries", result.stdout)
         self.assertFalse((self.project / ".strictpy-baseline.json").exists())
 
+    def test_fix_writes_fixes_and_reports_what_is_left(self) -> None:
+        shell = self.project / "src" / "app" / "settings.py"
+        shell.write_text("RETRIES = 3\nNAMES = ['a']\n", encoding="utf-8")
+        before = run(self.project, "check", "--fast")
+        self.assertIn("2 fixable with `strictpy check --fix`.", before.stdout)
+        result = run(self.project, "check", "--fast", "--fix")
+        self.assertIn("Fixed 2 problems in 1 file.", result.stderr)
+        self.assertEqual(
+            shell.read_text(encoding="utf-8"),
+            "from typing import Final\nRETRIES: Final = 3\nNAMES: Final = ['a']\n",
+        )
+        self.assertIn("MOD001", result.stdout)  # the list is still mutable; not auto-fixable
+        self.assertNotIn("MOD002", result.stdout)
+        self.assertEqual(result.returncode, 1)
+
+    def test_fix_dry_run_prints_a_diff_and_writes_nothing(self) -> None:
+        shell = self.project / "src" / "app" / "settings.py"
+        shell.write_text("RETRIES = 3\n", encoding="utf-8")
+        result = run(self.project, "check", "--fast", "--fix", "--dry-run")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("+RETRIES: Final = 3", result.stdout)
+        self.assertIn("Would fix 1 problem in 1 file.", result.stderr)
+        self.assertEqual(shell.read_text(encoding="utf-8"), "RETRIES = 3\n")
+        shell.write_text("from typing import Final\n\nRETRIES: Final = 3\n", encoding="utf-8")
+        clean = run(self.project, "check", "--fast", "--fix", "--dry-run")
+        self.assertEqual((clean.returncode, clean.stdout), (0, ""))
+
+    def test_fix_with_nothing_fixable_just_reports(self) -> None:
+        result = run(self.project, "check", "--fast", "--fix")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("EFF001", result.stdout)
+        self.assertNotIn("Fixed", result.stderr)
+
+    def test_fix_unwritable_file_exits_2(self) -> None:
+        shell = self.project / "src" / "app" / "settings.py"
+        shell.write_text("RETRIES = 3\n", encoding="utf-8")
+        shell.chmod(0o444)
+        result = run(self.project, "check", "--fast", "--fix")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cannot write", result.stderr)
+
+    def test_dry_run_without_fix_is_a_usage_error(self) -> None:
+        result = run(self.project, "check", "--dry-run")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--dry-run only works with --fix", result.stderr)
+
     def test_version_flag_prints_version(self) -> None:
         result = run(self.project, "--version")
         self.assertEqual(result.returncode, 0)
