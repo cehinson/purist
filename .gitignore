@@ -8,3 +8,8 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Test and tool caches
+.hypothesis/
+.coverage
+.coverage.*
