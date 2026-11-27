@@ -1,4 +1,5 @@
 import unittest
+from types import MappingProxyType
 
 from strictpy.semantic.facts import (
     AnyT,
@@ -57,12 +58,17 @@ CLASSES = {
     "app.Color": class_facts("app.Color", is_enum=True),
     "app.Service": class_facts("app.Service"),
     "lib.Thing": class_facts("lib.Thing"),
+    "lib.Cents": class_facts("lib.Cents", ancestors=("lib.Cents", "lib.Money", "builtins.object")),
     "app.UserId": class_facts(
         "app.UserId", is_newtype=True, ancestors=("app.UserId", "builtins.int")
     ),
 }
 
-JUDGE = TypeJudge(CLASSES, extra_immutable=frozenset({"lib.Money"}), first_party=frozenset({"app"}))
+JUDGE = TypeJudge(
+    MappingProxyType(CLASSES),
+    extra_immutable=frozenset({"lib.Money"}),
+    first_party=frozenset({"app"}),
+)
 
 
 class DeepImmutabilityTest(unittest.TestCase):
@@ -90,6 +96,7 @@ class DeepImmutabilityTest(unittest.TestCase):
         self.assertTrue(JUDGE.is_deeply_immutable(NamedT("app.Color")))
         self.assertTrue(JUDGE.is_deeply_immutable(NamedT("app.UserId")))
         self.assertTrue(JUDGE.is_deeply_immutable(NamedT("lib.Money")))
+        self.assertTrue(JUDGE.is_deeply_immutable(NamedT("lib.Cents")))
         self.assertFalse(JUDGE.is_deeply_immutable(NamedT("app.Draft")))
         self.assertFalse(JUDGE.is_deeply_immutable(NamedT("app.Service")))
         self.assertFalse(JUDGE.is_deeply_immutable(NamedT("unknown.Class")))

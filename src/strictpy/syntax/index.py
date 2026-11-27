@@ -1,6 +1,6 @@
 """Project-wide facts gathered in a first pass over all files. Core."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
@@ -44,7 +44,7 @@ class ClassEntry:
 class ProjectIndex:
     """Classes defined across the files being checked, by qualified name."""
 
-    classes: Mapping[str, ClassEntry]
+    classes: MappingProxyType[str, ClassEntry]
 
     def merged(self, entries: Iterable[ClassEntry]) -> "ProjectIndex":
         """A new index with `entries` added."""
