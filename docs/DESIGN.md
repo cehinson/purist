@@ -132,7 +132,7 @@ type Decision = Approved | Rejected
 @final
 @dataclass(frozen=True, slots=True)
 class Approved:
-    order: Orde
+    order: Order
 
 @final
 @dataclass(frozen=True, slots=True)
@@ -435,7 +435,7 @@ class Level(Enum):
 @final
 @dataclass(frozen=True, slots=True)
 class Span:
-    path: st
+    path: str
     line: int
     col: int
     end_line: int
@@ -444,16 +444,16 @@ class Span:
 @final
 @dataclass(frozen=True, slots=True)
 class Diagnostic:
-    rule_id: st
+    rule_id: str
     span: Span
-    what: st
-    why: st
-    fix: st
+    what: str
+    why: str
+    fix: str
 
 @final
 @dataclass(frozen=True, slots=True)
 class RuleMeta:
-    id: st
+    id: str
     zones: frozenset[Zone]
     level: Level
 
@@ -503,59 +503,57 @@ EFF003: Final = SyntaxRule(meta=EFF003_META, node_types=(ast.Global, ast.Nonloca
 
 ### 5.6 Semantic pass
 
-Rules never see mypy's trees. The backend **lowers** mypy's typed trees into small, frozen **facts**, and rules only read facts.
+Rules never see mypy's objects. The backend **lowers** mypy's results into small, frozen **type facts**. Typed rules are ordinary syntax rules that walk the stdlib `ast` tree and *look up* types in those facts.
 
 ```mermaid
 flowchart LR
-    SRC["Source files"] --> MYPY["mypy build API"]
-    MYPY --> ERR["mypy errors<br/>(reported as-is)"]
-    MYPY --> LOWER["Lower typed trees"]
-    LOWER --> FACTS["Module facts"]
-    FACTS --> RULES["Semantic rules"]
-    FACTS <--> CACHE["Fact cache<br/>(by module hash)"]
+    SRC["Source files"] --> MYPY["mypy build API<br/>(project's own config)"]
+    MYPY --> ERR["mypy errors<br/>(reported as MYPY)"]
+    MYPY --> LOWER["Lower to facts"]
+    LOWER --> FACTS["Type facts"]
+    AST["stdlib ast tree"] --> RULES["Typed rules"]
+    FACTS --> RULES
 ```
 
-This keeps rules simple, makes facts cacheable, and keeps mypy in one module.
+**Why lookup by span, not walking mypy's trees.** mypy is compiled with mypyc, so its visitor classes can't be subclassed from Python. Walking mypy's trees by hand would mean maintaining a second walker over an unstable internal API. Instead, the facts key every expression's type by its source span `(line, col, end_line, end_col)`, which is exactly the span stdlib `ast` gives the same expression. Rules keep using the tree they already walk. When there is no type for a span, a rule does nothing, so a lookup miss can only cause a missed report, never a false one.
 
 ```python
 class TypeBackend(Protocol):
-    def analyze(self, modules: tuple[ModuleSource, ...]) -> BackendResult: ...
+    def analyze(self, files: tuple[Path, ...], root: Path) -> TypeFacts: ...
+
+type TypeRef = (
+    NamedT | TupleT | UnionT | LiteralT | CallableT | TypeObjT | NoneT | TypeVarT | AnyT | UnknownT
+)
 
 @final
 @dataclass(frozen=True, slots=True)
-class BackendResult:
-    facts: tuple[ModuleFacts, ...]
-    type_errors: tuple[Diagnostic, ...]     # mypy's own errors, passed through
-
-type TypeRef = NamedT | TupleT | UnionT | LiteralT | CallableT | NoneT | AnyT
-
-@final
-@dataclass(frozen=True, slots=True)
-class FunctionFacts:
-    fullname: st
-    zone: Zone
-    span: Span
-    params: tuple[ParamFact, ...]
-    returns: TypeRef
-    calls: tuple[CallFact, ...]               # resolved callee, or Unknown
-    direct_effects: tuple[EffectFact, ...]
-    matches: tuple[MatchFact, ...]
-    dispatch_chains: tuple[DispatchFact, ...]
+class ModuleTypes:
+    module: str
+    expressions: MappingProxyType[SpanKey, TypeRef]          # by (line, col, end_line, end_col)
+    functions: MappingProxyType[tuple[int, str], Signature]  # by (def line, name)
+    variables: MappingProxyType[str, Variable]               # module-level
 
 @final
 @dataclass(frozen=True, slots=True)
-class ModuleFacts:
-    name: st
-    zone: Zone
-    imports: tuple[ImportFact, ...]
-    bindings: tuple[BindingFact, ...]
-    classes: tuple[ClassFacts, ...]
-    functions: tuple[FunctionFacts, ...]
+class TypeFacts:
+    modules: MappingProxyType[str, ModuleTypes]
+    classes: MappingProxyType[str, ClassFacts]    # every class a lowered type mentions
+    type_errors: tuple[Diagnostic, ...]           # mypy's own errors
 ```
 
-**Immutability is `strictpy` logic, not backend logic.** `is_deeply_immutable(t: TypeRef, classes: ClassIndex) -> bool` is a pure recursive function. Backends only describe types.
+`ClassFacts` records what rules need to know about any class: its ancestors, whether it is a protocol, enum, exception, NamedTuple, or NewType, whether it is a frozen or mutable record (dataclass or attrs metadata), and its fields and class attributes with their types.
 
-**mypy backend settings:** `export_types = True`, `preserve_asts = True`, incremental cache on, and checked files marked as targets so their trees are kept. We pin a supported mypy version range and test against each version in it.
+A rule gets a `SemanticView` on its `FileContext`: `type_of(expr)`, `signature(func)`, `variable(name)`, `class_facts(fullname)`, and a `TypeJudge`.
+
+**Type judgments are `strictpy` logic, not backend logic.** `TypeJudge` answers *deeply immutable?*, *read-only view?*, *mutable container?*, and *closed type?* by recursing over `TypeRef` and `ClassFacts`. Backends only describe types.
+
+**Getting the mypy backend right:**
+- mypy is not a dependency. The composition root imports the backend only after `importlib.util.find_spec("mypy")` succeeds. Otherwise strictpy says so on stderr and runs the syntax tier.
+- mypy runs with the project's `pyproject.toml` config, so its errors match what `mypy` itself reports.
+- `export_types` and `preserve_asts` are on, and the incremental cache is used. On a warm cache mypy returns *no* tree for unchanged files. Passing the target files' text in their `BuildSource`s forces mypy to re-check just those files, while dependencies still come from the cache.
+- Expressions come from mypy's own `get_subexpressions`, scoped to the target module, since `BuildResult.types` covers every module mypy loaded, stdlib included.
+
+**No separate fact cache, for now.** On strictpy itself (~4,700 lines), a warm run with types takes about 0.7 s and one file takes about 0.15 s, with mypy's cache doing the work. A fact cache is added only if real projects show it is needed.
 
 ### 5.7 Purity inference
 
@@ -674,9 +672,10 @@ core             = ["myapp.domain"]
 kernel           = ["myapp.numerics"]
 composition_root = ["myapp.main", "myapp.__main__"]   # entry points
 core_tests       = ["tests/domain"]
+tests            = ["tests"]       # may build services (DI001); the default
 
 pure_allowlist   = "strictpy-pure.toml"
-immutable_types  = ["decimal.Decimal", "uuid.UUID"]
+immutable_types  = ["money.Money"]  # third-party values; covers subclasses too
 
 baseline         = ".strictpy-baseline.json"
 disable          = []          # whole-rule opt-out, for adoption only
@@ -717,7 +716,7 @@ flowchart LR
 | Release | Contents | Ship when |
 |---|---|---|
 | **v0.1** | Config and zones, syntax engine, all S rules, suppressions (SUP001–003), baseline, CLI with `text`/`json`/`hook`, ruff and mypy presets. | Runs clean on itself and on one real project with no false positives. |
-| **v0.2** | mypy backend, facts, deep immutability, all T rules, mypy errors reported through `strictpy`, fact cache, SARIF. | Runs in CI on a real project within an acceptable time. |
+| **v0.2** ✅ | mypy backend, type facts, type judgments, all T rules (IMM003–006, MOD001, SUM001–003, DI001–003, EFF004, PAR002), mypy errors reported through `strictpy`, SARIF. The fact cache was dropped: mypy's cache is fast enough (§5.6). | Runs clean on strictpy itself, with types, in under a second. |
 | **v0.3** | Call graph, purity inference, stdlib allowlist, all G rules, reason chains, diff mode with SUP004. | EFF002 runs on a real project with readable chains and a small project allowlist. |
 
 v0.1 is useful on its own and comes first. It catches the patterns that cause the most damage (mutable globals, import-time effects, swallowed errors, async in core, mocks in core tests) with no type analysis.
