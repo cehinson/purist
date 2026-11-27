@@ -5,6 +5,10 @@ The design behind the rules is in [DESIGN.md](DESIGN.md).
 
 **Levels:** **S** = syntax only · **T** = needs types · **G** = needs the call graph
 
+**Tests:** files under the `tests` setting (default `["tests"]`) are checked too. Rules marked **not in tests** are about object design that test code breaks for good reasons: fakes keep state, test doubles subclass real classes, tests wire concrete objects and read their own settings, and concurrency tests run effects on threads on purpose. A test suite's `conftest.py` is its composition root.
+
+**Findings must be provable.** `Any`, and types strictpy can't read, never count as mutable. When a type is mutable because of something inside it, the message names that part: `` `Interval.credits` has type `Mapping[Flow, int]`, which is read-only, but not immutable ``.
+
 ## Contents
 
 - [LAY — Layering](#lay--layering)
@@ -34,7 +38,7 @@ from myapp.domain.money import Money       # ✅
 ```
 
 ### LAY002 — Nothing imports the composition root
-**Zones:** all · **Level:** S
+**Zones:** all but root, not in tests · **Level:** S
 **Why:** Importing the root turns it into a service locator and hides dependencies.
 
 ```python
@@ -193,7 +197,7 @@ class Cart:                     # ✅
 ```
 
 ### IMM002 — Dataclasses and models are frozen
-**Zones:** all · **Level:** S
+**Zones:** all, not in tests (fakes keep state) · **Level:** S
 
 ```python
 @dataclass                       # ❌
@@ -205,7 +209,7 @@ class Config(BaseModel):         # ❌ pydantic without frozen
 ### IMM003 — Fields are deeply immutable
 **Zones:** all · **Level:** T
 **Why:** `frozen=True` is shallow. A frozen class holding a list is still mutable.
-**Deeply immutable:** scalars (`int`, `str`, `datetime`, `Path`, `Decimal`, ...), `tuple`/`frozenset`/`MappingProxyType` of deeply immutable types, enums, exceptions, first-party Protocols, frozen records whose fields are deeply immutable, and anything in `immutable_types` (including subclasses). Unknown types count as mutable.
+**Deeply immutable:** scalars (`int`, `str`, `datetime`, `Path`, `Decimal`, ...), `tuple`/`frozenset`/`MappingProxyType` of deeply immutable types, enums, exceptions, first-party Protocols, frozen records whose fields are deeply immutable, and anything in `immutable_types` (including subclasses). Unknown classes count as mutable, and the message says to list them in `immutable_types` if they aren't. `Any` is not reported.
 
 ```python
 @dataclass(frozen=True)
@@ -265,8 +269,9 @@ def rename(self, name: str) -> None:
 ### MOD001 — Module-level values are deeply immutable
 **Zones:** all · **Level:** T (S for literals)
 **Why:** A mutable module-level value is a global variable.
-**Exempt:** imports, functions, classes, type aliases, `TypeVar`/`ParamSpec`/`NewType`, `__all__`, and `logging.Logger` objects.
-**Typed part:** uses each variable's checked type, so values built by calls (`SETTINGS: Final = load()`) are caught too.
+**Exempt:** imports, functions, classes, type aliases, `TypeVar`/`ParamSpec`/`NewType`, and `__all__`.
+**Typed part:** uses the checked type of each assigned value, so values built by calls (`SETTINGS: Final = load()`) are caught too. A wider annotation doesn't count: `labels: str | Sequence[str] | None = None` holds `None`.
+**Framework globals (shell and root only):** objects a framework expects at module level may be kept there: FastAPI/Starlette apps and routers, Flask apps and blueprints, Typer and Click commands, Celery apps, SQLAlchemy `MetaData` and tables, `logging.Logger`, and `ContextVar`. Add your own with `framework_globals = ["myframework.Registry"]` (subclasses are covered). Core and kernel get no exemption.
 
 ```python
 RETRY_CODES = [500, 502, 503]                    # ❌
@@ -279,26 +284,33 @@ DEFAULT_HEADERS: Final = MappingProxyType({"Accept": "json"})  # ✅
 **Zones:** all · **Level:** S
 **Why:** Without `Final`, a "constant" can be reassigned and becomes a global.
 
+**Type aliases:** `Final` would stop a name being usable as a type, so an implicit alias gets its own message.
+
 ```python
 MAX_RETRIES = 3          # ❌
 MAX_RETRIES: Final = 3   # ✅
+
+CurrentUser = Annotated[User, Depends(current_user)]             # ❌ implicit alias
+CurrentUser: TypeAlias = Annotated[User, Depends(current_user)]  # ✅ (or `type CurrentUser = ...`
+                                                                 #    where libraries accept it)
 ```
 
 ### MOD003 — No side effects at import time
 **Zones:** all but root · **Level:** S (denylist) / G (purity of initializers)
 **Why:** Import-time effects run in tests, tools, and every importer. They also hide dependencies.
 **Rule:** Module-level expressions may only be literals, value-class constructors, and pure function calls.
-**Shell exception:** `logging.getLogger(__name__)`.
+**Shell exception:** building a framework global (see MOD001), e.g. `router = APIRouter(...)`, `users = Table(...)`, `logger = logging.getLogger(__name__)`.
 **Graph part:** a module-level initializer that calls an impure function is reported with the reason chain, e.g. `` `load(...)` runs at import time and is impure: load: calls `open()` ``.
 
 ```python
 client = httpx.Client()     # ❌ build in the composition root and inject
 load_dotenv()               # ❌
 logging.basicConfig()       # ❌
+router = APIRouter()        # ✅ in the shell: a declaration FastAPI expects
 ```
 
 ### MOD004 — Environment and argv only in the root
-**Zones:** all but root · **Level:** S
+**Zones:** all but root, not in tests · **Level:** S
 **Why:** Config scattered as `os.getenv` calls with silent defaults is hidden input.
 **Includes:** `os.environ`, `os.getenv`, `os.putenv`, `sys.argv`, and config-file loaders.
 
@@ -315,9 +327,10 @@ app = build_app(settings)
 ## DI — Dependency injection
 
 ### DI001 — Services are built only in the composition root
-**Zones:** all but root and tests · **Level:** T
+**Zones:** all but root, not in tests · **Level:** T
 **Why:** A class that builds its own dependencies cannot be configured or tested without patching.
-**Service:** a first-party class that is not a value (frozen record, NamedTuple, enum, exception), a mutable record, a Protocol, or a NewType. A module's own private classes (`_Helper`) are implementation details and may be built inside that module. Test directories come from the `tests` setting (default `["tests"]`).
+**Service:** a first-party class that is not a value (frozen record, NamedTuple, enum, exception), a mutable record, a Protocol, or a NewType. A module's own private classes (`_Helper`) are implementation details and may be built inside that module.
+**Scoped services (unit of work):** a service built from a resource the same function opens with `with`/`async with` is allowed. The resource (a transaction, a request) doesn't exist when the root runs, so the root can't build it.
 
 ```python
 class OrderService:
@@ -327,10 +340,15 @@ class OrderService:
 class OrderService:
     def __init__(self, repo: OrderRepo) -> None:   # ✅ built and passed in by the root
         self.repo = repo
+
+class UnitOfWork:
+    def save(self, order: Order) -> None:
+        with self._engine.begin() as connection:
+            OrderRepo(connection).save(order)       # ✅ bound to this transaction
 ```
 
 ### DI002 — Dependencies are Protocols
-**Zones:** all · **Level:** T
+**Zones:** all, not in tests · **Level:** T
 **Why:** A concrete type couples the service to one implementation and blocks test fakes.
 
 ```python
@@ -396,7 +414,7 @@ def area(shape: Shape) -> float: ...
 ```
 
 ### SUM004 — No open class hierarchies
-**Zones:** all · **Level:** S
+**Zones:** all, not in tests (test doubles) · **Level:** S
 **Why:** Inheritance for reuse spreads behavior across files and makes types open. Use composition and unions.
 **Rule:** Only `Protocol`, `Exception`, `Enum`, and ABCs where every member is abstract may be subclassed. Everything else is final.
 
@@ -427,7 +445,7 @@ except Exception:    # ❌
 ### ERR002 — Raise only programmer errors in core and kernel
 **Zones:** core, kernel · **Level:** S
 **Why:** Domain failures are part of a function's result and belong in its type.
-**Allowed:** `assert`, `AssertionError`, `assert_never`, and `ValueError` inside `__post_init__`.
+**Allowed:** `assert`, `AssertionError`, `assert_never`, and `ValueError` inside `__post_init__` or a pydantic validator (`field_validator`, `model_validator`, ...). Those reject a value that breaks an invariant, which is a programmer error.
 
 ```python
 # ❌
@@ -455,10 +473,14 @@ except ImportError:
 ### ERR004 — No catch-alls in the shell
 **Zones:** shell · **Level:** S
 **Why:** Catch exactly what you can handle. The one catch-all for crash reporting belongs at the entry point.
+**Allowed:** a catch-all that keeps the failure visible: it re-raises (`raise`, `raise ... from error`) or logs the traceback (`logger.exception(...)`, `exc_info=`). That is how cleanup code and per-item loops isolate failures.
 
 ```python
 except Exception:             # ❌ in shell
+    logger.error("failed")
 except httpx.TimeoutException:  # ✅
+except Exception:             # ✅ the traceback is logged; the next item still runs
+    logger.exception("could not apply %s", item)
 ```
 
 ---
@@ -466,7 +488,7 @@ except httpx.TimeoutException:  # ✅
 ## PAR — Parallelism
 
 ### PAR001 — Work sent to threads and processes is pure
-**Zones:** shell, root · **Level:** G
+**Zones:** shell, root, not in tests (concurrency tests race on purpose) · **Level:** G
 **Why:** Pure work can't race on shared state.
 **Applies to:** `Thread(target=)`, `Process(target=)`, `submit`/`map`-style methods on executors and pools (including `InterpreterPoolExecutor`), `asyncio.to_thread`, `loop.run_in_executor`. The message shows the reason chain. Lambdas and functions strictpy can't resolve are not reported.
 
@@ -476,7 +498,7 @@ pool.map(score_order, orders)        # ✅ score_order is a core function
 ```
 
 ### PAR002 — Arguments to that work are deeply immutable
-**Zones:** shell, root · **Level:** T
+**Zones:** shell, root, not in tests · **Level:** T
 **Why:** Mutable arguments are shared state across workers.
 **Applies to:** `submit`/`apply`/`apply_async` and `map`-style methods on executors and pools (each item is checked for `map`), `loop.run_in_executor`, `asyncio.to_thread`, and `Thread`/`Process` `args=`/`kwargs=`.
 
