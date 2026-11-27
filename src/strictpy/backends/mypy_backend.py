@@ -45,6 +45,7 @@ from mypy.types import (
     ParamSpecType,
     TupleType,
     Type,
+    TypeAliasType,
     TypedDictType,
     TypeType,
     TypeVarTupleType,
@@ -155,6 +156,7 @@ class _Lowering:
     def __init__(self) -> None:
         self.classes: dict[str, ClassFacts] = {}
         self._pending: set[str] = set()
+        self._aliases: set[str] = set()
 
     def module(
         self, tree: MypyFile, types: Mapping[Expression, Type], lines: list[str]
@@ -196,7 +198,20 @@ class _Lowering:
             definitions=MappingProxyType(definitions),
         )
 
-    def type(self, t: Type) -> TypeRef:  # noqa: PLR0912 (one case per mypy type)
+    def type(self, t: Type) -> TypeRef:
+        """Lower a type, stopping at the second visit of a recursive alias (e.g. JSON)."""
+        if not isinstance(t, TypeAliasType) or not t.is_recursive or t.alias is None:
+            return self._proper(t)
+        name = t.alias.fullname
+        if name in self._aliases:
+            return UnknownT(f"recursive alias {name}")
+        self._aliases.add(name)
+        try:
+            return self._proper(t)
+        finally:
+            self._aliases.discard(name)
+
+    def _proper(self, t: Type) -> TypeRef:  # noqa: PLR0912 (one case per mypy type)
         proper = get_proper_type(t)
         match proper:
             case Instance(type=info) if info.fullname == "builtins.tuple":
