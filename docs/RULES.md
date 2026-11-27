@@ -15,6 +15,7 @@ The design behind the rules is in [DESIGN.md](DESIGN.md).
 - [SUM — Sum types and matching](#sum--sum-types-and-matching)
 - [ERR — Errors](#err--errors)
 - [PAR — Parallelism](#par--parallelism)
+- [MYPY — Type errors](#mypy--type-errors)
 - [TST — Tests](#tst--tests)
 - [SUP — Suppressions](#sup--suppressions)
 
@@ -62,7 +63,7 @@ def score(order: Order) -> Score: ...         # ✅ the shell awaits I/O, then c
 If logic needs data partway through, return a "need X" variant and let the shell fetch it:
 
 ```python
-type Step = Done | NeedUse
+type Step = Done | NeedUser
 
 def next_step(state: State) -> Step: ...   # the shell fetches the user and calls again
 ```
@@ -103,9 +104,9 @@ EFF002  core function `total` is not pure
 ```python
 # ❌
 def bump() -> int:
-    global counte
+    global counter
     counter += 1
-    return counte
+    return counter
 
 # ✅
 def bump(counter: int) -> int:
@@ -116,6 +117,7 @@ def bump(counter: int) -> int:
 **Zones:** core, kernel · **Level:** T
 **Why:** Callers don't expect their data to change.
 **Includes:** attribute and item assignment or deletion, augmented assignment, and mutating methods (`append`, `extend`, `insert`, `pop`, `remove`, `clear`, `update`, `add`, `discard`, `setdefault`, `sort`, `reverse`, numpy in-place operations).
+**Notes:** A method call counts only when the receiver's checked type is a mutable container. A parameter that the function rebinds (`xs = list(xs)`) is treated as a local copy. The receiver (`self`) is not a parameter here.
 
 ```python
 # ❌
@@ -199,6 +201,7 @@ class Config(BaseModel):         # ❌ pydantic without frozen
 ### IMM003 — Fields are deeply immutable
 **Zones:** all · **Level:** T
 **Why:** `frozen=True` is shallow. A frozen class holding a list is still mutable.
+**Deeply immutable:** scalars (`int`, `str`, `datetime`, `Path`, `Decimal`, ...), `tuple`/`frozenset`/`MappingProxyType` of deeply immutable types, enums, exceptions, first-party Protocols, frozen records whose fields are deeply immutable, and anything in `immutable_types` (including subclasses). Unknown types count as mutable.
 
 ```python
 @dataclass(frozen=True)
@@ -210,7 +213,7 @@ class Report:
 ### IMM004 — Core returns deeply immutable values
 **Zones:** core · **Level:** T
 **Why:** Returned data gets shared. Shared data must not change.
-**Note:** `Iterator` and generators count as mutable. Return a tuple.
+**Note:** `Iterator` and generators count as mutable. Return a tuple. Dunder methods (`__iter__`, ...) are exempt, since their return types are fixed by protocols.
 
 ```python
 def tags(p: Post) -> list[str]: ...         # ❌
@@ -229,13 +232,13 @@ def total(items: Sequence[Item]) -> Money: ...   # ✅
 ```
 
 ### IMM006 — Class attributes are immutable and `Final`
-**Zones:** all · **Level:** T
+**Zones:** all · **Level:** S (literals) and T (checked types; `Final` on service classes)
 **Why:** A mutable class attribute is shared state across all instances.
 
 ```python
 class Registry:
     handlers = {}                                          # ❌
-    handlers: Final = MappingProxyType({...})              # ✅ Final in a class body implies ClassVa
+    handlers: Final = MappingProxyType({...})              # ✅ Final in a class body implies ClassVar
 ```
 
 ### IMM007 — `object.__setattr__` only while constructing
@@ -258,7 +261,8 @@ def rename(self, name: str) -> None:
 ### MOD001 — Module-level values are deeply immutable
 **Zones:** all · **Level:** T (S for literals)
 **Why:** A mutable module-level value is a global variable.
-**Exempt:** imports, functions, classes, type aliases, `TypeVar`/`ParamSpec`/`NewType`, `__all__`.
+**Exempt:** imports, functions, classes, type aliases, `TypeVar`/`ParamSpec`/`NewType`, `__all__`, and `logging.Logger` objects.
+**Typed part:** uses each variable's checked type, so values built by calls (`SETTINGS: Final = load()`) are caught too.
 
 ```python
 RETRY_CODES = [500, 502, 503]                    # ❌
@@ -308,6 +312,7 @@ app = build_app(settings)
 ### DI001 — Services are built only in the composition root
 **Zones:** all but root and tests · **Level:** T
 **Why:** A class that builds its own dependencies cannot be configured or tested without patching.
+**Service:** a first-party class that is not a value (frozen record, NamedTuple, enum, exception), a mutable record, a Protocol, or a NewType. A module's own private classes (`_Helper`) are implementation details and may be built inside that module. Test directories come from the `tests` setting (default `["tests"]`).
 
 ```python
 class OrderService:
@@ -374,6 +379,7 @@ match shape:
 ### SUM003 — Class patterns need a closed subject
 **Zones:** core · **Level:** T
 **Why:** A match on an open type can never be exhaustive.
+**Scope:** open *first-party* types: Protocols and ABCs the project defines. Concrete first-party classes are already closed by SUM004. Open third-party types (e.g. `ast.AST`) are outside the project's control and are not flagged.
 
 ```python
 def area(shape: ShapeBase) -> float:   # ❌ ShapeBase is an open base class
@@ -467,11 +473,18 @@ pool.map(score_order, orders)        # ✅ score_order is a core function
 ### PAR002 — Arguments to that work are deeply immutable
 **Zones:** shell, root · **Level:** T
 **Why:** Mutable arguments are shared state across workers.
+**Applies to:** `submit`/`apply`/`apply_async` and `map`-style methods on executors and pools (each item is checked for `map`), `loop.run_in_executor`, `asyncio.to_thread`, and `Thread`/`Process` `args=`/`kwargs=`.
 
 ```python
 pool.submit(score_all, orders_list)           # ❌ list
 pool.submit(score_all, tuple(orders_list))    # ✅
 ```
+
+---
+
+## MYPY — Type errors
+
+When the type tier runs, mypy's own errors (with the project's mypy configuration) are reported as `MYPY` diagnostics, so one command covers types and design. Silence them with `# type: ignore[code]` as usual, or turn them off with `disable = ["MYPY"]`. `--fast` skips mypy entirely.
 
 ---
 

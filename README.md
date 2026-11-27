@@ -25,7 +25,9 @@ Everything not listed is shell. Then:
 
 ```sh
 strictpy check                  # all files in the project
+strictpy check --fast           # syntax rules only, no mypy
 strictpy check --format hook F  # for agent hooks: stderr + exit 2 on problems
+strictpy check --format sarif   # for GitHub code scanning
 strictpy baseline               # record existing problems; only new ones fail
 strictpy baseline --dry-run     # show what would change, write nothing
 strictpy zones                  # which zone each module is in
@@ -39,8 +41,15 @@ Suppress one rule on one line, with a reason:
 x = vendor.f(y)  # strictpy: allow[EFF001] reason="vendored, prints only in debug"
 ```
 
-v0.1 runs the syntax-tier rules: LAY001-004, EFF001/003/005/006, IMM001/002/006/007,
-MOD001-004, SUM004, ERR001-004, TST001, SUP001-003. See [docs/RULES.md](docs/RULES.md).
+Rules run in two tiers:
+
+- **Syntax tier** (always; `--fast` runs only this): LAY001-004, EFF001/003/005/006,
+  IMM001/002/006/007, MOD001-004, SUM004, ERR001-004, TST001, SUP001-003.
+- **Type tier** (needs mypy in the same environment): IMM003-006, MOD001, SUM001-003,
+  DI001-003, EFF004, PAR002, plus mypy's own errors as `MYPY`. mypy is not a dependency of
+  strictpy: if it is not installed, strictpy says so and runs the syntax tier.
+
+See [docs/RULES.md](docs/RULES.md).
 
 ## Development
 
