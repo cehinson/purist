@@ -1,0 +1,185 @@
+"""Type facts: what a type backend tells strictpy. Core.
+
+Backends (mypy today) lower their own type objects into these frozen values. Rules never
+see a backend's types. Expression types are keyed by source span, which matches the stdlib
+`ast` spans the rules already walk.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import final
+
+from strictpy.model.diagnostics import Diagnostic
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class NamedT:
+    """An instance of a class with type arguments, e.g. `NamedT("builtins.list", (INT,))`."""
+
+    fullname: str
+    args: tuple["TypeRef", ...] = ()
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class TupleT:
+    """A tuple. `variadic` means `tuple[T, ...]`, with `items == (T,)`."""
+
+    items: tuple["TypeRef", ...]
+    variadic: bool
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class UnionT:
+    """A union of types."""
+
+    members: tuple["TypeRef", ...]
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class LiteralT:
+    """A literal value. `fallback` is its class (`builtins.int`, or the enum for a member)."""
+
+    fallback: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class CallableT:
+    """A function or other callable value."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class TypeObjT:
+    """A class object itself, e.g. the callee in `Service(...)`."""
+
+    fullname: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class NoneT:
+    """`None`."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class TypeVarT:
+    """A type variable. The caller decides what it is."""
+
+    name: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class AnyT:
+    """`Any`, explicit or from untyped code."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class UnknownT:
+    """A type the backend could not describe (Never, partial types, ...)."""
+
+    description: str
+
+
+type TypeRef = (
+    NamedT | TupleT | UnionT | LiteralT | CallableT | TypeObjT | NoneT | TypeVarT | AnyT | UnknownT
+)
+
+type SpanKey = tuple[int, int, int, int]
+"""(line, col, end_line, end_col), as in `ast`."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Param:
+    """One function parameter."""
+
+    name: str
+    type: TypeRef
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Signature:
+    """A function's parameter and return types."""
+
+    params: tuple[Param, ...]
+    returns: TypeRef
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Variable:
+    """A module-level or class-level variable."""
+
+    name: str
+    type: TypeRef
+    is_final: bool
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class ClassFacts:
+    """What strictpy needs to know about a class, wherever it is defined."""
+
+    fullname: str
+    module: str
+    ancestors: tuple[str, ...]
+    is_protocol: bool
+    is_enum: bool
+    is_final: bool
+    is_abstract: bool
+    is_exception: bool
+    is_named_tuple: bool
+    is_newtype: bool
+    frozen_record: bool | None
+    """True for a frozen dataclass/attrs class, False for a mutable one, None if neither."""
+    fields: tuple[Variable, ...]
+    """Fields of dataclass, attrs, and NamedTuple classes."""
+    class_attributes: tuple[Variable, ...]
+    """Other variables assigned in the class body."""
+
+    @property
+    def is_value(self) -> bool:
+        """A value class: frozen record, NamedTuple, enum, or exception."""
+        return (
+            self.frozen_record is True or self.is_named_tuple or self.is_enum or self.is_exception
+        )
+
+    @property
+    def is_service(self) -> bool:
+        """Anything with behavior and identity: not a value, record, protocol, or newtype."""
+        return not (
+            self.is_value or self.frozen_record is False or self.is_protocol or self.is_newtype
+        )
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class ModuleTypes:
+    """Types for one module."""
+
+    module: str
+    expressions: Mapping[SpanKey, TypeRef]
+    functions: Mapping[tuple[int, str], Signature]
+    """By (`def` line, name)."""
+    variables: Mapping[str, Variable]
+    """Module-level variables defined in this module."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class TypeFacts:
+    """Everything a backend found for a project."""
+
+    modules: Mapping[str, ModuleTypes]
+    classes: Mapping[str, ClassFacts]
+    type_errors: tuple[Diagnostic, ...]
+    """The type checker's own errors, reported through strictpy."""

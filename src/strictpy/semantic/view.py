@@ -1,0 +1,36 @@
+"""The type information a rule can ask for while checking one file. Core."""
+
+import ast
+from dataclasses import dataclass
+from typing import final
+
+from strictpy.semantic.facts import ClassFacts, ModuleTypes, Signature, TypeRef, Variable
+from strictpy.semantic.properties import TypeJudge
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class SemanticView:
+    """Types for one module, plus the project-wide class facts."""
+
+    types: ModuleTypes
+    judge: TypeJudge
+
+    def type_of(self, expr: ast.expr) -> TypeRef | None:
+        """The checker's type for an expression, if it has one."""
+        if expr.end_lineno is None or expr.end_col_offset is None:
+            return None
+        key = (expr.lineno, expr.col_offset, expr.end_lineno, expr.end_col_offset)
+        return self.types.expressions.get(key)
+
+    def signature(self, func: ast.FunctionDef | ast.AsyncFunctionDef) -> Signature | None:
+        """The checked signature of a function definition."""
+        return self.types.functions.get((func.lineno, func.name))
+
+    def variable(self, name: str) -> Variable | None:
+        """A module-level variable of this module."""
+        return self.types.variables.get(name)
+
+    def class_facts(self, fullname: str) -> ClassFacts | None:
+        """Facts about any class the checker saw."""
+        return self.judge.classes.get(fullname)
