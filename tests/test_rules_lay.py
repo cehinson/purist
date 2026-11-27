@@ -1,0 +1,93 @@
+import unittest
+
+from strictpy.config.model import Zone
+from strictpy.syntax.rules import lay
+from tests.support import RuleTestCase
+
+
+class Lay001Test(RuleTestCase):
+    rules = lay.RULES
+
+    def test_core_importing_shell(self) -> None:
+        self.assert_marks(
+            """
+            import app.adapters.db  # E: LAY001
+            from app.adapters.db import Repo  # E: LAY001
+            from ..adapters import http  # E: LAY001
+            from app.domain.money import Money
+            from app.numerics import fft
+            from . import sibling
+            import json
+            """,
+        )
+
+    def test_shell_may_import_anything_but_root(self) -> None:
+        self.assert_marks(
+            """
+            from app.adapters.db import Repo
+            from app.domain.money import Money
+            """,
+            zone=Zone.SHELL,
+        )
+
+
+class Lay002Test(RuleTestCase):
+    rules = lay.RULES
+
+    def test_importing_root(self) -> None:
+        self.assert_marks(
+            """
+            from app.main import container  # E: LAY002
+            import app.main  # E: LAY002
+            """,
+            zone=Zone.SHELL,
+        )
+
+    def test_root_may_import_itself(self) -> None:
+        self.assert_marks("from app.main import helpers\n", zone=Zone.ROOT)
+
+
+class Lay003Test(RuleTestCase):
+    rules = lay.RULES
+
+    def test_effect_modules(self) -> None:
+        self.assert_marks(
+            """
+            import os  # E: LAY003
+            import logging.config  # E: LAY003
+            from time import time  # E: LAY003
+            from concurrent.futures import ThreadPoolExecutor  # E: LAY003
+            import urllib.request  # E: LAY003
+            import urllib.parse
+            from datetime import datetime
+            import osmosis
+            """,
+        )
+
+    def test_kernel_too(self) -> None:
+        self.assert_marks("import random  # E: LAY003\n", zone=Zone.KERNEL)
+
+    def test_shell_is_free(self) -> None:
+        self.assert_marks("import os\n", zone=Zone.SHELL)
+
+
+class Lay004Test(RuleTestCase):
+    rules = lay.RULES
+
+    def test_async_def(self) -> None:
+        self.assert_marks(
+            """
+            async def fetch():  # E: LAY004
+                pass
+
+            def plain():
+                pass
+            """,
+        )
+
+    def test_shell_may_be_async(self) -> None:
+        self.assert_marks("async def fetch():\n    pass\n", zone=Zone.SHELL)
+
+
+if __name__ == "__main__":
+    unittest.main()
