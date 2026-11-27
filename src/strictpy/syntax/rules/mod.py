@@ -1,11 +1,13 @@
 """MOD: module-level state and import-time behavior. Core."""
 
 import ast
+import dataclasses
 from typing import Final
 
 from strictpy.config.model import ALL_ZONES, NOT_ROOT
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
+from strictpy.semantic.facts import NamedT
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.engine import SyntaxRule
 from strictpy.syntax.patterns import is_fresh_mutable
@@ -311,8 +313,35 @@ def _check_environment(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...
             return ()
 
 
+MOD001_TYPED: Final = dataclasses.replace(MOD001, level=Level.TYPED)
+MUTABLE_BY_DESIGN: Final = frozenset({"logging.Logger"})
+"""Module-level objects the design allows despite being mutable."""
+
+
+def _check_typed_module_values(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+    view = ctx.semantic
+    if view is None or not isinstance(node, ast.Module):
+        return ()
+    found: list[Diagnostic] = []
+    for stmt in module_statements(node):
+        for name, _ in _assigned_values(stmt)[:1]:
+            variable = view.variable(name)
+            if variable is None or _is_dunder(name):
+                continue
+            exempt = isinstance(variable.type, NamedT) and variable.type.fullname in (
+                MUTABLE_BY_DESIGN
+            )
+            if exempt or view.judge.is_deeply_immutable(variable.type):
+                continue
+            shown = view.judge.describe(variable.type)
+            what = f"module-level `{name}` has mutable type `{shown}`"
+            found.append(ctx.diagnostic(MOD001_TYPED, stmt, what))
+    return tuple(found)
+
+
 RULES: Final = (
     SyntaxRule(meta=MOD001, node_types=(ast.Module,), check=_check_mutable_module_values),
+    SyntaxRule(meta=MOD001_TYPED, node_types=(ast.Module,), check=_check_typed_module_values),
     SyntaxRule(meta=MOD002, node_types=(ast.Module,), check=_check_final),
     SyntaxRule(meta=MOD003, node_types=(ast.Module,), check=_check_import_time),
     SyntaxRule(meta=MOD004, node_types=(ast.Name, ast.Attribute), check=_check_environment),

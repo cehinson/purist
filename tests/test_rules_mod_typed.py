@@ -1,0 +1,38 @@
+import unittest
+
+from strictpy.config.model import Zone
+from strictpy.syntax.rules import mod
+from tests.support import RuleTestCase
+
+MOD001_RULES = tuple(rule for rule in mod.RULES if rule.meta.id == "MOD001")
+
+
+class Mod001TypedTest(RuleTestCase):
+    rules = MOD001_RULES
+
+    def test_mod001_typed_mutable_module_values_reported(self) -> None:
+        self.assert_typed_marks(
+            """
+            import logging
+            from types import MappingProxyType
+            from typing import Final
+
+            def load() -> dict[str, int]:
+                return {}
+
+            class Registry:
+                pass
+
+            SETTINGS: Final = load()  # E: MOD001
+            REGISTRY: Final = Registry()  # E: MOD001
+            NAMES: Final = ["a"]  # E: MOD001
+            CODES: Final = frozenset({1, 2})
+            TABLE: Final = MappingProxyType({"a": 1})
+            logger: Final = logging.getLogger(__name__)
+            """,
+            zone=Zone.SHELL,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
