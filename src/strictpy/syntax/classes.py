@@ -2,10 +2,10 @@
 
 import ast
 import builtins
-from enum import Enum
 from typing import Final
 
 from strictpy.syntax.context import FileContext
+from strictpy.syntax.index import ClassEntry, Kind
 
 BUILTIN_EXCEPTIONS: Final = frozenset(
     f"builtins.{name}"
@@ -40,17 +40,8 @@ ATTRS_NEEDS_FLAG: Final = frozenset(
 )
 
 
-class Kind(Enum):
-    """What a class is, as far as syntax can tell."""
-
-    FROZEN_VALUE = "frozen value class"
-    MUTABLE_RECORD = "non-frozen dataclass or model"
-    ENUM = "enum"
-    NAMED_TUPLE = "named tuple"
-    PROTOCOL = "protocol"
-    EXCEPTION = "exception"
-    PLAIN = "plain class"
-    UNKNOWN = "unknown"
+ABSTRACT_DECORATORS: Final = frozenset({"abc.abstractmethod"})
+ABC_MARKERS: Final = frozenset({"abc.ABC", "abc.ABCMeta"})
 
 
 def base_name(base: ast.expr, ctx: FileContext) -> str | None:
@@ -128,6 +119,35 @@ def local_exception_names(tree: ast.Module, ctx: FileContext) -> frozenset[str]:
         changed = grown != found
         found = grown
     return found
+
+
+def is_interface(cls: ast.ClassDef, ctx: FileContext) -> bool:
+    """True for an ABC whose methods are all abstract."""
+    markers = (
+        *(base_name(base, ctx) for base in cls.bases),
+        *(ctx.qualified_name(k.value) for k in cls.keywords if k.arg == "metaclass"),
+    )
+    if not any(name in ABC_MARKERS for name in markers):
+        return False
+    methods = tuple(s for s in cls.body if isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef))
+    return bool(methods) and all(
+        any(ctx.qualified_name(d) in ABSTRACT_DECORATORS for d in method.decorator_list)
+        for method in methods
+    )
+
+
+def class_entries(ctx: FileContext) -> tuple[ClassEntry, ...]:
+    """Index entries for the module-level classes of a file."""
+    exceptions = local_exception_names(ctx.tree, ctx)
+    return tuple(
+        ClassEntry(
+            qualname=f"{ctx.module}.{stmt.name}",
+            kind=classify(stmt, ctx, exceptions),
+            is_interface=is_interface(stmt, ctx),
+        )
+        for stmt in ctx.tree.body
+        if isinstance(stmt, ast.ClassDef)
+    )
 
 
 def _is_exception_base(base: ast.expr, name: str | None, local: frozenset[str]) -> bool:

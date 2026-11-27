@@ -1,0 +1,91 @@
+import ast
+import unittest
+
+from strictpy.config.model import Zone
+from strictpy.syntax.classes import class_entries
+from strictpy.syntax.engine import run_syntax_rules
+from strictpy.syntax.index import build_index
+from strictpy.syntax.rules import sumtypes
+from tests.support import RuleTestCase, make_context
+
+
+class Sum004Test(RuleTestCase):
+    rules = sumtypes.RULES
+
+    def test_same_file_hierarchies(self) -> None:
+        self.assert_marks(
+            """
+            from abc import ABC, abstractmethod
+            from dataclasses import dataclass
+            from enum import Enum
+            from typing import Protocol
+
+            class BaseHandler:
+                def log(self): ...
+
+            class OrderHandler(BaseHandler):  # E: SUM004
+                pass
+
+            @dataclass(frozen=True)
+            class Shape:
+                name: str
+
+            @dataclass(frozen=True)
+            class Circle(Shape):  # E: SUM004
+                radius: float
+
+            class Handler(Protocol):
+                def handle(self) -> None: ...
+
+            class Real(Handler):
+                def handle(self) -> None: ...
+
+            class Repo(ABC):
+                @abstractmethod
+                def get(self): ...
+
+            class SqlRepo(Repo):
+                def get(self): ...
+
+            class PartlyAbstract(ABC):
+                @abstractmethod
+                def a(self): ...
+                def b(self): ...
+
+            class Concrete(PartlyAbstract):  # E: SUM004
+                def a(self): ...
+
+            class AppError(Exception):
+                pass
+
+            class NotFound(AppError):
+                pass
+
+            class Imported(SomeLibraryBase):
+                pass
+            """,
+            zone=Zone.SHELL,
+        )
+
+    def test_bases_from_other_files_use_the_index(self) -> None:
+        other = make_context("class Base:\n    pass\n", zone=Zone.SHELL, module="app.base")
+        index = build_index(class_entries(other))
+        ctx = make_context(
+            "from app.base import Base\n\nclass Child(Base):\n    pass\n",
+            zone=Zone.SHELL,
+            module="app.child",
+        )
+        indexed = make_context(
+            "from app.base import Base\n\nclass Child(Base):\n    pass\n",
+            zone=Zone.SHELL,
+            module="app.child",
+            index=index,
+        )
+        self.assertEqual(run_syntax_rules(ctx, self.rules), ())
+        found = run_syntax_rules(indexed, self.rules)
+        self.assertEqual(tuple(d.rule_id for d in found), ("SUM004",))
+        self.assertIsInstance(indexed.tree.body[1], ast.ClassDef)
+
+
+if __name__ == "__main__":
+    unittest.main()
