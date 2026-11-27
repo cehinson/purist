@@ -41,7 +41,7 @@ def load_config(pyproject: Path) -> ConfigResult:
     return parse_config(section)
 
 
-def parse_config(raw: Mapping[str, object]) -> ConfigResult:  # noqa: PLR0911
+def parse_config(raw: Mapping[str, object]) -> ConfigResult:
     """Validate a raw `[tool.strictpy]` table."""
     unknown = sorted(set(raw) - _KNOWN_KEYS)
     if unknown:
