@@ -2,11 +2,13 @@
 
 import ast
 import dataclasses
+from collections.abc import Mapping
 from typing import Final
 
 from strictpy.config.model import ALL_ZONES, Zone
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
+from strictpy.semantic.facts import ClassFacts
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.classes import classify, local_exception_names, record_decorator
 from strictpy.syntax.context import FileContext
@@ -209,12 +211,31 @@ def _check_typed_class_attributes(
                 shown = judge.describe(attribute.type)
                 what = f"class attribute `{node.name}.{name}` has mutable type `{shown}`"
                 found.append(ctx.diagnostic(IMM006_TYPED, stmt, what))
-            elif facts.is_service and not attribute.is_final:
+            elif (
+                facts.is_service
+                and not attribute.is_final
+                and not _overridden(facts, name, view.judge.classes)
+            ):
                 what = f"class attribute `{node.name}.{name}` is not `Final`"
                 found.append(
                     ctx.diagnostic(IMM006_TYPED, stmt, what, fix="annotate it as `Final`.")
                 )
     return tuple(found)
+
+
+def _overridden(facts: ClassFacts, name: str, classes: Mapping[str, ClassFacts]) -> bool:
+    """Whether a base class or a subclass also declares `name`.
+
+    mypy forbids `Final` on either side of an override, so asking for it would be wrong.
+    """
+    bases = (classes.get(ancestor) for ancestor in facts.ancestors)
+    subclasses = (c for c in classes.values() if facts.fullname in c.ancestors)
+    return any(
+        other is not None
+        and other.fullname != facts.fullname
+        and any(a.name == name for a in other.class_attributes)
+        for other in (*bases, *subclasses)
+    )
 
 
 def _receiver_name(func: Function, ctx: FileContext) -> str | None:

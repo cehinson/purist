@@ -1,11 +1,12 @@
 import unittest
+from typing import Final
 
 from strictpy.config.model import Zone
 from strictpy.syntax.rules import imm
 from tests.support import RuleTestCase
 
-TYPED = tuple(rule for rule in imm.RULES if rule.meta.id in {"IMM003", "IMM004", "IMM005"})
-CLASS_ATTRIBUTES = tuple(r for r in imm.RULES if r.meta.id == "IMM006")
+TYPED: Final = tuple(rule for rule in imm.RULES if rule.meta.id in {"IMM003", "IMM004", "IMM005"})
+CLASS_ATTRIBUTES: Final = tuple(r for r in imm.RULES if r.meta.id == "IMM006")
 
 
 class Imm003Test(RuleTestCase):
@@ -121,6 +122,23 @@ class Imm006TypedTest(RuleTestCase):
 
             class Color(Enum):
                 RED = 1
+            """,
+            zone=Zone.SHELL,
+        )
+
+    def test_imm006_overridden_attribute_is_not_asked_to_be_final(self) -> None:
+        # mypy rejects `Final` on either side of an override.
+        self.assert_typed_marks(
+            """
+            class Handler:
+                retries = 3
+                timeout = 5  # E: IMM006
+
+                def run(self) -> None:
+                    pass
+
+            class FastHandler(Handler):
+                retries = 1
             """,
             zone=Zone.SHELL,
         )
