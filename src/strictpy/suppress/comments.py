@@ -1,0 +1,110 @@
+"""Per-line suppressions: `# strictpy: allow[RULE] reason="..."`. Core."""
+
+import re
+import tokenize
+from dataclasses import dataclass
+from typing import Final, final
+
+from strictpy.config.model import ALL_ZONES
+from strictpy.model.diagnostics import Diagnostic, Span, sort_key
+from strictpy.model.rules import Level, RuleMeta
+
+MARKER: Final = re.compile(r"strictpy\s*:")
+SUPPRESSION: Final = re.compile(
+    r"strictpy:\s*allow\[(?P<rule>[A-Z]{2,4}\d{3})\]\s+reason=\"(?P<reason>[^\"]*\S[^\"]*)\""
+)
+
+SUP001: Final = RuleMeta(
+    id="SUP001",
+    title="Suppressions name one rule and give a reason",
+    zones=ALL_ZONES,
+    level=Level.SYNTAX,
+    why="a suppression without a reason can't be reviewed.",
+    fix='write it as `# strictpy: allow[RULE] reason="why this is safe"`.',
+)
+SUP002: Final = RuleMeta(
+    id="SUP002",
+    title="Unknown rule IDs in suppressions",
+    zones=ALL_ZONES,
+    level=Level.SYNTAX,
+    why="a suppression for a rule that doesn't exist does nothing.",
+    fix="fix the rule ID (run `strictpy rules` to list them).",
+)
+SUP003: Final = RuleMeta(
+    id="SUP003",
+    title="Unused suppressions",
+    zones=ALL_ZONES,
+    level=Level.SYNTAX,
+    why="a suppression that no longer matches anything hides future problems on that line.",
+    fix="remove the suppression.",
+)
+SUPPRESSION_RULES: Final = (SUP001, SUP002, SUP003)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Suppression:
+    """A well-formed suppression comment."""
+
+    span: Span
+    rule_id: str
+    reason: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class ParsedComments:
+    """Suppressions in one file, plus diagnostics for malformed ones."""
+
+    suppressions: tuple[Suppression, ...]
+    malformed: tuple[Diagnostic, ...]
+
+
+def parse_suppressions(source: str, path: str) -> ParsedComments:
+    """Find all `strictpy:` comments in a file."""
+    lines = iter(source.splitlines(keepends=True))
+    try:
+        comments = tuple(
+            token
+            for token in tokenize.generate_tokens(lambda: next(lines, ""))
+            if token.type == tokenize.COMMENT and MARKER.search(token.string)
+        )
+    except tokenize.TokenError:
+        return ParsedComments((), ())
+    suppressions: list[Suppression] = []
+    malformed: list[Diagnostic] = []
+    for token in comments:
+        (line, col), (end_line, end_col) = token.start, token.end
+        span = Span(path=path, line=line, col=col, end_line=end_line, end_col=end_col)
+        match = SUPPRESSION.search(token.string)
+        if match is None:
+            malformed.append(_diagnostic(SUP001, span, "malformed suppression comment"))
+        else:
+            suppressions.append(Suppression(span, match.group("rule"), match.group("reason")))
+    return ParsedComments(tuple(suppressions), tuple(malformed))
+
+
+def apply_suppressions(
+    diagnostics: tuple[Diagnostic, ...],
+    parsed: ParsedComments,
+    known_ids: frozenset[str],
+) -> tuple[Diagnostic, ...]:
+    """Drop suppressed diagnostics; report malformed, unknown, and unused suppressions."""
+    active = {(s.span.line, s.rule_id) for s in parsed.suppressions if s.rule_id in known_ids}
+    kept = tuple(d for d in diagnostics if (d.span.line, d.rule_id) not in active)
+    used = {(d.span.line, d.rule_id) for d in diagnostics} & active
+    unknown = tuple(
+        _diagnostic(SUP002, s.span, f"suppression names unknown rule `{s.rule_id}`")
+        for s in parsed.suppressions
+        if s.rule_id not in known_ids
+    )
+    unused = tuple(
+        _diagnostic(SUP003, s.span, f"`{s.rule_id}` is not reported on this line")
+        for s in parsed.suppressions
+        if s.rule_id in known_ids and (s.span.line, s.rule_id) not in used
+    )
+    return tuple(sorted((*kept, *parsed.malformed, *unknown, *unused), key=sort_key))
+
+
+def _diagnostic(meta: RuleMeta, span: Span, what: str) -> Diagnostic:
+    return Diagnostic(rule_id=meta.id, span=span, what=what, why=meta.why, fix=meta.fix)
