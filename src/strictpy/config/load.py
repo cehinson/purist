@@ -18,6 +18,7 @@ _LIST_KEYS: Final = frozenset(
         "core_tests",
         "tests",
         "immutable_types",
+        "pure_functions",
         "source_roots",
         "exclude",
         "disable",
@@ -71,6 +72,9 @@ def parse_config(raw: Mapping[str, object]) -> ConfigResult:
     immutable_types = _strings(raw, "immutable_types", ())
     if isinstance(immutable_types, ConfigError):
         return immutable_types
+    pure_functions = _strings(raw, "pure_functions", ())
+    if isinstance(pure_functions, ConfigError):
+        return pure_functions
     source_roots = _strings(raw, "source_roots", ("src", "."))
     if isinstance(source_roots, ConfigError):
         return source_roots
@@ -93,6 +97,7 @@ def parse_config(raw: Mapping[str, object]) -> ConfigResult:
         core_tests=core_tests,
         tests=tests,
         immutable_types=frozenset(immutable_types),
+        pure_functions=pure_functions,
         source_roots=source_roots,
         exclude=exclude,
         baseline=baseline,

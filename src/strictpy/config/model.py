@@ -33,6 +33,8 @@ class Config:
     """Test directories. Tests may build services (DI001)."""
     immutable_types: frozenset[str] = frozenset()
     """Third-party classes to treat as deeply immutable, by full name."""
+    pure_functions: tuple[str, ...] = ()
+    """Extra functions known to be pure: full names or `prefix.*` patterns."""
     source_roots: tuple[str, ...] = ("src", ".")
     exclude: tuple[str, ...] = ()
     baseline: str | None = None
