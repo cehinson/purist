@@ -21,7 +21,10 @@ core_tests       = ["tests/domain"]
 baseline         = ".strictpy-baseline.json"
 ```
 
-Everything not listed is shell. Then:
+Everything not listed is shell. Common libraries (FastAPI, SQLAlchemy, pydantic, Flask, Typer,
+Click, Celery, Hypothesis) work without configuration: routers, apps and tables may be declared at
+module level in the shell, and pydantic validation counts as pure. Exclude generated code such as
+migrations with `exclude = ["src/myapp/migrations/versions"]`. Then:
 
 ```sh
 strictpy check                  # all files in the project

@@ -682,10 +682,11 @@ core             = ["myapp.domain"]
 kernel           = ["myapp.numerics"]
 composition_root = ["myapp.main", "myapp.__main__"]   # entry points
 core_tests       = ["tests/domain"]
-tests            = ["tests"]       # may build services (DI001); the default
+tests            = ["tests"]       # test code (the default); some rules skip it, see 11
 
 immutable_types  = ["money.Money"]  # third-party values; covers subclasses too
 pure_functions   = ["money.*"]      # third-party functions known to be pure
+framework_globals = ["web.Router"]  # mutable objects the shell may declare at module level
 
 source_roots     = ["src", "."]     # where module names start; the default
 exclude          = ["tests/corpus"] # paths never checked
@@ -696,6 +697,8 @@ disable          = []          # whole-rule opt-out, for adoption only
 ```
 
 Everything not listed is shell. Zones match by longest module prefix. Unknown keys are an error, so a typo can't silently turn a rule off.
+
+The last three keys add to what strictpy ships in `strictpy/data/libraries.toml`, which covers FastAPI, Starlette, Flask, Typer, Click, Celery, SQLAlchemy, pydantic, and Hypothesis. Idiomatic code using them needs no configuration. Generated code, such as Alembic migrations, belongs in `exclude`.
 
 ---
 
@@ -755,3 +758,9 @@ v0.1 is useful on its own and comes first. It catches the patterns that cause th
 | Unknown third-party types | **Mutable** unless in `immutable_types`. | Sound default, cheap to override. |
 | Library functions | **Impure** unless allowlisted. | Same reasoning as for types. Only missing type information makes a call Unknown, and Unknown is never reported (§5.7). |
 | Rule thresholds | **None.** | Thresholds are taste and fail the bar in 4.1. |
+| `Any` | **Not mutable, not immutable: unknown.** Never reported. | A finding must be provable. `list[Any]` is still a `list`. |
+| Framework objects at module level (routers, apps, tables, loggers) | **Allowed in the shell** (`framework_globals`). Not in core or kernel. | Frameworks require them there, and they are declarations: built at import, read afterwards. Forbidding them would only produce suppressions. |
+| Services built from a resource the function opens (`with engine.begin() as c: Repo(c)`) | **Allowed** (DI001). | The unit-of-work pattern: the root can't build what doesn't exist yet. Injecting a factory for each repository is ceremony with no gain. |
+| Catch-all in the shell that logs the traceback or re-raises | **Allowed** (ERR004). | Cleanup and per-item loops need it, and nothing is hidden. Core still may not catch everything. |
+| Test code | **Checked**, except rules about object design (IMM002, SUM004, DI001, DI002, LAY002, MOD004, PAR001, PAR002). `conftest.py` is the suite's composition root. | Shared mutable state and import-time effects make tests flaky, so those rules stay. Fakes with state, doubles that subclass, and concurrency tests are how tests work. |
+| pydantic validators | **May raise `ValueError`** (ERR002), like `__post_init__`. | Same job: reject a value that breaks an invariant. |
