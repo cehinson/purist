@@ -26,3 +26,7 @@ class RuleMeta:
     level: Level
     why: str
     fix: str
+    in_tests: bool = True
+    """False for rules about object design that test code legitimately breaks: test doubles
+    keep state and subclass real classes, tests wire concrete objects, and concurrency
+    tests run effects on threads on purpose."""

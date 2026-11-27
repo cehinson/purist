@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import final
 
 from strictpy.catalog import KNOWN_IDS
-from strictpy.config.model import PURE_ZONES, Config, zone_of
+from strictpy.config.model import PURE_ZONES, Config, Zone, zone_of
 from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
 from strictpy.semantic.facts import ClassFacts, TypeFacts
@@ -114,7 +114,12 @@ def type_judge(sources: tuple[Source, ...], config: Config, facts: TypeFacts | N
         source.module.split(".", maxsplit=1)[0] for source in sources
     )
     classes = MappingProxyType({}) if facts is None else facts.classes
-    return TypeJudge(classes, extra_immutable=config.immutable_types, first_party=first_party)
+    return TypeJudge(
+        classes,
+        extra_immutable=config.immutable_types,
+        first_party=first_party,
+        framework_globals=config.framework_globals,
+    )
 
 
 def resolve_models(facts: TypeFacts, configs: Mapping[str, bool]) -> TypeFacts:
@@ -157,6 +162,14 @@ def semantic_view(module: str, facts: TypeFacts | None, judge: TypeJudge) -> Sem
     return None if types is None else SemanticView(types, judge)
 
 
+def source_zone(source: Source, config: Config) -> Zone:
+    """The file's zone. A test suite's `conftest.py` is its composition root: pytest wires
+    fixtures and registers settings there."""
+    if source.is_test and source.module.rsplit(".", 1)[-1] == "conftest":
+        return Zone.ROOT
+    return zone_of(source.module, config)
+
+
 def _context(source: Source, tree: ast.Module, config: Config) -> FileContext:
     return dataclasses.replace(
         build_context(
@@ -165,7 +178,7 @@ def _context(source: Source, tree: ast.Module, config: Config) -> FileContext:
             module=source.module,
             is_package=source.is_package,
             config=config,
-            zone=zone_of(source.module, config),
+            zone=source_zone(source, config),
             is_core_test=source.is_core_test,
         ),
         is_test=source.is_test,

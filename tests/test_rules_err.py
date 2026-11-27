@@ -38,6 +38,53 @@ class Err001And004Test(RuleTestCase):
     def test_root_may_catch_all(self) -> None:
         self.assert_marks(self.SOURCE.replace("# E: {code}", ""), zone=Zone.ROOT)
 
+    def test_err004_catch_all_that_reports_is_a_boundary(self) -> None:
+        self.assert_marks(
+            """
+            import logging
+
+            logger = logging.getLogger(__name__)
+
+            def close_quietly(close):
+                try:
+                    close()
+                except Exception:
+                    logger.exception("could not close")
+
+            def each(items, apply):
+                for item in items:
+                    try:
+                        apply(item)
+                    except Exception as error:
+                        logger.warning("skipped %s", item, exc_info=error)
+
+            def translate(load):
+                try:
+                    return load()
+                except Exception as error:
+                    raise RuntimeError("load failed") from error
+
+            def hides(load):
+                try:
+                    return load()
+                except Exception:  # E: ERR004
+                    logger.error("load failed")
+                    return None
+            """,
+            zone=Zone.SHELL,
+        )
+
+    def test_err001_core_catch_all_is_not_excused_by_logging(self) -> None:
+        self.assert_marks(
+            """
+            def f(log):
+                try:
+                    pass
+                except Exception:  # E: ERR001
+                    log.exception("x")
+            """,
+        )
+
 
 class Err002Test(RuleTestCase):
     rules = err.RULES
@@ -63,6 +110,39 @@ class Err002Test(RuleTestCase):
                     pass
                 except KeyError:
                     raise
+            """,
+        )
+
+    def test_err002_pydantic_validators_may_raise_value_error(self) -> None:
+        self.assert_marks(
+            """
+            import pydantic
+            from pydantic import BaseModel, field_validator, model_validator
+
+            class Range(BaseModel):
+                low: int
+                high: int
+
+                @field_validator("low")
+                @classmethod
+                def _low_positive(cls, value):
+                    if value < 0:
+                        raise ValueError("negative")
+                    return value
+
+                @model_validator(mode="after")
+                def _ordered(self):
+                    if self.low > self.high:
+                        raise ValueError("low above high")
+                    return self
+
+                @pydantic.model_validator(mode="after")
+                def _domain(self):
+                    raise RangeError()  # E: ERR002
+
+                @staticmethod
+                def helper(value):
+                    raise ValueError(value)  # E: ERR002
             """,
         )
 

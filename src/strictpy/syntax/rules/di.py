@@ -3,7 +3,7 @@
 import ast
 from typing import Final
 
-from strictpy.config.model import ALL_ZONES, PURE_ZONES, Zone, zone_of
+from strictpy.config.model import ALL_ZONES, NOT_ROOT, PURE_ZONES, Zone, zone_of
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import (
@@ -29,7 +29,8 @@ from strictpy.syntax.patterns import parameters
 DI001: Final = RuleMeta(
     id="DI001",
     title="Services are built only in the composition root",
-    zones=ALL_ZONES,
+    in_tests=False,
+    zones=NOT_ROOT,
     level=Level.TYPED,
     why="a class that builds its own collaborators can't be configured or tested without patching.",
     fix="take the service as a constructor parameter; build it in the composition root.",
@@ -37,6 +38,7 @@ DI001: Final = RuleMeta(
 DI002: Final = RuleMeta(
     id="DI002",
     title="Dependencies are Protocols",
+    in_tests=False,
     zones=ALL_ZONES,
     level=Level.TYPED,
     why="depending on a concrete class couples the service to one implementation.",
@@ -107,10 +109,31 @@ def _shell_protocol(t: TypeRef, judge: TypeJudge, ctx: FileContext) -> ClassFact
             return None
 
 
+def _built_from_scoped_resource(node: ast.Call, ctx: FileContext) -> bool:
+    """`Repo(connection)` inside `with engine.begin() as connection:`.
+
+    A service bound to a resource the function opens (a transaction, a request) can't be
+    built in the composition root, because the resource doesn't exist yet. This is the
+    unit-of-work pattern.
+    """
+    function = ctx.enclosing_function(node)
+    if function is None:
+        return False
+    opened = frozenset(
+        name.id
+        for block in ast.walk(function)
+        if isinstance(block, ast.With | ast.AsyncWith)
+        for item in block.items
+        if item.optional_vars is not None
+        for name in ast.walk(item.optional_vars)
+        if isinstance(name, ast.Name)
+    )
+    arguments = (*node.args, *(keyword.value for keyword in node.keywords))
+    return any(isinstance(a, ast.Name) and a.id in opened for a in arguments)
+
+
 def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
     judge = view.judge
-    if ctx.zone is Zone.ROOT or ctx.is_test:
-        return ()
     callee = view.type_of(node.func)
     if not isinstance(callee, TypeObjT):
         return ()
@@ -118,7 +141,7 @@ def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) ->
     if facts is None or not facts.is_service or not _first_party(facts, judge):
         return ()
     private_here = facts.module == ctx.module and callee.fullname.rsplit(".", 1)[-1].startswith("_")
-    if private_here:
+    if private_here or _built_from_scoped_resource(node, ctx):
         return ()
     name = callee.fullname.rsplit(".", 1)[-1]
     return (ctx.diagnostic(DI001, node, f"builds service `{name}` outside the composition root"),)

@@ -109,7 +109,9 @@ def summary(found: int, baselined: int) -> str:
 
 def render_rule(meta: RuleMeta) -> str:
     """The `strictpy explain` text for one rule."""
-    zones = ", ".join(sorted(zone.value for zone in meta.zones))
+    zones = ", ".join(sorted(zone.value for zone in meta.zones)) + (
+        "" if meta.in_tests else " (not in tests)"
+    )
     return (
         f"{meta.id}  {meta.title}\n"
         f"  zones: {zones}\n"

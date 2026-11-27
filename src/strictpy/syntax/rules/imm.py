@@ -9,6 +9,7 @@ from strictpy.config.model import ALL_ZONES, Zone
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import ClassFacts
+from strictpy.semantic.properties import with_reason
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.classes import classify, local_exception_names, record_decorator
 from strictpy.syntax.context import FileContext
@@ -31,6 +32,7 @@ IMM001: Final = RuleMeta(
 IMM002: Final = RuleMeta(
     id="IMM002",
     title="Dataclasses and models are frozen",
+    in_tests=False,
     zones=ALL_ZONES,
     level=Level.SYNTAX,
     why="a mutable record can change under anyone who holds it.",
@@ -150,28 +152,31 @@ def _check_fields(node: ast.ClassDef, ctx: FileContext, view: SemanticView) -> D
     if facts is None or not (facts.frozen_record is True or facts.is_named_tuple):
         return ()
     field_types = {field.name: field.type for field in facts.fields}
-    return tuple(
-        ctx.diagnostic(
-            IMM003,
-            stmt,
-            f"field `{node.name}.{name}` has mutable type `{judge.describe(field_type)}`",
-        )
-        for stmt in node.body
-        if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
-        for name in (stmt.target.id,)
-        if (field_type := field_types.get(name)) is not None
-        and not judge.is_deeply_immutable(field_type)
-        and not judge.holds_collaborator(field_type)
-    )
+    found: list[Diagnostic] = []
+    for stmt in node.body:
+        if not (isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)):
+            continue
+        name = stmt.target.id
+        field_type = field_types.get(name)
+        if field_type is None or judge.holds_collaborator(field_type):
+            continue
+        reason = judge.mutable_reason(field_type)
+        if reason is not None:
+            what = f"field `{node.name}.{name}` has mutable type `{judge.describe(field_type)}`"
+            found.append(ctx.diagnostic(IMM003, stmt, with_reason(what, reason)))
+    return tuple(found)
 
 
 def _check_returns(node: Function, ctx: FileContext, view: SemanticView) -> Diagnostics:
     judge = view.judge
     signature = view.signature(node)
-    if signature is None or _is_dunder(node.name) or judge.is_deeply_immutable(signature.returns):
+    if signature is None or _is_dunder(node.name):
+        return ()
+    reason = judge.mutable_reason(signature.returns)
+    if reason is None:
         return ()
     what = f"`{node.name}` returns `{judge.describe(signature.returns)}`, which is mutable"
-    return (ctx.diagnostic(IMM004, node, what),)
+    return (ctx.diagnostic(IMM004, node, with_reason(what, reason)),)
 
 
 def _check_params(node: Function, ctx: FileContext, view: SemanticView) -> Diagnostics:
@@ -181,15 +186,14 @@ def _check_params(node: Function, ctx: FileContext, view: SemanticView) -> Diagn
         return ()  # dunder signatures are fixed by the protocols they implement
     receiver = _receiver_name(node, ctx)
     args = {arg.arg: arg for arg in parameters(node)}
-    return tuple(
-        ctx.diagnostic(
-            IMM005,
-            args.get(param.name, node),
-            f"parameter `{param.name}` has mutable type `{judge.describe(param.type)}`",
-        )
-        for param in signature.params
-        if param.name != receiver and not judge.is_read_only(param.type)
-    )
+    found: list[Diagnostic] = []
+    for param in signature.params:
+        reason = judge.mutable_reason(param.type, read_only_ok=True)
+        if param.name == receiver or reason is None:
+            continue
+        what = f"parameter `{param.name}` has mutable type `{judge.describe(param.type)}`"
+        found.append(ctx.diagnostic(IMM005, args.get(param.name, node), with_reason(what, reason)))
+    return tuple(found)
 
 
 def _check_typed_class_attributes(
@@ -207,10 +211,11 @@ def _check_typed_class_attributes(
             attribute = attributes.get(name)
             if attribute is None or (facts.is_model and name == "model_config"):
                 continue
-            if not judge.is_deeply_immutable(attribute.type):
+            reason = judge.mutable_reason(attribute.type)
+            if reason is not None:
                 shown = judge.describe(attribute.type)
                 what = f"class attribute `{node.name}.{name}` has mutable type `{shown}`"
-                found.append(ctx.diagnostic(IMM006_TYPED, stmt, what))
+                found.append(ctx.diagnostic(IMM006_TYPED, stmt, with_reason(what, reason)))
             elif (
                 facts.is_service
                 and not attribute.is_final

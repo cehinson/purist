@@ -4,10 +4,10 @@ import ast
 import dataclasses
 from typing import Final
 
-from strictpy.config.model import ALL_ZONES, NOT_ROOT
+from strictpy.config.model import ALL_ZONES, NOT_ROOT, PURE_ZONES
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
-from strictpy.semantic.facts import NamedT
+from strictpy.semantic.properties import with_reason
 from strictpy.semantic.purity import Impure, PurityTable
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.callgraph import call_site
@@ -115,6 +115,19 @@ TYPE_VARIABLE_FACTORIES: Final = frozenset(
     for name in ("TypeVar", "ParamSpec", "TypeVarTuple", "NewType")
 )
 
+TYPE_FORMS: Final = frozenset(
+    {
+        *(
+            f"{module}.{name}"
+            for module in ("typing", "typing_extensions")
+            for name in ("Annotated", "Union", "Optional", "Literal", "Callable", "Type")
+        ),
+        "collections.abc.Callable",
+        *(f"builtins.{name}" for name in ("dict", "list", "set", "frozenset", "tuple", "type")),
+    }
+)
+"""Subscripted, these build types: `X = Annotated[...]` is a type alias, not a constant."""
+
 MOD001: Final = RuleMeta(
     id="MOD001",
     title="Module-level values are immutable",
@@ -129,7 +142,7 @@ MOD002: Final = RuleMeta(
     zones=ALL_ZONES,
     level=Level.SYNTAX,
     why="without `Final`, a constant can be reassigned and becomes a global.",
-    fix="annotate it: `NAME: Final = ...` (for a type alias, use `type Name = ...`).",
+    fix="annotate it: `NAME: Final = ...` (for a type alias, `Name: TypeAlias = ...`).",
 )
 MOD003: Final = RuleMeta(
     id="MOD003",
@@ -142,6 +155,7 @@ MOD003: Final = RuleMeta(
 MOD004: Final = RuleMeta(
     id="MOD004",
     title="Environment and argv only in the composition root",
+    in_tests=False,
     zones=NOT_ROOT,
     level=Level.SYNTAX,
     why="config read from the environment in many places is hidden input.",
@@ -234,6 +248,21 @@ def _is_exempt_binding(stmt: ast.Assign | ast.AnnAssign, ctx: FileContext) -> bo
             return False
 
 
+def _is_type_expression(value: ast.expr, ctx: FileContext) -> bool:
+    """`Annotated[...]`, `dict[str, int]`, `int | None`: the right side of a type alias."""
+    match value:
+        case ast.Subscript(value=form):
+            return ctx.qualified_name(form) in TYPE_FORMS
+        case ast.BinOp(left=left, op=ast.BitOr(), right=right):
+            return any(
+                (isinstance(side, ast.Constant) and side.value is None)
+                or _is_type_expression(side, ctx)
+                for side in (left, right)
+            )
+        case _:
+            return False
+
+
 def _check_final(node: ast.Module, ctx: FileContext) -> Diagnostics:
     found: list[Diagnostic] = []
     for stmt in module_statements(node):
@@ -243,6 +272,18 @@ def _check_final(node: ast.Module, ctx: FileContext) -> Diagnostics:
         match targets:
             case [ast.Name(id=name)] if _is_dunder(name):
                 pass
+            case [ast.Name(id=name)] if stmt.value is not None and _is_type_expression(
+                stmt.value, ctx
+            ):
+                found.append(
+                    ctx.diagnostic(
+                        MOD002,
+                        stmt,
+                        f"module-level type alias `{name}` is implicit",
+                        fix=f"write `{name}: TypeAlias = ...`, or `type {name} = ...` where "
+                        "your libraries accept it (`Final` would stop it being a type).",
+                    )
+                )
             case [ast.Name(id=name)]:
                 found.append(ctx.diagnostic(MOD002, stmt, f"module-level `{name}` is not `Final`"))
             case _:
@@ -298,8 +339,6 @@ def _check_import_time(node: ast.Module, ctx: FileContext) -> Diagnostics:
 
 
 def _check_environment(node: ast.Name | ast.Attribute, ctx: FileContext) -> Diagnostics:
-    if ctx.is_test:
-        return ()  # tests read their own settings, such as a test database URL
     name = ctx.qualified_name(node)
     if name not in ENVIRONMENT_READS:
         return ()
@@ -307,8 +346,6 @@ def _check_environment(node: ast.Name | ast.Attribute, ctx: FileContext) -> Diag
 
 
 MOD001_TYPED: Final = dataclasses.replace(MOD001, level=Level.TYPED)
-MUTABLE_BY_DESIGN: Final = frozenset({"logging.Logger"})
-"""Module-level objects the design allows despite being mutable."""
 
 
 def _check_typed_module_values(
@@ -316,23 +353,28 @@ def _check_typed_module_values(
 ) -> Diagnostics:
     found: list[Diagnostic] = []
     for stmt in module_statements(node):
-        for name, _ in _assigned_values(stmt)[:1]:
+        for name, value in _assigned_values(stmt)[:1]:
             variable = view.variable(name)
             if variable is None or _is_dunder(name):
                 continue
-            exempt = isinstance(variable.type, NamedT) and variable.type.fullname in (
-                MUTABLE_BY_DESIGN
-            )
-            if exempt or view.judge.is_deeply_immutable(variable.type):
+            # The value's own type: an annotation such as `str | Sequence[str] | None = None`
+            # is wider than what is stored.
+            t = view.type_of(value) or variable.type
+            reason = view.judge.mutable_reason(t, framework_ok=ctx.zone not in PURE_ZONES)
+            if reason is None:
                 continue
-            shown = view.judge.describe(variable.type)
-            what = f"module-level `{name}` has mutable type `{shown}`"
-            found.append(ctx.diagnostic(MOD001_TYPED, stmt, what))
+            what = f"module-level `{name}` has mutable type `{view.judge.describe(t)}`"
+            found.append(ctx.diagnostic(MOD001_TYPED, stmt, with_reason(what, reason)))
     return tuple(found)
 
 
 MOD003_GRAPH: Final = dataclasses.replace(MOD003, level=Level.GRAPH)
-ALLOWED_AT_IMPORT: Final = frozenset({"logging.getLogger"})
+
+
+def _builds_framework_global(value: ast.expr, ctx: FileContext, view: SemanticView) -> bool:
+    """`router = APIRouter(...)`, `users = Table(...)`: a declaration the framework expects."""
+    t = view.type_of(value)
+    return ctx.zone not in PURE_ZONES and t is not None and view.judge.is_framework_global(t)
 
 
 def _check_impure_initializers(
@@ -345,13 +387,11 @@ def _check_impure_initializers(
                 ast.Assign(value=value)
                 | ast.AnnAssign(value=ast.expr() as value)
                 | ast.AugAssign(value=value)
-            ):
+            ) if not _builds_framework_global(value, ctx, view):
                 calls = tuple(c for c in ast.walk(value) if isinstance(c, ast.Call))
             case _:
                 calls = ()
         for call in calls:
-            if ctx.qualified_name(call.func) in ALLOWED_AT_IMPORT:
-                continue
             site = call_site(call, frozenset(), ctx, view)
             if site is not None and isinstance(purity.of_call(site), Impure):
                 what = f"`{site.shown}(...)` runs at import time and is impure: "

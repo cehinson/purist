@@ -72,6 +72,7 @@ def run(
     module: str | None = None,
     is_package: bool = False,
     is_core_test: bool = False,
+    is_test: bool = False,
     config: Config = DEFAULT_CONFIG,
 ) -> tuple[Diagnostic, ...]:
     ctx = make_context(
@@ -80,6 +81,7 @@ def run(
         module=module,
         is_package=is_package,
         is_core_test=is_core_test,
+        is_test=is_test,
         config=config,
     )
     return run_syntax_rules(ctx, rules)
@@ -141,6 +143,7 @@ class RuleTestCase(unittest.TestCase):
         module: str | None = None,
         is_package: bool = False,
         is_core_test: bool = False,
+        is_test: bool = False,
         config: Config = DEFAULT_CONFIG,
     ) -> None:
         """The rules report exactly the `# E: RULE` marks in the source."""
@@ -151,6 +154,7 @@ class RuleTestCase(unittest.TestCase):
             module=module,
             is_package=is_package,
             is_core_test=is_core_test,
+            is_test=is_test,
             config=config,
         )
         found = tuple(sorted((d.span.line, d.rule_id) for d in diagnostics))

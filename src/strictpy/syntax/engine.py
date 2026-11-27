@@ -91,12 +91,13 @@ def parse_source(source: str, path: str) -> ast.Module | Diagnostic:
 
 
 def active_rules(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> tuple[SyntaxRule, ...]:
-    """Rules that apply to this file's zone, are not disabled, and have the types they need."""
+    """Rules that apply to this file's zone (and tests), are enabled, and have their types."""
     has_types = ctx.semantic is not None
     return tuple(
         rule
         for rule in rules
         if ctx.zone in rule.meta.zones
+        and (rule.meta.in_tests or not ctx.is_test)
         and rule.meta.id not in ctx.config.disable
         and (has_types or rule.meta.level is Level.SYNTAX)
     )

@@ -115,6 +115,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("core    app.domain.pricing", zones)
         self.assertIn("shell   app", zones)
         self.assertIn("EFF001", run(self.project, "explain", "eff001").stdout)
+        self.assertIn("(not in tests)", run(self.project, "explain", "SUM004").stdout)
         self.assertEqual(run(self.project, "explain", "NOPE1").returncode, 2)
 
 

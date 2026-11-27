@@ -9,10 +9,10 @@ from pathlib import Path
 from typing import Final
 
 from strictpy.catalog import RULES_BY_ID, rule_meta
-from strictpy.check import Source, check_sources, with_line_text
+from strictpy.check import Source, check_sources, source_zone, with_line_text
 from strictpy.config.load import find_pyproject, load_config
-from strictpy.config.model import Config, ConfigError, zone_of
-from strictpy.io.allowlist_file import load_allowlist
+from strictpy.config.model import Config, ConfigError
+from strictpy.io.allowlist_file import load_allowlist, with_library_defaults
 from strictpy.io.baseline_file import BaselineError, read_baseline, write_baseline
 from strictpy.io.files import discover, load_sources
 from strictpy.io.git import GitError, changed_lines
@@ -62,7 +62,8 @@ def _run(args: argparse.Namespace) -> int:
     if isinstance(project, ConfigError):
         sys.stderr.write(f"strictpy: {project.message}\n")
         return EXIT_ERROR
-    root, config = project
+    root, project_config = project
+    config = with_library_defaults(project_config)
     paths = tuple(Path(p) for p in args.paths) or (root,)
     missing = tuple(path for path in paths if not path.exists())
     if missing:
@@ -75,7 +76,7 @@ def _run(args: argparse.Namespace) -> int:
     match args.command:
         case "zones":
             sys.stdout.write(
-                "".join(f"{zone_of(s.module, config).value:7} {s.module}\n" for s in sources)
+                "".join(f"{source_zone(s, config).value:7} {s.module}\n" for s in sources)
             )
             return EXIT_CLEAN
         case "baseline":
