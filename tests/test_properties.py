@@ -1,5 +1,6 @@
 import unittest
 from types import MappingProxyType
+from typing import Final
 
 from strictpy.semantic.facts import (
     AnyT,
@@ -14,8 +15,8 @@ from strictpy.semantic.facts import (
 )
 from strictpy.semantic.properties import TypeJudge
 
-INT = NamedT("builtins.int")
-STR = NamedT("builtins.str")
+INT: Final = NamedT("builtins.int")
+STR: Final = NamedT("builtins.str")
 
 
 def class_facts(fullname: str, **overrides: object) -> ClassFacts:
@@ -38,34 +39,38 @@ def class_facts(fullname: str, **overrides: object) -> ClassFacts:
     return ClassFacts(**values)  # type: ignore[arg-type]
 
 
-CLASSES = {
-    "app.Item": class_facts(
-        "app.Item",
-        frozen_record=True,
-        fields=(Variable("name", STR, is_final=False), Variable("count", INT, is_final=False)),
-    ),
-    "app.Bag": class_facts(
-        "app.Bag",
-        frozen_record=True,
-        fields=(Variable("items", NamedT("builtins.list", (INT,)), is_final=False),),
-    ),
-    "app.Node": class_facts(
-        "app.Node",
-        frozen_record=True,
-        fields=(Variable("next", UnionT((NamedT("app.Node"), NoneT())), is_final=False),),
-    ),
-    "app.Draft": class_facts("app.Draft", frozen_record=False),
-    "app.Color": class_facts("app.Color", is_enum=True),
-    "app.Service": class_facts("app.Service"),
-    "lib.Thing": class_facts("lib.Thing"),
-    "lib.Cents": class_facts("lib.Cents", ancestors=("lib.Cents", "lib.Money", "builtins.object")),
-    "app.UserId": class_facts(
-        "app.UserId", is_newtype=True, ancestors=("app.UserId", "builtins.int")
-    ),
-}
+CLASSES: Final = MappingProxyType(
+    {
+        "app.Item": class_facts(
+            "app.Item",
+            frozen_record=True,
+            fields=(Variable("name", STR, is_final=False), Variable("count", INT, is_final=False)),
+        ),
+        "app.Bag": class_facts(
+            "app.Bag",
+            frozen_record=True,
+            fields=(Variable("items", NamedT("builtins.list", (INT,)), is_final=False),),
+        ),
+        "app.Node": class_facts(
+            "app.Node",
+            frozen_record=True,
+            fields=(Variable("next", UnionT((NamedT("app.Node"), NoneT())), is_final=False),),
+        ),
+        "app.Draft": class_facts("app.Draft", frozen_record=False),
+        "app.Color": class_facts("app.Color", is_enum=True),
+        "app.Service": class_facts("app.Service"),
+        "lib.Thing": class_facts("lib.Thing"),
+        "lib.Cents": class_facts(
+            "lib.Cents", ancestors=("lib.Cents", "lib.Money", "builtins.object")
+        ),
+        "app.UserId": class_facts(
+            "app.UserId", is_newtype=True, ancestors=("app.UserId", "builtins.int")
+        ),
+    }
+)
 
-JUDGE = TypeJudge(
-    MappingProxyType(CLASSES),
+JUDGE: Final = TypeJudge(
+    CLASSES,
     extra_immutable=frozenset({"lib.Money"}),
     first_party=frozenset({"app"}),
 )

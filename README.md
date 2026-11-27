@@ -60,6 +60,6 @@ See [docs/RULES.md](docs/RULES.md).
 ```sh
 make install   # uv sync: ruff and mypy into .venv
 make format    # ruff format + safe fixes
-make check     # lint (ruff, mypy) + tests (100% line and branch coverage) + strictpy on itself
+make check     # lint (ruff, mypy) + tests (100% line and branch coverage) + strictpy on itself and its tests
 make help      # all targets
 ```

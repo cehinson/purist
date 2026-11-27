@@ -1,10 +1,11 @@
 import unittest
+from typing import Final
 
 from strictpy.config.model import Config, Zone
 from strictpy.syntax.rules import di
 from tests.support import RuleTestCase
 
-SERVICES = """
+SERVICES: Final = """
 from dataclasses import dataclass
 from typing import Protocol
 

@@ -19,7 +19,7 @@ lint: ## Run ruff and mypy
 test: ## Run the tests in parallel and require full line and branch coverage
 	uv run pytest -q -n auto --cov
 
-selfcheck: ## Run strictpy on its own source
-	uv run strictpy check src
+selfcheck: ## Run strictpy on its own source and tests
+	uv run strictpy check src tests
 
 check: lint test selfcheck ## Run everything CI runs

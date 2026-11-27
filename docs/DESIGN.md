@@ -717,7 +717,7 @@ The suite has five layers:
 
 **Rules can't hide dead guards.** Rules are registered through typed adapters (`on`, `on_typed`, `on_graph`) that hand each check its exact node type and, for typed rules, the `SemanticView`. The adapters hold the only guards, and they have their own tests.
 
-**Self-hosting.** `make check` runs strictpy on its own source, so strictpy keeps to its own rules.
+**Self-hosting.** `make check` runs strictpy, with types, on its own source and its tests, so both keep to its rules. Only the crash corpus is excluded, since it breaks the rules on purpose.
 
 ---
 

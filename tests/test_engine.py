@@ -1,5 +1,6 @@
 import ast
 import unittest
+from typing import Final
 
 from strictpy.config.model import PURE_ZONES, Config, Zone
 from strictpy.model.diagnostics import Diagnostic
@@ -8,7 +9,7 @@ from strictpy.syntax.context import FileContext
 from strictpy.syntax.engine import SyntaxRule, parse_source
 from tests.support import RuleTestCase, make_context
 
-META = RuleMeta(
+META: Final = RuleMeta(
     id="TST999",
     title="no global",
     zones=PURE_ZONES,
@@ -22,7 +23,7 @@ def _check(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
     return (ctx.diagnostic(META, node, "global"),)
 
 
-GLOBAL_RULE = SyntaxRule(meta=META, node_types=(ast.Global,), check=_check)
+GLOBAL_RULE: Final = SyntaxRule(meta=META, node_types=(ast.Global,), check=_check)
 
 
 class EngineTest(RuleTestCase):

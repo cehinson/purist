@@ -1,10 +1,11 @@
 import textwrap
 import unittest
+from typing import Final
 
 from strictpy.model.diagnostics import Diagnostic, Span
 from strictpy.suppress.comments import apply_suppressions, parse_suppressions
 
-KNOWN = frozenset({"EFF001", "MOD002"})
+KNOWN: Final = frozenset({"EFF001", "MOD002"})
 
 
 def diagnostic(line: int, rule_id: str) -> Diagnostic:

@@ -3,7 +3,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
-from typing import override
+from typing import Final, override
 
 from strictpy.backends.mypy_backend import MypyBackend
 from strictpy.check import Source, semantic_view, type_judge
@@ -12,7 +12,7 @@ from strictpy.semantic.purity import FunctionNode
 from strictpy.syntax.callgraph import function_nodes
 from tests.support import DEFAULT_CONFIG, make_context
 
-SOURCE = """
+SOURCE: Final = """
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable

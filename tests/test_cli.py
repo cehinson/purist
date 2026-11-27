@@ -5,16 +5,16 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
-from typing import override
+from typing import Final, override
 
-PYPROJECT = """
+PYPROJECT: Final = """
 [tool.strictpy]
 core = ["app.domain"]
 composition_root = "app.main"
 baseline = ".strictpy-baseline.json"
 """
 
-CORE = """
+CORE: Final = """
 from typing import Final
 
 LIMIT: Final = 3

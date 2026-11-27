@@ -4,14 +4,14 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
-from typing import override
+from typing import Final, override
 
 from strictpy.model.diagnostics import Diagnostic, Span
 from strictpy.suppress.comments import Suppression
 from strictpy.suppress.diff import new_suppressions, only_changed, parse_unified_diff
 from tests.test_cli import run
 
-DIFF = """\
+DIFF: Final = """\
 diff --git a/src/app/a.py b/src/app/a.py
 index 1..2 100644
 --- a/src/app/a.py
@@ -59,12 +59,12 @@ class ParseDiffTest(unittest.TestCase):
         self.assertEqual(new_suppressions(suppressions, changed, budget=2), ())
 
 
-BASE = """
+BASE: Final = """
 def total(xs: tuple[int, ...]) -> int:
     print(xs)
     return sum(xs)
 """
-CHANGED = """
+CHANGED: Final = """
 def total(xs: tuple[int, ...]) -> int:
     print(xs)
     return sum(xs)

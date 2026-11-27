@@ -9,8 +9,8 @@ from hypothesis import HealthCheck, given, settings
 from strictpy.backends.mypy_backend import MypyBackend
 from strictpy.check import Source, check_sources
 from strictpy.config.model import Config
-from strictpy.io.allowlist_file import load_allowlist
 from strictpy.output.formats import render_json, render_text
+from strictpy.semantic.allowlist import Allowlist
 from tests.strategies import programs
 
 CONFIGS: Final = (
@@ -19,7 +19,6 @@ CONFIGS: Final = (
     Config(),
     Config(composition_root=("app.domain",)),
 )
-ALLOWLIST: Final = load_allowlist(())
 
 
 def _source(text: str) -> Source:
@@ -34,16 +33,18 @@ def _source(text: str) -> Source:
 
 @settings(max_examples=100, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(programs())
-def test_fuzz_syntax_tier_any_program_any_zone_no_crash(text: str) -> None:
+def test_fuzz_syntax_tier_any_program_any_zone_no_crash(
+    stdlib_allowlist: Allowlist, text: str
+) -> None:
     for config in CONFIGS:
-        found = check_sources((_source(text),), config, None, allowlist=ALLOWLIST)
+        found = check_sources((_source(text),), config, None, allowlist=stdlib_allowlist)
         render_text(found)
         render_json(found)
 
 
 @settings(max_examples=8, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(programs())
-def test_fuzz_type_tier_random_programs_no_crash(text: str) -> None:
+def test_fuzz_type_tier_random_programs_no_crash(stdlib_allowlist: Allowlist, text: str) -> None:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         package = root / "app" / "domain"
@@ -53,5 +54,5 @@ def test_fuzz_type_tier_random_programs_no_crash(text: str) -> None:
         (package / "mod.py").write_text(text, encoding="utf-8")
         facts = MypyBackend().analyze((package / "mod.py",), root)
     for config in CONFIGS:
-        found = check_sources((_source(text),), config, facts, allowlist=ALLOWLIST)
+        found = check_sources((_source(text),), config, facts, allowlist=stdlib_allowlist)
         render_text(found)
