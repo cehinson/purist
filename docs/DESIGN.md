@@ -360,7 +360,7 @@ We picked **mypy over basedpyright** because `strictpy` already runs mypy for ty
 | Language | **Python.** Fast enough (measured in [7.3](#73-performance)), and the same language as the users and the type checker. |
 | Syntax trees | **Stdlib `ast`.** CPython's own parser: exact, current, and fast. |
 | Type information | **mypy as a library**, hidden behind a `TypeBackend` interface. mypy is not a declared dependency. The backend imports the project's mypy at runtime and falls back to the syntax tier if mypy is missing. |
-| Dependencies | **None.** Stdlib only: `ast`, `tokenize`, `tomllib`, `hashlib`, `json`, `argparse`, `concurrent.futures`. Tests use `unittest`. |
+| Dependencies | **None at runtime.** Stdlib only: `ast`, `tokenize`, `tomllib`, `hashlib`, `json`, `argparse`, `subprocess` (for `git` in diff mode), `importlib.resources` (shipped data). Development uses pytest, Hypothesis, coverage, ruff, and mypy (§9). |
 | Not used | ruff (no plugin API), mypy plugins (not a linting API), pyright (TypeScript, no plugins), tree-sitter (no types, and no speed gain where it matters), Rust (the slow part is type inference, which Rust has no library for). |
 
 When ty or pyrefly offers a stable API, we add a backend behind `TypeBackend`. No rule changes.
@@ -742,6 +742,7 @@ The suite has five layers:
 flowchart LR
     P1["v0.1<br/>Syntax rules<br/>+ baseline"] --> P2["v0.2<br/>mypy backend<br/>+ typed rules"]
     P2 --> P3["v0.3<br/>Purity inference<br/>+ diff mode"]
+    P3 --> P4["v0.4<br/>Real-project fit<br/>+ resources"]
 ```
 
 | Release | Contents | Ship when |
@@ -749,6 +750,7 @@ flowchart LR
 | **v0.1** ✅ | Config and zones, syntax engine, all S rules, suppressions (SUP001–003), baseline, CLI with `text`/`json`/`hook`, recommended ruff and mypy settings. | Runs clean on itself and on one real project with no false positives. |
 | **v0.2** ✅ | mypy backend, type facts, type judgments, all T rules (IMM003–006, MOD001, SUM001–003, DI001–003, EFF004, PAR002), mypy errors reported through `strictpy`, SARIF. The fact cache was dropped: mypy's cache is fast enough (§5.6). | Runs clean on strictpy itself, with types, in under a second. |
 | **v0.3** ✅ | Call graph, three-valued purity inference, stdlib allowlist plus `pure_functions`, G rules (EFF002, MOD003 graph part, PAR001), reason chains, diff mode with SUP004. | strictpy itself: 199 of 204 core functions proven pure, no EFF002 findings, under a second. |
+| **v0.4** ✅ | Tried on a real FastAPI/SQLAlchemy/pydantic project. Findings explain their cause; `Any` is never mutable; common idioms accepted (§11) with shipped library knowledge; strictpy checks its own tests; RES rules for resources; pytest, Hypothesis, and 100% coverage (§9). | On that project: 812 findings down to 609 with none new, and no false positives from the RES rules. |
 
 v0.1 is useful on its own and comes first. It catches the patterns that cause the most damage (mutable globals, import-time effects, swallowed errors, async in core, mocks in core tests) with no type analysis.
 
