@@ -1,6 +1,7 @@
 """Command line interface. Composition root: reads config and files, wires, prints."""
 
 import argparse
+import importlib.metadata
 import importlib.util
 import sys
 from collections.abc import Sequence
@@ -30,9 +31,19 @@ EXIT_VIOLATIONS: Final = 1
 EXIT_ERROR: Final = 2
 
 
+EXIT_INTERRUPTED: Final = 130
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run strictpy and return the process exit code."""
-    args = _parser().parse_args(argv)
+    try:
+        return _run(_parser().parse_args(argv))
+    except KeyboardInterrupt:
+        sys.stderr.write("strictpy: interrupted\n")
+        return EXIT_INTERRUPTED
+
+
+def _run(args: argparse.Namespace) -> int:
     match args.command:
         case "rules":
             sys.stdout.write(render_rule_list(tuple(RULES_BY_ID.values())))
@@ -47,7 +58,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_ERROR
     root, config = project
     paths = tuple(Path(p) for p in args.paths) or (root,)
+    missing = tuple(path for path in paths if not path.exists())
+    if missing:
+        sys.stderr.write(f"strictpy: no such file or directory: {missing[0]}\n")
+        return EXIT_ERROR
     files = discover(paths, root, config)
+    if not files:
+        sys.stderr.write("strictpy: no Python files found (check the paths and `exclude`)\n")
     sources, read_errors = load_sources(files, root, config)
     match args.command:
         case "zones":
@@ -57,7 +74,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return EXIT_CLEAN
         case "baseline":
             facts = _type_facts(files, root, fast=args.fast)
-            return _baseline(root, config, sources, facts)
+            return _baseline(root, config, sources, facts, dry_run=args.dry_run)
         case _:
             facts = _type_facts(files, root, fast=args.fast)
             return _check(
@@ -116,7 +133,12 @@ def _check(  # noqa: PLR0913
 
 
 def _baseline(
-    root: Path, config: Config, sources: tuple[Source, ...], facts: TypeFacts | None
+    root: Path,
+    config: Config,
+    sources: tuple[Source, ...],
+    facts: TypeFacts | None,
+    *,
+    dry_run: bool,
 ) -> int:
     if config.baseline is None:
         sys.stderr.write('strictpy: set `baseline = "<file>"` in [tool.strictpy] first\n')
@@ -129,14 +151,19 @@ def _baseline(
     found = check_sources(sources, config, facts)
     current = frozenset(fingerprints(with_line_text(found, sources)))
     updated = shrink(current, existing)
-    error = write_baseline(path, updated)
-    if error is not None:
-        sys.stderr.write(f"strictpy: {error.message}\n")
-        return EXIT_ERROR
+    if not dry_run:
+        error = write_baseline(path, updated)
+        if error is not None:
+            sys.stderr.write(f"strictpy: {error.message}\n")
+            return EXIT_ERROR
+    verb = "Would write" if dry_run else "Wrote"
+    sys.stdout.write(f"{verb} {len(updated)} entries to {config.baseline}.\n")
+    removed = 0 if existing is None else len(existing - updated)
+    if removed:
+        sys.stdout.write(f"{removed} fixed entries {'would be' if dry_run else 'were'} removed.\n")
     not_added = len(current - updated)
-    sys.stdout.write(f"Wrote {len(updated)} entries to {config.baseline}.\n")
     if not_added:
-        sys.stdout.write(f"{not_added} new violations were not added; fix them instead.\n")
+        sys.stdout.write(f"{not_added} new problems were not added; fix them instead.\n")
     return EXIT_CLEAN
 
 
@@ -167,28 +194,88 @@ examples:
   strictpy check --format hook FILE      for agent hooks: problems on stderr, exit 2
   strictpy baseline                      record existing problems so only new ones fail
   strictpy explain EFF005                what a rule checks and how to fix it
+
+exit status: 0 clean, 1 problems found, 2 usage or configuration error.
+configuration: [tool.strictpy] in pyproject.toml (see README).
+"""
+CHECK_EXAMPLES: Final = """\
+examples:
+  strictpy check                       the whole project
+  strictpy check src/app tests         only these paths
+  strictpy check --fast FILE           syntax rules only (no mypy), well under a second
+  strictpy check --format json         machine-readable output on stdout
+  strictpy check --format hook FILE    agent hooks: problems on stderr, exit 2
+  strictpy check --no-baseline         include problems recorded in the baseline
+"""
+BASELINE_EXAMPLES: Final = """\
+examples:
+  strictpy baseline --dry-run   show what would change, write nothing
+  strictpy baseline             create the baseline, or remove entries that are fixed
+
+An existing baseline only shrinks: new problems are never added to it.
 """
 
 
 def _parser() -> argparse.ArgumentParser:
+    raw = argparse.RawDescriptionHelpFormatter
     parser = argparse.ArgumentParser(
         prog="strictpy",
         description="Lint Python for a pure, immutable, typed core.",
         epilog=EXAMPLES,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=raw,
     )
-    commands = parser.add_subparsers(dest="command", required=True)
-    check = commands.add_parser("check", help="check files (default: the project)")
-    check.add_argument("paths", nargs="*")
-    check.add_argument("--format", choices=[f.value for f in Format], default=Format.TEXT.value)
+    if sys.version_info >= (3, 14):
+        parser.suggest_on_error = True  # "maybe you meant 'check'?" on typos
+    parser.add_argument("--version", action="version", version=f"strictpy {_version()}")
+    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+
+    check = commands.add_parser(
+        "check",
+        help="check files for problems",
+        description="Check files for problems. With no paths, checks the whole project.",
+        epilog=CHECK_EXAMPLES,
+        formatter_class=raw,
+    )
+    check.add_argument("paths", nargs="*", metavar="PATH", help="files or directories")
+    check.add_argument(
+        "--format",
+        choices=[f.value for f in Format],
+        default=Format.TEXT.value,
+        help="output format (default: text)",
+    )
     check.add_argument("--fast", action="store_true", help="syntax rules only; skip mypy")
-    check.add_argument("--no-baseline", action="store_true", help="report baselined problems too")
-    baseline = commands.add_parser("baseline", help="create or shrink the baseline file")
-    baseline.add_argument("paths", nargs="*")
+    check.add_argument(
+        "--no-baseline", action="store_true", help="also report problems in the baseline"
+    )
+
+    baseline = commands.add_parser(
+        "baseline",
+        help="create or shrink the baseline file",
+        description="Record current problems so that only new ones fail `check`.",
+        epilog=BASELINE_EXAMPLES,
+        formatter_class=raw,
+    )
+    baseline.add_argument("paths", nargs="*", metavar="PATH", help="files or directories")
     baseline.add_argument("--fast", action="store_true", help="syntax rules only; skip mypy")
-    zones = commands.add_parser("zones", help="show each module's zone")
-    zones.add_argument("paths", nargs="*")
-    commands.add_parser("rules", help="list all rules")
-    explain = commands.add_parser("explain", help="explain one rule")
-    explain.add_argument("rule")
+    baseline.add_argument("--dry-run", action="store_true", help="show the result; write nothing")
+
+    zones = commands.add_parser(
+        "zones",
+        help="show each module's zone",
+        description="Show which zone (core, kernel, shell, root) each module is in.",
+    )
+    zones.add_argument("paths", nargs="*", metavar="PATH", help="files or directories")
+
+    commands.add_parser("rules", help="list all rules", description="List every rule ID.")
+    explain = commands.add_parser(
+        "explain", help="explain one rule", description="Explain what a rule checks and why."
+    )
+    explain.add_argument("rule", metavar="RULE", help="a rule ID, e.g. EFF005")
     return parser
+
+
+def _version() -> str:
+    try:
+        return importlib.metadata.version("strictpy")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
