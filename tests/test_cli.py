@@ -83,6 +83,23 @@ class CliTest(unittest.TestCase):
         fast = run(self.project, "check", "--fast", "--format", "json")
         self.assertNotIn("MYPY", [item["rule"] for item in json.loads(fast.stdout)])
 
+    def test_check_missing_path_exits_2_with_message(self) -> None:
+        result = run(self.project, "check", "no/such/dir")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("no such file or directory: no/such/dir", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_baseline_dry_run_writes_nothing(self) -> None:
+        result = run(self.project, "baseline", "--fast", "--dry-run")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Would write 1 entries", result.stdout)
+        self.assertFalse((self.project / ".strictpy-baseline.json").exists())
+
+    def test_version_flag_prints_version(self) -> None:
+        result = run(self.project, "--version")
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue(result.stdout.startswith("strictpy "))
+
     def test_zones_and_explain(self) -> None:
         zones = run(self.project, "zones").stdout
         self.assertIn("core    app.domain.pricing", zones)

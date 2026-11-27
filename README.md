@@ -27,6 +27,7 @@ Everything not listed is shell. Then:
 strictpy check                  # all files in the project
 strictpy check --format hook F  # for agent hooks: stderr + exit 2 on problems
 strictpy baseline               # record existing problems; only new ones fail
+strictpy baseline --dry-run     # show what would change, write nothing
 strictpy zones                  # which zone each module is in
 strictpy rules                  # list rules
 strictpy explain EFF005         # explain one rule
