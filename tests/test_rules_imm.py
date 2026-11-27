@@ -1,0 +1,145 @@
+import unittest
+
+from strictpy.config.model import Zone
+from strictpy.syntax.rules import imm
+from tests.support import RuleTestCase
+
+
+class Imm001Test(RuleTestCase):
+    rules = imm.RULES
+
+    def test_plain_classes_in_core(self) -> None:
+        self.assert_marks(
+            """
+            from abc import ABC
+            from dataclasses import dataclass
+            from enum import Enum
+            from typing import NamedTuple, Protocol
+
+            class Cart:  # E: IMM001
+                pass
+
+            class Base(ABC):  # E: IMM001
+                pass
+
+            @dataclass(frozen=True)
+            class Item:
+                name: str
+
+            class Color(Enum):
+                RED = 1
+
+            class Point(NamedTuple):
+                x: int
+
+            class HasPrice(Protocol):
+                def price(self) -> int: ...
+
+            class DomainError(Exception):
+                pass
+
+            class Insufficient(DomainError):
+                pass
+
+            class FromElsewhere(SomeImportedBase):
+                pass
+            """,
+        )
+
+    def test_shell_may_have_plain_classes(self) -> None:
+        self.assert_marks("class Service:\n    pass\n", zone=Zone.SHELL)
+
+
+class Imm002Test(RuleTestCase):
+    rules = imm.RULES
+
+    def test_frozen_records(self) -> None:
+        self.assert_marks(
+            """
+            import dataclasses
+            import attrs
+            from dataclasses import dataclass
+            from pydantic import BaseModel, ConfigDict
+
+            @dataclass  # E: IMM002
+            class A:
+                x: int
+
+            @dataclasses.dataclass(frozen=False)  # E: IMM002
+            class B:
+                x: int
+
+            @attrs.define  # E: IMM002
+            class C:
+                x: int
+
+            class D(BaseModel):  # E: IMM002
+                x: int
+
+            @dataclass(frozen=True, slots=True)
+            class E:
+                x: int
+
+            @attrs.frozen
+            class F:
+                x: int
+
+            class G(BaseModel):
+                model_config = ConfigDict(frozen=True)
+
+            class H(BaseModel, frozen=True):
+                x: int
+            """,
+            zone=Zone.SHELL,
+        )
+
+
+class Imm006Test(RuleTestCase):
+    rules = imm.RULES
+
+    def test_mutable_class_attributes(self) -> None:
+        self.assert_marks(
+            """
+            from collections import defaultdict
+            from dataclasses import dataclass, field
+
+            class Registry:
+                handlers = {}  # E: IMM006
+                names: list[str] = []  # E: IMM006
+                counts = defaultdict(int)  # E: IMM006
+                __slots__ = ["a"]
+                codes = frozenset({1, 2})
+
+            @dataclass(frozen=True)
+            class Order:
+                items: tuple[int, ...] = field(default_factory=tuple)
+            """,
+            zone=Zone.SHELL,
+        )
+
+
+class Imm007Test(RuleTestCase):
+    rules = imm.RULES
+
+    def test_setattr_outside_construction(self) -> None:
+        self.assert_marks(
+            """
+            from dataclasses import dataclass
+
+            @dataclass(frozen=True)
+            class Order:
+                total: int
+
+                def __post_init__(self):
+                    object.__setattr__(self, "total", 1)
+
+                def rename(self, name):
+                    object.__setattr__(self, "name", name)  # E: IMM007
+                    super().__setattr__("name", name)  # E: IMM007
+                    object.__setattr__(other, "name", name)
+            """,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

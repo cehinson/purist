@@ -238,9 +238,10 @@ class Registry:
     handlers: Final = MappingProxyType({...})              # ✅ Final in a class body implies ClassVa
 ```
 
-### IMM007 — `object.__setattr__` only in `__post_init__`
+### IMM007 — `object.__setattr__` only while constructing
 **Zones:** all · **Level:** S
-**Why:** It is the only legitimate way to set derived fields on a frozen class. Anywhere else, it breaks immutability.
+**Why:** It is the only way to set derived fields on a frozen class. After construction, it breaks immutability.
+**Allowed in:** `__init__`, `__new__`, `__post_init__`, `__attrs_post_init__`, `__setstate__`. Also covers `super().__setattr__`.
 
 ```python
 def __post_init__(self) -> None:
