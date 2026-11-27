@@ -16,6 +16,7 @@ build-backend = "uv_build"
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+extend-exclude = ["docs"]   # illustrative snippets, aligned for reading
 
 [tool.ruff.lint]
 select = [

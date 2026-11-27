@@ -1,0 +1,506 @@
+# strictpy — Rule Reference
+
+Each rule has its zones, its analysis level, why it exists, and a bad/good example.
+The design behind the rules is in [DESIGN.md](DESIGN.md).
+
+**Levels:** **S** = syntax only · **T** = needs types · **G** = needs the call graph
+
+## Contents
+
+- [LAY — Layering](#lay--layering)
+- [EFF — Effects](#eff--effects)
+- [IMM — Immutability](#imm--immutability)
+- [MOD — Module level](#mod--module-level)
+- [DI — Dependency injection](#di--dependency-injection)
+- [SUM — Sum types and matching](#sum--sum-types-and-matching)
+- [ERR — Errors](#err--errors)
+- [PAR — Parallelism](#par--parallelism)
+- [TST — Tests](#tst--tests)
+- [SUP — Suppressions](#sup--suppressions)
+
+---
+
+## LAY — Layering
+
+### LAY001 — Core and kernel do not import the shell
+**Zones:** core, kernel · **Level:** S
+**Why:** If core depends on I/O code, core is no longer pure.
+
+```python
+# myapp/domain/pricing.py (core)
+from myapp.adapters.db import PriceRepo   # ❌
+from myapp.domain.money import Money       # ✅
+```
+
+### LAY002 — Nothing imports the composition root
+**Zones:** all · **Level:** S
+**Why:** Importing the root turns it into a service locator and hides dependencies.
+
+```python
+from myapp.main import container   # ❌ anywhere
+```
+
+### LAY003 — No effect-only modules in core and kernel
+**Zones:** core, kernel · **Level:** S
+**Why:** These modules exist to do I/O, read the system, or coordinate threads.
+**Denylist:** `os`, `sys`, `subprocess`, `socket`, `io`, `shutil`, `logging`, `random`, `time`, `threading`, `multiprocessing`, `asyncio`, `sqlite3`, `requests`, `httpx`, `urllib.request`, and similar packages.
+
+```python
+import logging            # ❌
+from datetime import datetime   # ✅ datetime values are fine; datetime.now() is caught by EFF001
+```
+
+### LAY004 — No async in core and kernel
+**Zones:** core, kernel · **Level:** S
+**Why:** `async` exists to wait on effects. Concurrency belongs in the shell.
+
+```python
+async def score(order: Order) -> Score: ...   # ❌
+def score(order: Order) -> Score: ...         # ✅ the shell awaits I/O, then calls this
+```
+
+If logic needs data partway through, return a "need X" variant and let the shell fetch it:
+
+```python
+type Step = Done | NeedUse
+
+def next_step(state: State) -> Step: ...   # the shell fetches the user and calls again
+```
+
+---
+
+## EFF — Effects
+
+### EFF001 — No known effectful calls
+**Zones:** core, kernel · **Level:** S (names) / T (methods)
+**Why:** Time, randomness, and I/O make results unrepeatable and untestable.
+**Includes:** `print`, `input`, `open`, `exec`, `eval`, `datetime.now/today/utcnow`, `date.today`, `uuid.uuid1/uuid4`, `Path.read_*/write_*/open/exists/mkdir/unlink/iterdir`, and similar.
+
+```python
+# ❌
+def stamp(order: Order) -> Stamped:
+    return Stamped(order, datetime.now())
+
+# ✅ the shell reads its Clock service and passes the value
+def stamp(order: Order, now: datetime) -> Stamped:
+    return Stamped(order, now)
+```
+
+### EFF002 — Call only pure functions
+**Zones:** core, kernel · **Level:** G
+**Why:** A function that calls an impure function is impure.
+**Rule:** Every callee must be inferred pure (project code) or allowlisted (libraries). Unknown callees are impure. The error shows the reason chain.
+
+```text
+EFF002  core function `total` is not pure
+  why:  total → apply_discount (pricing.py:30) → log_event (events.py:12) → logging.info
+```
+
+### EFF003 — No `global` or `nonlocal`
+**Zones:** core, kernel · **Level:** S
+**Why:** Hidden shared state makes results depend on call order.
+
+```python
+# ❌
+def bump() -> int:
+    global counte
+    counter += 1
+    return counte
+
+# ✅
+def bump(counter: int) -> int:
+    return counter + 1
+```
+
+### EFF004 — Do not mutate parameters
+**Zones:** core, kernel · **Level:** T
+**Why:** Callers don't expect their data to change.
+**Includes:** attribute and item assignment or deletion, augmented assignment, and mutating methods (`append`, `extend`, `insert`, `pop`, `remove`, `clear`, `update`, `add`, `discard`, `setdefault`, `sort`, `reverse`, numpy in-place operations).
+
+```python
+# ❌
+def normalize(xs: list[float]) -> None:
+    xs.sort()
+
+# ✅
+def normalize(xs: Sequence[float]) -> tuple[float, ...]:
+    return tuple(sorted(xs))
+```
+
+### EFF005 — Local mutable values must not escape
+**Zones:** core · **Level:** S
+**Why:** Building a list locally is fine. Leaking it lets callers share mutable state.
+**Rule:** A local `list`/`dict`/`set`/`bytearray` must not be returned, yielded, stored in an attribute or container, or captured by a closure.
+
+```python
+# ❌
+def evens(xs: Sequence[int]) -> list[int]:
+    out = []
+    for x in xs:
+        if x % 2 == 0:
+            out.append(x)
+    return out
+
+# ✅
+def evens(xs: Sequence[int]) -> tuple[int, ...]:
+    out: list[int] = []
+    for x in xs:
+        if x % 2 == 0:
+            out.append(x)
+    return tuple(out)
+```
+
+### EFF006 — Kernel returns only fresh values
+**Zones:** kernel · **Level:** S
+**Why:** The kernel may return mutable objects, but only new ones. Returning a parameter, or part of one, aliases the caller's data.
+
+```python
+# ❌
+def scale(a: NDArray[np.float64], k: float) -> NDArray[np.float64]:
+    return a
+
+# ✅
+def scale(a: NDArray[np.float64], k: float) -> NDArray[np.float64]:
+    out = np.empty_like(a)
+    np.multiply(a, k, out=out)
+    return out
+```
+
+---
+
+## IMM — Immutability
+
+### IMM001 — Core classes are values
+**Zones:** core · **Level:** S
+**Why:** Core holds data and decisions, not stateful objects.
+**Allowed:** frozen dataclasses, `NamedTuple`, `Enum`, frozen attrs or pydantic models, `Protocol`s, and exceptions.
+
+```python
+class Cart:                     # ❌ plain mutable class
+    def __init__(self) -> None:
+        self.items = []
+
+@final
+@dataclass(frozen=True, slots=True)
+class Cart:                     # ✅
+    items: tuple[Item, ...]
+```
+
+### IMM002 — Dataclasses and models are frozen
+**Zones:** all · **Level:** S
+
+```python
+@dataclass                       # ❌
+@dataclass(frozen=True)          # ✅
+class Config(BaseModel):         # ❌ pydantic without frozen
+    model_config = ConfigDict(frozen=True)   # ✅
+```
+
+### IMM003 — Fields are deeply immutable
+**Zones:** all · **Level:** T
+**Why:** `frozen=True` is shallow. A frozen class holding a list is still mutable.
+
+```python
+@dataclass(frozen=True)
+class Report:
+    rows: tuple[list[int], ...]       # ❌
+    rows: tuple[tuple[int, ...], ...] # ✅
+```
+
+### IMM004 — Core returns deeply immutable values
+**Zones:** core · **Level:** T
+**Why:** Returned data gets shared. Shared data must not change.
+**Note:** `Iterator` and generators count as mutable. Return a tuple.
+
+```python
+def tags(p: Post) -> list[str]: ...         # ❌
+def tags(p: Post) -> Iterator[str]: ...     # ❌
+def tags(p: Post) -> tuple[str, ...]: ...   # ✅
+```
+
+### IMM005 — Core parameters are immutable or read-only
+**Zones:** core · **Level:** T
+**Why:** Read-only types let core accept data from the shell without copying, and they promise it is not changed.
+**Allowed:** deeply immutable types, or `Sequence`, `Mapping`, `AbstractSet`, `Iterable`, `Collection`.
+
+```python
+def total(items: list[Item]) -> Money: ...       # ❌
+def total(items: Sequence[Item]) -> Money: ...   # ✅
+```
+
+### IMM006 — Class attributes are immutable and `Final`
+**Zones:** all · **Level:** T
+**Why:** A mutable class attribute is shared state across all instances.
+
+```python
+class Registry:
+    handlers = {}                                          # ❌
+    handlers: Final = MappingProxyType({...})              # ✅ Final in a class body implies ClassVa
+```
+
+### IMM007 — `object.__setattr__` only in `__post_init__`
+**Zones:** all · **Level:** S
+**Why:** It is the only legitimate way to set derived fields on a frozen class. Anywhere else, it breaks immutability.
+
+```python
+def __post_init__(self) -> None:
+    object.__setattr__(self, "total", sum(self.items))   # ✅
+
+def rename(self, name: str) -> None:
+    object.__setattr__(self, "name", name)               # ❌ use dataclasses.replace
+```
+
+---
+
+## MOD — Module level
+
+### MOD001 — Module-level values are deeply immutable
+**Zones:** all · **Level:** T (S for literals)
+**Why:** A mutable module-level value is a global variable.
+**Exempt:** imports, functions, classes, type aliases, `TypeVar`/`ParamSpec`/`NewType`, `__all__`.
+
+```python
+RETRY_CODES = [500, 502, 503]                    # ❌
+DEFAULT_HEADERS = {"Accept": "json"}             # ❌
+RETRY_CODES: Final = frozenset({500, 502, 503})  # ✅
+DEFAULT_HEADERS: Final = MappingProxyType({"Accept": "json"})  # ✅
+```
+
+### MOD002 — Module-level constants are `Final`
+**Zones:** all · **Level:** S
+**Why:** Without `Final`, a "constant" can be reassigned and becomes a global.
+
+```python
+MAX_RETRIES = 3          # ❌
+MAX_RETRIES: Final = 3   # ✅
+```
+
+### MOD003 — No side effects at import time
+**Zones:** all but root · **Level:** S (denylist) / G (purity of initializers)
+**Why:** Import-time effects run in tests, tools, and every importer. They also hide dependencies.
+**Rule:** Module-level expressions may only be literals, value-class constructors, and pure function calls.
+**Shell exception:** `logging.getLogger(__name__)`.
+
+```python
+client = httpx.Client()     # ❌ build in the composition root and inject
+load_dotenv()               # ❌
+logging.basicConfig()       # ❌
+```
+
+### MOD004 — Environment and argv only in the root
+**Zones:** all but root · **Level:** S
+**Why:** Config scattered as `os.getenv` calls with silent defaults is hidden input.
+**Includes:** `os.environ`, `os.getenv`, `os.putenv`, `sys.argv`, and config-file loaders.
+
+```python
+API_URL = os.getenv("API_URL", "http://localhost")   # ❌
+
+# ✅ myapp/main.py (root)
+settings = Settings(api_url=ApiUrl(os.environ["API_URL"]))
+app = build_app(settings)
+```
+
+---
+
+## DI — Dependency injection
+
+### DI001 — Services are built only in the composition root
+**Zones:** all but root and tests · **Level:** T
+**Why:** A class that builds its own dependencies cannot be configured or tested without patching.
+
+```python
+class OrderService:
+    def __init__(self) -> None:
+        self.repo = PostgresOrderRepo()     # ❌
+
+class OrderService:
+    def __init__(self, repo: OrderRepo) -> None:   # ✅ built and passed in by the root
+        self.repo = repo
+```
+
+### DI002 — Dependencies are Protocols
+**Zones:** all · **Level:** T
+**Why:** A concrete type couples the service to one implementation and blocks test fakes.
+
+```python
+def __init__(self, repo: PostgresOrderRepo) -> None: ...   # ❌
+def __init__(self, repo: OrderRepo) -> None: ...           # ✅ OrderRepo is a Protocol
+```
+
+### DI003 — Core and kernel take values, not services
+**Zones:** core, kernel · **Level:** T
+**Why:** A service inside core is an effect that has been passed in.
+**Rule:** A parameter must not be typed as a service class, or as a `Protocol` defined outside core and kernel.
+
+```python
+def checkout(cart: Cart, clock: Clock) -> Decision: ...      # ❌
+def checkout(cart: Cart, now: datetime) -> Decision: ...     # ✅
+```
+
+---
+
+## SUM — Sum types and matching
+
+### SUM001 — No wildcard on a closed subject
+**Zones:** all · **Level:** T
+**Why:** A wildcard silently absorbs new variants, which defeats exhaustiveness.
+**Allowed:** `case _: assert_never(x)`.
+
+```python
+match status:
+    case Status.ACTIVE: ...
+    case _: ...                       # ❌
+
+match status:
+    case Status.ACTIVE: ...
+    case Status.SUSPENDED: ...        # ✅ every variant listed
+```
+
+### SUM002 — Dispatch on a closed type uses `match`
+**Zones:** all · **Level:** T
+**Why:** `if/elif` chains are not checked for exhaustiveness.
+**Rule:** Two or more branches that test the same closed-type variable (`isinstance`, `is`, `==`) must be a `match`.
+
+```python
+if isinstance(shape, Circle): ...
+elif isinstance(shape, Square): ...   # ❌
+
+match shape:
+    case Circle(r): ...
+    case Square(s): ...               # ✅
+```
+
+### SUM003 — Class patterns need a closed subject
+**Zones:** core · **Level:** T
+**Why:** A match on an open type can never be exhaustive.
+
+```python
+def area(shape: ShapeBase) -> float:   # ❌ ShapeBase is an open base class
+    match shape:
+        case Circle(r): ...
+
+type Shape = Circle | Square           # ✅ closed union
+def area(shape: Shape) -> float: ...
+```
+
+### SUM004 — No open class hierarchies
+**Zones:** all · **Level:** S
+**Why:** Inheritance for reuse spreads behavior across files and makes types open. Use composition and unions.
+**Rule:** Only `Protocol`, `Exception`, `Enum`, and ABCs where every member is abstract may be subclassed. Everything else is final.
+
+```python
+class BaseHandler:            # ❌ concrete class used as a base
+    def log(self) -> None: ...
+class OrderHandler(BaseHandler): ...
+
+class Handler(Protocol):      # ✅
+    def handle(self, e: Event) -> Outcome: ...
+```
+
+---
+
+## ERR — Errors
+
+### ERR001 — No broad except in core and kernel
+**Zones:** core, kernel · **Level:** S
+**Why:** Catching everything hides bugs as wrong results.
+
+```python
+try:
+    ...
+except Exception:    # ❌
+    ...
+```
+
+### ERR002 — Raise only programmer errors in core and kernel
+**Zones:** core, kernel · **Level:** S
+**Why:** Domain failures are part of a function's result and belong in its type.
+**Allowed:** `assert`, `AssertionError`, `assert_never`, and `ValueError` inside `__post_init__`.
+
+```python
+# ❌
+def withdraw(acct: Account, amt: Money) -> Account:
+    if amt > acct.balance:
+        raise InsufficientFunds()
+    ...
+
+# ✅
+def withdraw(acct: Account, amt: Money) -> Withdrawn | Insufficient:
+    ...
+```
+
+### ERR003 — No import fallbacks
+**Zones:** all but root · **Level:** S
+**Why:** A silent fallback means the program behaves differently depending on what is installed.
+
+```python
+try:
+    import orjson as json      # ❌
+except ImportError:
+    import json
+```
+
+### ERR004 — No catch-alls in the shell
+**Zones:** shell · **Level:** S
+**Why:** Catch exactly what you can handle. The one catch-all for crash reporting belongs at the entry point.
+
+```python
+except Exception:             # ❌ in shell
+except httpx.TimeoutException:  # ✅
+```
+
+---
+
+## PAR — Parallelism
+
+### PAR001 — Work sent to threads and processes is pure
+**Zones:** shell, root · **Level:** G
+**Why:** Pure work can't race on shared state.
+**Applies to:** `Thread(target=)`, `executor.submit/map`, `Pool.map/apply`, `asyncio.to_thread`, `loop.run_in_executor`, `InterpreterPoolExecutor`.
+
+```python
+pool.submit(sync_inventory, db)      # ❌ impure
+pool.map(score_order, orders)        # ✅ score_order is a core function
+```
+
+### PAR002 — Arguments to that work are deeply immutable
+**Zones:** shell, root · **Level:** T
+**Why:** Mutable arguments are shared state across workers.
+
+```python
+pool.submit(score_all, orders_list)           # ❌ list
+pool.submit(score_all, tuple(orders_list))    # ✅
+```
+
+---
+
+## TST — Tests
+
+### TST001 — No mocks in core tests
+**Zones:** files under `core_tests` · **Level:** S
+**Why:** Pure code needs only values. A mock in a core test means the core has a hidden dependency.
+**Banned:** `unittest.mock`, the `mocker` fixture (pytest-mock), and the `monkeypatch` fixture.
+
+```python
+def test_checkout(mocker): ...                    # ❌
+
+def test_checkout() -> None:                      # ✅
+    assert checkout(cart, prices, user, NOW) == Approved(expected)
+```
+
+---
+
+## SUP — Suppressions
+
+### SUP001 — Suppressions name one rule and give a reason
+```python
+x = vendor.f(y)  # strictpy: allow[EFF002] reason="vendored, pure, not annotated"   ✅
+x = vendor.f(y)  # strictpy: allow                                                 ❌
+```
+
+### SUP002 — Unknown rule IDs are errors
+
+### SUP003 — Unused suppressions are errors
+
+### SUP004 — Diff mode does not allow new suppressions
+With `--diff=REF`, a change that adds a suppression fails. Relaxing a rule is a human decision: change the zone, update the allowlist, or approve the baseline.
