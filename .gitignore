@@ -13,3 +13,6 @@ wheels/
 .hypothesis/
 .coverage
 .coverage.*
+
+# Editor settings
+.idea/
