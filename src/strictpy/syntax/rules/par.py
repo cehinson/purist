@@ -19,6 +19,7 @@ from strictpy.semantic.facts import (
     UnionT,
     UnknownT,
 )
+from strictpy.semantic.properties import with_reason
 from strictpy.semantic.purity import CallSite, Impure, PurityTable
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext
@@ -34,6 +35,7 @@ WORKER_CONSTRUCTORS: Final = frozenset({"threading.Thread", "multiprocessing.Pro
 PAR001: Final = RuleMeta(
     id="PAR001",
     title="Work sent to threads and processes is pure",
+    in_tests=False,
     zones=frozenset({Zone.SHELL, Zone.ROOT}),
     level=Level.GRAPH,
     why="pure work can't race on shared state; impure work run in parallel can.",
@@ -42,6 +44,7 @@ PAR001: Final = RuleMeta(
 PAR002: Final = RuleMeta(
     id="PAR002",
     title="Arguments to worker threads and processes are deeply immutable",
+    in_tests=False,
     zones=frozenset({Zone.SHELL, Zone.ROOT}),
     level=Level.TYPED,
     why="a mutable argument is shared between workers, which is a data race.",
@@ -121,21 +124,23 @@ def _check_worker_arguments(node: ast.Call, ctx: FileContext, view: SemanticView
     found: list[Diagnostic] = []
     for argument in (a for shared in _shared_arguments(node, ctx, view) for a in _unpack(shared)):
         t = view.type_of(argument)
-        if t is not None and not judge.is_deeply_immutable(t):
+        reason = None if t is None else judge.mutable_reason(t)
+        if t is not None and reason is not None:
             what = (
                 f"`{ast.unparse(argument)}` is passed to a worker with mutable type "
                 f"`{judge.describe(t)}`"
             )
-            found.append(ctx.diagnostic(PAR002, argument, what))
+            found.append(ctx.diagnostic(PAR002, argument, with_reason(what, reason)))
     for iterable in _mapped_iterables(node, view):
         t = view.type_of(iterable)
         for item in () if t is None else _elements(t):
-            if not judge.is_deeply_immutable(item):
+            reason = judge.mutable_reason(item)
+            if reason is not None:
                 what = (
                     f"items of `{ast.unparse(iterable)}` go to workers with mutable type "
                     f"`{judge.describe(item)}`"
                 )
-                found.append(ctx.diagnostic(PAR002, iterable, what))
+                found.append(ctx.diagnostic(PAR002, iterable, with_reason(what, reason)))
                 break
     return tuple(found)
 

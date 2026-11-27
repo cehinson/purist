@@ -28,10 +28,8 @@ core = [
     "strictpy.syntax",
 ]
 composition_root = ["strictpy.cli", "strictpy.__main__"]
-# Syntax trees are inputs strictpy only reads; treat them as values. Hypothesis
-# strategies are lazy descriptions of data, built once and never changed.
-immutable_types = ["ast.AST", "hypothesis.strategies._internal.strategies.SearchStrategy"]
-pure_functions = ["hypothesis.strategies.*"]
+# Syntax trees are inputs strictpy only reads; treat them as values.
+immutable_types = ["ast.AST"]
 # The crash corpus breaks the rules on purpose.
 exclude = ["tests/corpus"]
 

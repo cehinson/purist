@@ -11,6 +11,8 @@ from strictpy.syntax.engine import Diagnostics, on
 BROAD_EXCEPTIONS: Final = frozenset({"builtins.Exception", "builtins.BaseException"})
 PROGRAMMER_ERRORS: Final = frozenset({"builtins.AssertionError", "builtins.NotImplementedError"})
 IMPORT_ERRORS: Final = frozenset({"builtins.ImportError", "builtins.ModuleNotFoundError"})
+VALIDATORS: Final = frozenset({"field_validator", "model_validator", "validator", "root_validator"})
+"""pydantic decorators whose functions may raise `ValueError`, like `__post_init__`."""
 
 ERR001: Final = RuleMeta(
     id="ERR001",
@@ -42,7 +44,8 @@ ERR004: Final = RuleMeta(
     zones=frozenset({Zone.SHELL}),
     level=Level.SYNTAX,
     why="a catch-all hides failures; the one crash handler belongs at the entry point.",
-    fix="catch the specific exceptions you can handle here.",
+    fix="catch the specific exceptions you can handle here, or log the traceback "
+    "(`logger.exception(...)`) or re-raise.",
 )
 
 
@@ -72,7 +75,33 @@ def _check_broad_pure(node: ast.ExceptHandler, ctx: FileContext) -> Diagnostics:
 
 
 def _check_broad_shell(node: ast.ExceptHandler, ctx: FileContext) -> Diagnostics:
-    return _broad(node, ctx, ERR004)
+    # A boundary that logs the traceback (cleanup, one item of a batch) hides nothing.
+    return () if _reports(node) else _broad(node, ctx, ERR004)
+
+
+def _validates(function: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext) -> bool:
+    """`__post_init__` or a pydantic validator: code that rejects a value breaking an invariant."""
+    if function.name == "__post_init__":
+        return True
+    for decorator in function.decorator_list:
+        target = decorator.func if isinstance(decorator, ast.Call) else decorator
+        name = ctx.qualified_name(target) or ""
+        if name.startswith("pydantic.") and name.rsplit(".", 1)[-1] in VALIDATORS:
+            return True
+    return False
+
+
+def _reports(handler: ast.ExceptHandler) -> bool:
+    """The handler re-raises or logs the traceback, so the failure stays visible."""
+    for node in (n for stmt in handler.body for n in ast.walk(stmt)):
+        match node:
+            case ast.Raise() | ast.Call(func=ast.Attribute(attr="exception")):
+                return True
+            case ast.Call(keywords=keywords) if any(k.arg == "exc_info" for k in keywords):
+                return True
+            case _:
+                pass
+    return False
 
 
 def _raised_name(exc: ast.expr, ctx: FileContext) -> str | None:
@@ -91,8 +120,7 @@ def _check_raise(node: ast.Raise, ctx: FileContext) -> Diagnostics:
     if name in PROGRAMMER_ERRORS:
         return ()
     function = ctx.enclosing_function(node)
-    in_post_init = function is not None and function.name == "__post_init__"
-    if in_post_init and name == "builtins.ValueError":
+    if name == "builtins.ValueError" and function is not None and _validates(function, ctx):
         return ()
     shown = ast.unparse(exc.func if isinstance(exc, ast.Call) else exc)
     return (ctx.diagnostic(ERR002, node, f"raises `{shown}` in {ctx.zone.value} code"),)

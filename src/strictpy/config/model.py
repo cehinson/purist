@@ -30,11 +30,13 @@ class Config:
     """Entry-point modules: the wiring module, plus e.g. `__main__`."""
     core_tests: tuple[str, ...] = ()
     tests: tuple[str, ...] = ("tests",)
-    """Test directories. Tests may build services (DI001)."""
+    """Test directories. Rules about object design skip them (`RuleMeta.in_tests`)."""
     immutable_types: frozenset[str] = frozenset()
     """Third-party classes to treat as deeply immutable, by full name."""
     pure_functions: tuple[str, ...] = ()
     """Extra functions known to be pure: full names or `prefix.*` patterns."""
+    framework_globals: frozenset[str] = frozenset()
+    """Mutable framework classes the shell may keep at module level (routers, tables)."""
     source_roots: tuple[str, ...] = ("src", ".")
     exclude: tuple[str, ...] = ()
     baseline: str | None = None

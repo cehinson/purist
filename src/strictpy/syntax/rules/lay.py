@@ -73,6 +73,7 @@ LAY001: Final = RuleMeta(
 LAY002: Final = RuleMeta(
     id="LAY002",
     title="Nothing imports the composition root",
+    in_tests=False,
     zones=NOT_ROOT,
     level=Level.SYNTAX,
     why="importing the root turns it into a service locator and hides dependencies.",
@@ -137,8 +138,6 @@ def _check_shell_import(node: ImportNode, ctx: FileContext) -> Diagnostics:
 
 
 def _check_root_import(node: ImportNode, ctx: FileContext) -> Diagnostics:
-    if ctx.is_test:
-        return ()  # tests wire real objects through the root's builders
     root = _first_party_in_zone(node, ctx, Zone.ROOT)
     if not root:
         return ()

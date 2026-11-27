@@ -95,6 +95,35 @@ MUTABLE_CONTAINERS: Final = frozenset(
 )
 
 
+STDLIB_FRAMEWORK_GLOBALS: Final = frozenset(
+    {"logging.Logger", "contextvars.ContextVar", "_contextvars.ContextVar"}
+)
+"""Mutable stdlib objects that belong at module level: loggers and context variables."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Lenience:
+    """What a judgment lets pass besides deeply immutable values."""
+
+    read_only: bool
+    """Read-only views of immutable values, for parameters."""
+    framework: bool
+    """Framework globals, for module-level values in the shell."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Culprit:
+    """The part of a type that makes it mutable, and why."""
+
+    label: str
+    """Markdown for the part: "`list[int]`" or "`Interval.credits`"."""
+    why: str
+    """The rest of the sentence: "can be changed in place"."""
+    is_field: bool = False
+
+
 @final
 @dataclass(frozen=True, slots=True)
 class TypeJudge:
@@ -104,14 +133,45 @@ class TypeJudge:
     extra_immutable: frozenset[str]
     """Third-party types the project declares immutable (`immutable_types`)."""
     first_party: frozenset[str]
+    framework_globals: frozenset[str] = frozenset()
+    """Mutable framework objects the shell may keep at module level (`framework_globals`)."""
 
-    def is_deeply_immutable(self, t: TypeRef) -> bool:
-        """True if no value of this type can change, at any depth."""
-        return self._immutable(t, frozenset(), read_only_ok=False)
+    def mutable_reason(
+        self, t: TypeRef, *, read_only_ok: bool = False, framework_ok: bool = False
+    ) -> str | None:
+        """Why a value of type `t` can change, or None if it provably can't.
 
-    def is_read_only(self, t: TypeRef) -> bool:
-        """Deeply immutable, or a read-only view (`Sequence`, `Mapping`, ...) of such values."""
-        return self._immutable(t, frozenset(), read_only_ok=True)
+        `Any` and types strictpy can't read give None: a finding must be provable. With
+        `read_only_ok`, read-only views (`Sequence`, `Mapping`, ...) of immutable values
+        pass; with `framework_ok`, framework globals do. The reason is "" when `t` itself
+        is a mutable container like `list`, which needs no explanation.
+        """
+        ok = _Lenience(read_only=read_only_ok, framework=framework_ok)
+        culprit = self._culprit(t, frozenset(), ok=ok)
+        if culprit is None:
+            return None
+        if self.is_mutable_container(t):
+            return ""
+        return f"{culprit.label} {culprit.why}"
+
+    def is_framework_global(self, t: TypeRef) -> bool:
+        """A router, app, table, logger, ...: listed in `framework_globals`, or a subclass."""
+        listed = self.framework_globals | STDLIB_FRAMEWORK_GLOBALS
+        match t:
+            case NamedT(fullname=name):
+                return name in listed or any(base in listed for base in self._mro(name))
+            case (
+                TupleT()
+                | UnionT()
+                | LiteralT()
+                | CallableT()
+                | TypeObjT()
+                | NoneT()
+                | TypeVarT()
+                | AnyT()
+                | UnknownT()
+            ):
+                return False
 
     def holds_collaborator(self, t: TypeRef) -> bool:
         """A service or protocol (or a union with one): a dependency, not data.
@@ -203,47 +263,78 @@ class TypeJudge:
             case UnknownT(description=description):
                 return description
 
-    def _immutable(self, t: TypeRef, seen: frozenset[str], *, read_only_ok: bool) -> bool:
-        match t:
-            case NoneT() | LiteralT() | CallableT() | TypeObjT() | TypeVarT():
-                return True
-            case AnyT() | UnknownT():
-                return False
-            case TupleT(items=items):
-                return all(self._immutable(i, seen, read_only_ok=read_only_ok) for i in items)
-            case UnionT(members=members):
-                return all(self._immutable(m, seen, read_only_ok=read_only_ok) for m in members)
-            case NamedT(fullname=name, args=args):
-                if read_only_ok and name == "builtins.object":
-                    return True  # nothing can be changed through `object` without narrowing
-                if name in IMMUTABLE_CONTAINERS or (read_only_ok and name in READ_ONLY_VIEWS):
-                    return all(self._immutable(a, seen, read_only_ok=read_only_ok) for a in args)
-                if name in IMMUTABLE_SCALARS or self._declared_immutable(name):
-                    return True
-                return self._immutable_class(name, seen, read_only_ok=read_only_ok)
+    def _first_culprit(
+        self, types: tuple[TypeRef, ...], seen: frozenset[str], *, ok: _Lenience
+    ) -> _Culprit | None:
+        for t in types:
+            culprit = self._culprit(t, seen, ok=ok)
+            if culprit is not None:
+                return culprit
+        return None
 
-    def _immutable_class(self, name: str, seen: frozenset[str], *, read_only_ok: bool) -> bool:
-        if name in seen:
-            return True
+    def _culprit(self, t: TypeRef, seen: frozenset[str], *, ok: _Lenience) -> _Culprit | None:
+        match t:
+            case NoneT() | LiteralT() | CallableT() | TypeObjT() | TypeVarT() | AnyT() | UnknownT():
+                return None
+            case TupleT(items=items):
+                return self._first_culprit(items, seen, ok=ok)
+            case UnionT(members=members):
+                return self._first_culprit(members, seen, ok=ok)
+            case NamedT(fullname=name, args=args):
+                if ok.read_only and name == "builtins.object":
+                    return None  # nothing can be changed through `object` without narrowing
+                if ok.framework and self.is_framework_global(t):
+                    return None
+                if name in IMMUTABLE_CONTAINERS or (ok.read_only and name in READ_ONLY_VIEWS):
+                    return self._first_culprit(args, seen, ok=ok)
+                if name in READ_ONLY_VIEWS:
+                    return _Culprit(f"`{self.describe(t)}`", "is read-only, but not immutable")
+                if name in IMMUTABLE_SCALARS or self._declared_immutable(name):
+                    return None
+                if self.is_mutable_container(t):
+                    return _Culprit(f"`{self.describe(t)}`", "can be changed in place")
+                return self._class_culprit(name, seen, ok=ok)
+
+    def _class_culprit(self, name: str, seen: frozenset[str], *, ok: _Lenience) -> _Culprit | None:
+        label = f"`{_short(name)}`"
         facts = self.classes.get(name)
+        if name in seen or (facts is not None and (facts.is_enum or facts.is_exception)):
+            return None
         if facts is None:
-            return False
-        if facts.is_enum or facts.is_exception:
-            return True
+            return _Culprit(
+                label, "is not known to be immutable; if it is, list it in `immutable_types`"
+            )
         if facts.is_protocol:
             # First-party protocols describe values; stdlib ones (Iterator, ...) are state.
-            return self._is_first_party(facts)
+            return None if self._is_first_party(facts) else _Culprit(label, "holds state")
         if facts.is_newtype:
-            return any(
-                self._immutable(NamedT(base), seen | {name}, read_only_ok=read_only_ok)
-                for base in facts.ancestors[1:2]
-            )
+            base = facts.ancestors[1:2]
+            return self._first_culprit(tuple(NamedT(b) for b in base), seen | {name}, ok=ok)
         if facts.frozen_record is True or facts.is_named_tuple:
-            return all(
-                self._immutable(f.type, seen | {name}, read_only_ok=read_only_ok)
-                for f in facts.fields
+            return self._field_culprit(facts, seen | {name}, ok=ok)
+        if facts.is_model and facts.frozen_record is None:
+            return None  # a pydantic config strictpy could not resolve
+        if facts.frozen_record is False:
+            return _Culprit(label, "is not frozen")
+        return _Culprit(label, "is not a frozen value class")
+
+    def _field_culprit(
+        self, facts: ClassFacts, seen: frozenset[str], *, ok: _Lenience
+    ) -> _Culprit | None:
+        """The innermost field that makes a frozen class mutable."""
+        for field in facts.fields:
+            inner = self._culprit(field.type, seen, ok=ok)
+            if inner is None:
+                continue
+            if inner.is_field:  # a field deeper down says more
+                return inner
+            shown = self.describe(field.type)
+            return _Culprit(
+                f"`{_short(facts.fullname)}.{field.name}`",
+                f"has type `{shown}`, which {inner.why}",
+                is_field=True,
             )
-        return False
+        return None
 
     def _effectively_final(self, facts: ClassFacts) -> bool:
         """First-party concrete classes can't be subclassed (SUM004), so they are closed."""
@@ -263,6 +354,11 @@ class TypeJudge:
     def _mro(self, name: str) -> tuple[str, ...]:
         facts = self.classes.get(name)
         return () if facts is None else facts.ancestors
+
+
+def with_reason(message: str, reason: str) -> str:
+    """`message`, followed by the reason from `TypeJudge.mutable_reason` if it has one."""
+    return f"{message}: {reason}" if reason else message
 
 
 def _short(fullname: str) -> str:

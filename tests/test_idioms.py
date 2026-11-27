@@ -1,0 +1,254 @@
+"""Common idioms strictpy accepts, next to the near misses it still reports.
+
+Each idiom is accepted for a precise reason; the near miss shows where the reason stops.
+"""
+
+import unittest
+from typing import Final
+
+from strictpy.check import Source, check_sources, source_zone
+from strictpy.config.model import Config, Zone
+from strictpy.io.allowlist_file import with_library_defaults
+from strictpy.syntax.rules import di, imm, mod, par, sumtypes
+from tests.support import RuleTestCase, run, run_typed
+
+FRAMEWORK_CONFIG: Final = Config(
+    core=("app.domain",),
+    framework_globals=frozenset({"app.adapters.mod.Router", "app.domain.mod.Router"}),
+)
+
+
+class TestCodeTest(RuleTestCase):
+    rules = (*imm.RULES, *sumtypes.RULES, *mod.RULES)
+
+    SOURCE: Final = """
+        from dataclasses import dataclass
+
+        @dataclass{imm}
+        class FakeClock:
+            now: float = 0.0
+
+        class Sweeps:
+            def run(self) -> None:
+                pass
+
+        class RacedSweeps(Sweeps):{sum}
+            pass
+
+        LIMIT = 3  # E: MOD002
+        """
+
+    def test_test_doubles_may_keep_state_and_subclass(self) -> None:
+        source = self.SOURCE.format(imm="", sum="")
+        self.assert_marks(source, zone=Zone.SHELL, is_test=True)
+
+    def test_same_code_outside_tests_is_reported(self) -> None:
+        source = self.SOURCE.format(imm="  # E: IMM002", sum="  # E: SUM004")
+        self.assert_marks(source, zone=Zone.SHELL)
+
+
+class ScopedServiceTest(RuleTestCase):
+    rules = di.RULES
+
+    def test_di001_service_built_from_a_resource_the_function_opens(self) -> None:
+        self.assert_typed_marks(
+            """
+            from contextlib import AbstractContextManager
+            from typing import Protocol
+
+            class Connection(Protocol):
+                def run(self, sql: str) -> None: ...
+
+            class Engine(Protocol):
+                def begin(self) -> AbstractContextManager[Connection]: ...
+
+            class Repo:
+                def __init__(self, connection: Connection) -> None:
+                    self._connection = connection
+
+                def save(self) -> None:
+                    self._connection.run("insert")
+
+            class UnitOfWork:
+                def __init__(self, engine: Engine) -> None:
+                    self._engine = engine
+
+                def save(self) -> None:
+                    with self._engine.begin() as connection:
+                        Repo(connection).save()
+                        Repo(connection=connection).save()
+
+                def handed_in(self, connection: Connection) -> Repo:
+                    return Repo(connection)  # E: DI001
+
+            class Clock:
+                def now(self) -> float:
+                    return 0.0
+
+            SYSTEM_CLOCK = Clock()  # E: DI001
+            """,
+            zone=Zone.SHELL,
+        )
+
+
+class TypeAliasTest(unittest.TestCase):
+    def test_mod002_implicit_type_alias_gets_alias_advice(self) -> None:
+        found = run(
+            """
+            import typing
+            from typing import Annotated, Optional
+
+            UserId = Annotated[int, "user"]
+            Maybe = int | None
+            Pair = tuple[int, int]
+            Old = typing.Optional[str]
+            FLAGS = 1 | 2
+            """,
+            mod.RULES,
+            zone=Zone.SHELL,
+        )
+        messages = {d.span.line: (d.what, d.fix) for d in found if d.rule_id == "MOD002"}
+        for line, name in ((5, "UserId"), (6, "Maybe"), (7, "Pair"), (8, "Old")):
+            message, fix = messages[line]
+            self.assertEqual(message, f"module-level type alias `{name}` is implicit")
+            self.assertIn(f"`{name}: TypeAlias = ...`", fix)
+        self.assertEqual(messages[9][0], "module-level `FLAGS` is not `Final`")
+
+
+class FrameworkGlobalsTest(RuleTestCase):
+    rules = mod.RULES
+
+    SOURCE: Final = """
+        import contextvars
+        import logging
+        from typing import Final
+
+        class Router:
+            def __init__(self) -> None:
+                self.routes: list[str] = []
+
+            def add(self, path: str) -> None:
+                self.routes.append(path)
+
+        def _build() -> Router:
+            print("building")
+            return Router()
+
+        router: Final = Router()
+        built: Final = _build()
+        routers: Final = (router, router)
+        logger: Final = logging.getLogger(__name__)
+        request_id: Final[contextvars.ContextVar[str]] = contextvars.ContextVar("request_id")
+        registry: Final = {"main": router}  # E: MOD001
+        noisy: Final = (router, _build())  # E: MOD003
+        """
+
+    def test_shell_may_declare_framework_objects_at_module_level(self) -> None:
+        self.assert_typed_marks(self.SOURCE, zone=Zone.SHELL, config=FRAMEWORK_CONFIG)
+
+    def test_core_may_not(self) -> None:
+        found = run_typed(self.SOURCE, self.rules, zone=Zone.CORE, config=FRAMEWORK_CONFIG)
+        messages = {d.what for d in found if d.rule_id == "MOD001"}
+        self.assertIn(
+            "module-level `router` has mutable type `Router`: `Router` is not a frozen value class",
+            messages,
+        )
+
+    def test_mod001_judges_the_value_not_the_wider_annotation(self) -> None:
+        self.assert_typed_marks(
+            """
+            from collections.abc import Sequence
+            from typing import Final
+
+            branch_labels: Final[str | Sequence[str] | None] = None
+            tags: Final[Sequence[str]] = ["a"]  # E: MOD001
+            """,
+            zone=Zone.SHELL,
+        )
+
+
+class UnknownIsNotMutableTest(RuleTestCase):
+    rules = (*par.RULES, *imm.RULES)
+
+    def test_par002_any_is_not_reported(self) -> None:
+        self.assert_typed_marks(
+            """
+            from concurrent.futures import ThreadPoolExecutor
+            from typing import Any
+
+            def score(item: object) -> int:
+                return 1
+
+            def run(items: list[Any], loose: Any) -> None:
+                with ThreadPoolExecutor() as pool:
+                    pool.map(score, items)
+                    pool.submit(score, loose)
+                    pool.submit(score, items)  # E: PAR002
+            """,
+            zone=Zone.SHELL,
+        )
+
+    def test_imm003_message_names_the_field_that_makes_it_mutable(self) -> None:
+        found = run_typed(
+            """
+            from collections.abc import Mapping
+            from dataclasses import dataclass
+
+            @dataclass(frozen=True)
+            class Interval:
+                credits: Mapping[str, int]
+
+            @dataclass(frozen=True)
+            class Snapshot:
+                timeline: tuple[Interval, ...]
+            """,
+            imm.RULES,
+            zone=Zone.CORE,
+        )
+        messages = [d.what for d in found if d.rule_id == "IMM003"]
+        self.assertIn(
+            "field `Snapshot.timeline` has mutable type `tuple[Interval, ...]`: "
+            "`Interval.credits` has type `Mapping[str, int]`, which is read-only, "
+            "but not immutable",
+            messages,
+        )
+
+
+class ConftestTest(unittest.TestCase):
+    def test_conftest_is_the_test_suites_composition_root(self) -> None:
+        text = "from hypothesis import settings\n\nsettings.register_profile('ci')\n"
+
+        def rules_hit(module: str) -> tuple[str, ...]:
+            source = Source(
+                path=module.replace(".", "/") + ".py",
+                module=module,
+                is_package=False,
+                is_core_test=False,
+                text=text,
+                is_test=True,
+            )
+            self.assertEqual(
+                source_zone(source, Config()),
+                Zone.ROOT if module.endswith("conftest") else Zone.SHELL,
+            )
+            return tuple(d.rule_id for d in check_sources((source,), Config()))
+
+        self.assertEqual(rules_hit("tests.conftest"), ())
+        self.assertEqual(rules_hit("tests.test_thing"), ("MOD003",))
+
+
+class LibraryDefaultsTest(unittest.TestCase):
+    def test_with_library_defaults_adds_shipped_entries_and_keeps_the_projects(self) -> None:
+        config = with_library_defaults(
+            Config(pure_functions=("vendor.*",), immutable_types=frozenset({"vendor.Money"}))
+        )
+        self.assertIn("fastapi.routing.APIRouter", config.framework_globals)
+        self.assertIn("sqlalchemy.sql.schema.MetaData", config.framework_globals)
+        self.assertIn("hypothesis.strategies.*", config.pure_functions)
+        self.assertIn("vendor.*", config.pure_functions)
+        self.assertIn("vendor.Money", config.immutable_types)
+        self.assertEqual(config.core, ())
+
+
+if __name__ == "__main__":
+    unittest.main()

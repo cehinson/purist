@@ -55,6 +55,7 @@ SUM003: Final = RuleMeta(
 SUM004: Final = RuleMeta(
     id="SUM004",
     title="No open class hierarchies",
+    in_tests=False,
     zones=ALL_ZONES,
     level=Level.SYNTAX,
     why="inheriting from a concrete class spreads behavior across files and keeps types open.",

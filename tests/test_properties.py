@@ -9,6 +9,7 @@ from strictpy.semantic.facts import (
     NamedT,
     NoneT,
     TupleT,
+    TypeRef,
     TypeVarT,
     UnionT,
     Variable,
@@ -66,6 +67,16 @@ CLASSES: Final = MappingProxyType(
         "app.UserId": class_facts(
             "app.UserId", is_newtype=True, ancestors=("app.UserId", "builtins.int")
         ),
+        "app.Holder": class_facts(
+            "app.Holder",
+            frozen_record=True,
+            fields=(Variable("bag", NamedT("app.Bag"), is_final=False),),
+        ),
+        "app.Model": class_facts("app.Model", is_model=True),  # config not resolved
+        "lib.Iter": class_facts("lib.Iter", is_protocol=True),
+        "web.SubRouter": class_facts(
+            "web.SubRouter", ancestors=("web.SubRouter", "web.Router", "builtins.object")
+        ),
     }
 )
 
@@ -73,45 +84,68 @@ JUDGE: Final = TypeJudge(
     CLASSES,
     extra_immutable=frozenset({"lib.Money"}),
     first_party=frozenset({"app"}),
+    framework_globals=frozenset({"web.Router"}),
 )
 
 
-class DeepImmutabilityTest(unittest.TestCase):
-    def test_is_deeply_immutable_scalars_and_literals_true(self) -> None:
+def reason(t: TypeRef, **lenience: bool) -> str | None:
+    return JUDGE.mutable_reason(t, **lenience)
+
+
+class MutableReasonTest(unittest.TestCase):
+    def test_mutable_reason_scalars_and_literals_none(self) -> None:
         for t in (INT, STR, NoneT(), LiteralT("builtins.int"), TypeVarT("T")):
-            self.assertTrue(JUDGE.is_deeply_immutable(t), t)
+            self.assertIsNone(reason(t), t)
 
-    def test_is_deeply_immutable_mutable_containers_false(self) -> None:
-        self.assertFalse(JUDGE.is_deeply_immutable(NamedT("builtins.list", (INT,))))
-        self.assertFalse(JUDGE.is_deeply_immutable(NamedT("builtins.dict", (STR, INT))))
+    def test_mutable_reason_container_itself_needs_no_reason(self) -> None:
+        self.assertEqual(reason(NamedT("builtins.list", (INT,))), "")
+        self.assertEqual(reason(NamedT("builtins.dict", (STR, INT))), "")
 
-    def test_is_deeply_immutable_checks_nested_arguments(self) -> None:
-        self.assertTrue(JUDGE.is_deeply_immutable(TupleT((INT,), variadic=True)))
-        self.assertFalse(
-            JUDGE.is_deeply_immutable(TupleT((NamedT("builtins.list", (INT,)),), variadic=True))
+    def test_mutable_reason_nested_container_named(self) -> None:
+        self.assertIsNone(reason(TupleT((INT,), variadic=True)))
+        nested = TupleT((NamedT("builtins.list", (INT,)),), variadic=True)
+        self.assertEqual(reason(nested), "`list[int]` can be changed in place")
+
+    def test_mutable_reason_any_is_unknown_not_mutable(self) -> None:
+        self.assertIsNone(reason(AnyT()))
+        self.assertIsNone(reason(NamedT("builtins.frozenset", (AnyT(),))))
+        self.assertEqual(reason(NamedT("builtins.list", (AnyT(),))), "")
+
+    def test_mutable_reason_frozen_class_names_the_field(self) -> None:
+        self.assertIsNone(reason(NamedT("app.Item")))
+        self.assertIsNone(reason(NamedT("app.Node")))
+        self.assertEqual(
+            reason(NamedT("app.Bag")),
+            "`Bag.items` has type `list[int]`, which can be changed in place",
         )
-        self.assertFalse(JUDGE.is_deeply_immutable(NamedT("builtins.frozenset", (AnyT(),))))
+        holder = NamedT("app.Holder")
+        self.assertEqual(reason(holder), reason(NamedT("app.Bag")))  # the deepest field
 
-    def test_is_deeply_immutable_frozen_classes_follow_fields(self) -> None:
-        self.assertTrue(JUDGE.is_deeply_immutable(NamedT("app.Item")))
-        self.assertFalse(JUDGE.is_deeply_immutable(NamedT("app.Bag")))
-        self.assertTrue(JUDGE.is_deeply_immutable(NamedT("app.Node")))
+    def test_mutable_reason_other_classes(self) -> None:
+        for name in ("app.Color", "app.UserId", "lib.Money", "lib.Cents", "app.Model"):
+            self.assertIsNone(reason(NamedT(name)), name)
+        self.assertEqual(reason(NamedT("app.Draft")), "`Draft` is not frozen")
+        self.assertEqual(reason(NamedT("app.Service")), "`Service` is not a frozen value class")
+        self.assertEqual(reason(NamedT("lib.Iter")), "`Iter` holds state")
+        self.assertEqual(
+            reason(NamedT("unknown.Class")),
+            "`Class` is not known to be immutable; if it is, list it in `immutable_types`",
+        )
 
-    def test_is_deeply_immutable_other_classes(self) -> None:
-        self.assertTrue(JUDGE.is_deeply_immutable(NamedT("app.Color")))
-        self.assertTrue(JUDGE.is_deeply_immutable(NamedT("app.UserId")))
-        self.assertTrue(JUDGE.is_deeply_immutable(NamedT("lib.Money")))
-        self.assertTrue(JUDGE.is_deeply_immutable(NamedT("lib.Cents")))
-        self.assertFalse(JUDGE.is_deeply_immutable(NamedT("app.Draft")))
-        self.assertFalse(JUDGE.is_deeply_immutable(NamedT("app.Service")))
-        self.assertFalse(JUDGE.is_deeply_immutable(NamedT("unknown.Class")))
-        self.assertFalse(JUDGE.is_deeply_immutable(AnyT()))
-
-    def test_read_only_views_allowed_only_when_asked(self) -> None:
+    def test_mutable_reason_read_only_views_pass_only_when_asked(self) -> None:
         view = NamedT("typing.Sequence", (INT,))
-        self.assertFalse(JUDGE.is_deeply_immutable(view))
-        self.assertTrue(JUDGE.is_read_only(view))
-        self.assertFalse(JUDGE.is_read_only(NamedT("typing.Sequence", (NamedT("app.Bag"),))))
+        self.assertEqual(reason(view), "`Sequence[int]` is read-only, but not immutable")
+        self.assertIsNone(reason(view, read_only_ok=True))
+        bags = NamedT("typing.Sequence", (NamedT("app.Bag"),))
+        self.assertIsNotNone(reason(bags, read_only_ok=True))
+        self.assertIsNone(reason(NamedT("builtins.object"), read_only_ok=True))
+
+    def test_mutable_reason_framework_globals_pass_only_when_asked(self) -> None:
+        routers = TupleT((NamedT("web.Router"), NamedT("web.SubRouter")), variadic=False)
+        self.assertIsNotNone(reason(routers))
+        self.assertIsNone(reason(routers, framework_ok=True))
+        self.assertIsNone(reason(NamedT("logging.Logger"), framework_ok=True))
+        self.assertFalse(JUDGE.is_framework_global(TupleT((INT,), variadic=False)))
 
 
 class ClosedTypeTest(unittest.TestCase):

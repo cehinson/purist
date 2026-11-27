@@ -148,9 +148,13 @@ CLASSES: Final = MappingProxyType(
         ),
     }
 )
-JUDGE: Final = TypeJudge(CLASSES, frozenset(), frozenset({"app"}))
+JUDGE: Final = TypeJudge(
+    CLASSES, frozenset(), frozenset({"app"}), framework_globals=frozenset({"web.Router"})
+)
 LEAVES: Final = st.sampled_from(
     [
+        AnyT(),
+        NamedT("web.Router"),
         NamedT("builtins.int"),
         NamedT("builtins.str"),
         NamedT("builtins.list", (NamedT("builtins.int"),)),
@@ -175,14 +179,23 @@ TYPES: Final = st.recursive(
 )
 
 
+def _immutable(t: TypeRef, *, read_only_ok: bool = False, framework_ok: bool = False) -> bool:
+    return JUDGE.mutable_reason(t, read_only_ok=read_only_ok, framework_ok=framework_ok) is None
+
+
 @given(TYPES)
 def test_type_judge_laws(t: TypeRef) -> None:
-    if JUDGE.is_deeply_immutable(t):
-        assert JUDGE.is_read_only(t)
+    # Leniency only ever lets more types pass.
+    if _immutable(t):
+        assert _immutable(t, read_only_ok=True)
+        assert _immutable(t, framework_ok=True)
     assert JUDGE.describe(t)
+    # A reason names its culprit, except for a plain mutable container.
+    reason = JUDGE.mutable_reason(t)
+    assert reason is None or reason == "" or reason.startswith("`")
     match t:
         case TupleT(items=items) | UnionT(members=items):
-            assert JUDGE.is_deeply_immutable(t) == all(JUDGE.is_deeply_immutable(i) for i in items)
+            assert _immutable(t) == all(_immutable(i) for i in items)
         case (
             NamedT()
             | LiteralT()
