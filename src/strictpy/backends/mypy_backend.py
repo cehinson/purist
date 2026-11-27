@@ -17,6 +17,7 @@ from mypy import build
 from mypy.errors import CompileError
 from mypy.main import process_options
 from mypy.nodes import (
+    AssignmentStmt,
     Block,
     ClassDef,
     Decorator,
@@ -25,7 +26,9 @@ from mypy.nodes import (
     FuncDef,
     IfStmt,
     MatchStmt,
+    MemberExpr,
     MypyFile,
+    NameExpr,
     OverloadedFuncDef,
     Statement,
     TryStmt,
@@ -260,16 +263,23 @@ class _Lowering:
         self._pending.add(name)
         dataclass = info.metadata.get("dataclass")
         attrs = info.metadata.get("attrs")
+        pydantic = info.metadata.get("pydantic-mypy-metadata")
         record_meta = dataclass if dataclass is not None else attrs
         frozen = None if record_meta is None else bool(record_meta.get("frozen", False))
+        config_ref = None
+        if pydantic is not None:
+            literal = pydantic.get("config", {}).get("frozen")
+            frozen = literal if isinstance(literal, bool) else None
+            config_ref = _model_config_ref(info)
         is_named_tuple = info.tuple_type is not None and name != "builtins.tuple"
         variables = _own_variables(info)
-        is_record = record_meta is not None or is_named_tuple
-        field_names = (
-            frozenset(attribute["name"] for attribute in record_meta.get("attributes", ()))
-            if record_meta is not None
-            else frozenset(key for key, _, _ in variables if not key.startswith("_"))
-        )
+        is_record = record_meta is not None or is_named_tuple or pydantic is not None
+        if record_meta is not None:
+            field_names = frozenset(a["name"] for a in record_meta.get("attributes", ()))
+        elif pydantic is not None:
+            field_names = frozenset(pydantic.get("fields", {}))
+        else:
+            field_names = frozenset(key for key, _, _ in variables if not key.startswith("_"))
         fields = tuple(
             Variable(key, self.type(var_type), is_final=node.is_final)
             for key, node, var_type in variables
@@ -295,6 +305,8 @@ class _Lowering:
             frozen_record=frozen,
             fields=fields,
             class_attributes=class_attributes,
+            is_model=pydantic is not None,
+            config_ref=config_ref,
         )
         self._pending.discard(name)
 
@@ -332,6 +344,23 @@ def _definition(t: Type) -> str | None:
         case _:
             return None
     return None if definition is None else definition.fullname
+
+
+def _model_config_ref(info: TypeInfo) -> str | None:
+    """For `model_config = STRICT` in a pydantic model's body, the full name of `STRICT`.
+
+    mypy's pydantic plugin only understands an inline `ConfigDict(...)`, so strictpy
+    resolves named configs itself from the project's own module-level constants.
+    """
+    for stmt in info.defn.defs.body:
+        match stmt:
+            case AssignmentStmt(lvalues=[NameExpr(name="model_config")], rvalue=rvalue) if (
+                isinstance(rvalue, NameExpr | MemberExpr) and rvalue.fullname
+            ):
+                return rvalue.fullname
+            case _:
+                pass
+    return None
 
 
 def _own_variables(info: TypeInfo) -> tuple[tuple[str, Var, Type], ...]:
