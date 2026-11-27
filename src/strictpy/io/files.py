@@ -47,8 +47,9 @@ def load_sources(
                 path=display,
                 module=module,
                 is_package=is_package,
-                is_core_test=_is_core_test(display, config),
+                is_core_test=_under(display, config.core_tests),
                 text=text,
+                is_test=_under(display, config.tests),
             )
         )
     return tuple(sources), tuple(errors)
@@ -72,10 +73,11 @@ def relative_display(file: Path, root: Path) -> str:
         return file.as_posix()
 
 
-def _is_core_test(display: str, config: Config) -> bool:
+def _under(display: str, prefixes: tuple[str, ...]) -> bool:
+    """True if a project-relative path is one of `prefixes` or inside one of them."""
     return any(
         display == prefix.rstrip("/") or display.startswith(prefix.rstrip("/") + "/")
-        for prefix in config.core_tests
+        for prefix in prefixes
     )
 
 
@@ -83,8 +85,4 @@ def _skipped(file: Path, start: Path, root: Path, config: Config) -> bool:
     parts = file.relative_to(start).parts[:-1]
     if any(part.startswith(".") or part in SKIPPED_DIRECTORIES for part in parts):
         return True
-    display = relative_display(file, root)
-    return any(
-        display == prefix.rstrip("/") or display.startswith(prefix.rstrip("/") + "/")
-        for prefix in config.exclude
-    )
+    return _under(relative_display(file, root), config.exclude)

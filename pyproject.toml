@@ -23,6 +23,7 @@ core = [
     "strictpy.config.model",
     "strictpy.model",
     "strictpy.output",
+    "strictpy.semantic",
     "strictpy.suppress",
     "strictpy.syntax",
 ]

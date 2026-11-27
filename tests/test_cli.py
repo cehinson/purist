@@ -75,6 +75,14 @@ class CliTest(unittest.TestCase):
         self.assertIn("1 more in the baseline", result.stdout)
         self.assertEqual(run(self.project, "check", "--no-baseline").returncode, 1)
 
+    def test_check_type_error_reported_unless_fast(self) -> None:
+        shell = self.project / "src" / "app" / "adapters.py"
+        shell.write_text("def count() -> int:\n    return 'x'\n", encoding="utf-8")
+        full = run(self.project, "check", "--format", "json")
+        self.assertIn("MYPY", [item["rule"] for item in json.loads(full.stdout)], full.stderr)
+        fast = run(self.project, "check", "--fast", "--format", "json")
+        self.assertNotIn("MYPY", [item["rule"] for item in json.loads(fast.stdout)])
+
     def test_zones_and_explain(self) -> None:
         zones = run(self.project, "zones").stdout
         self.assertIn("core    app.domain.pricing", zones)

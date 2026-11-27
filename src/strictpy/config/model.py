@@ -29,6 +29,10 @@ class Config:
     composition_root: tuple[str, ...] = ()
     """Entry-point modules: the wiring module, plus e.g. `__main__`."""
     core_tests: tuple[str, ...] = ()
+    tests: tuple[str, ...] = ("tests",)
+    """Test directories. Tests may build services (DI001)."""
+    immutable_types: frozenset[str] = frozenset()
+    """Third-party classes to treat as deeply immutable, by full name."""
     source_roots: tuple[str, ...] = ("src", ".")
     exclude: tuple[str, ...] = ()
     baseline: str | None = None
