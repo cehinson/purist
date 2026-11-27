@@ -26,6 +26,7 @@ from strictpy.output.formats import (
     render_text,
     summary,
 )
+from strictpy.semantic.backend import TypeBackend
 from strictpy.semantic.facts import TypeFacts
 from strictpy.suppress.baseline import fingerprints, new_violations, shrink
 from strictpy.suppress.comments import parse_suppressions
@@ -96,7 +97,8 @@ def _type_facts(files: tuple[Path, ...], root: Path, *, fast: bool) -> TypeFacts
         return None
     from strictpy.backends.mypy_backend import MypyBackend  # noqa: PLC0415 (mypy is optional)
 
-    return MypyBackend().analyze(files, root)
+    backend: TypeBackend = MypyBackend()
+    return backend.analyze(files, root)
 
 
 def _check(  # noqa: PLR0913

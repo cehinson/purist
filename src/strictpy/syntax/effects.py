@@ -3,6 +3,7 @@
 import ast
 from typing import Final
 
+from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.patterns import parameters, root_names
 
@@ -85,7 +86,9 @@ def caller_owned(func: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext)
     return frozenset(names) - rebound
 
 
-def parameter_mutation(node: ast.AST, owned: frozenset[str], ctx: FileContext) -> str | None:
+def parameter_mutation(
+    node: ast.AST, owned: frozenset[str], ctx: FileContext, view: SemanticView
+) -> str | None:
     match node:
         case ast.Assign(targets=targets) | ast.Delete(targets=targets):
             hits = tuple(t for t in targets if _root(t) & owned and not isinstance(t, ast.Name))
@@ -97,11 +100,8 @@ def parameter_mutation(node: ast.AST, owned: frozenset[str], ctx: FileContext) -
         case ast.Call(func=ast.Attribute(value=receiver, attr=method)) if (
             method in MUTATING_METHODS and root_names(receiver) & owned
         ):
-            receiver_type = None if ctx.semantic is None else ctx.semantic.type_of(receiver)
-            judge = None if ctx.semantic is None else ctx.semantic.judge
-            if receiver_type is None or judge is None:
-                return None
-            if not judge.is_mutable_container(receiver_type):
+            receiver_type = view.type_of(receiver)
+            if receiver_type is None or not view.judge.is_mutable_container(receiver_type):
                 return None
             return f"calls `{ast.unparse(receiver)}.{method}()`"
         case _:

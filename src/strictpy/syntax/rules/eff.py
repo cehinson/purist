@@ -187,14 +187,14 @@ EFF004: Final = RuleMeta(
 )
 
 
-def _check_parameter_mutation(node: Function, ctx: FileContext, _view: SemanticView) -> Diagnostics:
+def _check_parameter_mutation(node: Function, ctx: FileContext, view: SemanticView) -> Diagnostics:
     owned = caller_owned(node, ctx)
     if not owned:
         return ()
     return tuple(
         ctx.diagnostic(EFF004, inner, f"{what}, mutating a parameter")
         for inner in ast.walk(node)
-        if (what := parameter_mutation(inner, owned, ctx)) is not None
+        if (what := parameter_mutation(inner, owned, ctx, view)) is not None
     )
 
 
