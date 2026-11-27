@@ -1,6 +1,7 @@
 """Command line interface. Composition root: reads config and files, wires, prints."""
 
 import argparse
+import importlib.util
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -21,6 +22,7 @@ from strictpy.output.formats import (
     render_text,
     summary,
 )
+from strictpy.semantic.facts import TypeFacts
 from strictpy.suppress.baseline import fingerprints, new_violations, shrink
 
 EXIT_CLEAN: Final = 0
@@ -45,7 +47,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_ERROR
     root, config = project
     paths = tuple(Path(p) for p in args.paths) or (root,)
-    sources, read_errors = load_sources(discover(paths, root, config), root, config)
+    files = discover(paths, root, config)
+    sources, read_errors = load_sources(files, root, config)
     match args.command:
         case "zones":
             sys.stdout.write(
@@ -53,19 +56,37 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return EXIT_CLEAN
         case "baseline":
-            return _baseline(root, config, sources)
+            facts = _type_facts(files, root, fast=args.fast)
+            return _baseline(root, config, sources, facts)
         case _:
-            return _check(root, config, sources, read_errors, args)
+            facts = _type_facts(files, root, fast=args.fast)
+            return _check(
+                root, config, sources=sources, read_errors=read_errors, facts=facts, args=args
+            )
 
 
-def _check(
+def _type_facts(files: tuple[Path, ...], root: Path, *, fast: bool) -> TypeFacts | None:
+    """Run the type backend, unless asked not to or mypy is not installed."""
+    if fast or not files:
+        return None
+    if importlib.util.find_spec("mypy") is None:
+        sys.stderr.write("strictpy: mypy is not installed; running syntax rules only\n")
+        return None
+    from strictpy.backends.mypy_backend import MypyBackend  # noqa: PLC0415 (mypy is optional)
+
+    return MypyBackend().analyze(files, root)
+
+
+def _check(  # noqa: PLR0913
     root: Path,
     config: Config,
+    *,
     sources: tuple[Source, ...],
     read_errors: tuple[Diagnostic, ...],
+    facts: TypeFacts | None,
     args: argparse.Namespace,
 ) -> int:
-    diagnostics = (*read_errors, *check_sources(sources, config))
+    diagnostics = (*read_errors, *check_sources(sources, config, facts))
     baseline = (
         None
         if args.no_baseline or config.baseline is None
@@ -94,7 +115,9 @@ def _check(
     return EXIT_VIOLATIONS if shown else EXIT_CLEAN
 
 
-def _baseline(root: Path, config: Config, sources: tuple[Source, ...]) -> int:
+def _baseline(
+    root: Path, config: Config, sources: tuple[Source, ...], facts: TypeFacts | None
+) -> int:
     if config.baseline is None:
         sys.stderr.write('strictpy: set `baseline = "<file>"` in [tool.strictpy] first\n')
         return EXIT_ERROR
@@ -103,7 +126,8 @@ def _baseline(root: Path, config: Config, sources: tuple[Source, ...]) -> int:
     if isinstance(existing, BaselineError):
         sys.stderr.write(f"strictpy: {existing.message}\n")
         return EXIT_ERROR
-    current = frozenset(fingerprints(with_line_text(check_sources(sources, config), sources)))
+    found = check_sources(sources, config, facts)
+    current = frozenset(fingerprints(with_line_text(found, sources)))
     updated = shrink(current, existing)
     error = write_baseline(path, updated)
     if error is not None:
@@ -136,18 +160,32 @@ def _load_project() -> tuple[Path, Config] | ConfigError:
     return pyproject.parent, config
 
 
+EXAMPLES: Final = """\
+examples:
+  strictpy check                         check the whole project (syntax + type rules)
+  strictpy check --fast src/app/core.py  syntax rules only, for quick feedback
+  strictpy check --format hook FILE      for agent hooks: problems on stderr, exit 2
+  strictpy baseline                      record existing problems so only new ones fail
+  strictpy explain EFF005                what a rule checks and how to fix it
+"""
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="strictpy", description="Lint Python for a pure, immutable, typed core."
+        prog="strictpy",
+        description="Lint Python for a pure, immutable, typed core.",
+        epilog=EXAMPLES,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="check files (default: the project)")
     check.add_argument("paths", nargs="*")
     check.add_argument("--format", choices=[f.value for f in Format], default=Format.TEXT.value)
-    check.add_argument("--fast", action="store_true", help="syntax rules only (the v0.1 default)")
+    check.add_argument("--fast", action="store_true", help="syntax rules only; skip mypy")
     check.add_argument("--no-baseline", action="store_true", help="report baselined problems too")
     baseline = commands.add_parser("baseline", help="create or shrink the baseline file")
     baseline.add_argument("paths", nargs="*")
+    baseline.add_argument("--fast", action="store_true", help="syntax rules only; skip mypy")
     zones = commands.add_parser("zones", help="show each module's zone")
     zones.add_argument("paths", nargs="*")
     commands.add_parser("rules", help="list all rules")

@@ -1,13 +1,17 @@
-"""Check a set of source files. Core: sources in, diagnostics out."""
+"""Check a set of source files. Core: sources and type facts in, diagnostics out."""
 
 import ast
 import dataclasses
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import final
 
 from strictpy.catalog import KNOWN_IDS
 from strictpy.config.model import Config, zone_of
 from strictpy.model.diagnostics import Diagnostic, sort_key
+from strictpy.semantic.facts import TypeFacts
+from strictpy.semantic.properties import TypeJudge
+from strictpy.semantic.view import SemanticView
 from strictpy.suppress.baseline import Located
 from strictpy.suppress.comments import apply_suppressions, parse_suppressions
 from strictpy.syntax.classes import class_entries
@@ -28,14 +32,19 @@ class Source:
     is_package: bool
     is_core_test: bool
     text: str
+    is_test: bool = False
 
 
 def check_sources(
     sources: tuple[Source, ...],
     config: Config,
+    facts: TypeFacts | None = None,
     rules: tuple[SyntaxRule, ...] = ALL_RULES,
 ) -> tuple[Diagnostic, ...]:
-    """All diagnostics for the given files, after suppressions."""
+    """All diagnostics for the given files, after suppressions.
+
+    Without `facts`, only syntax-level rules run.
+    """
     parsed = tuple((source, parse_source(source.text, source.path)) for source in sources)
     failures = tuple(result for _, result in parsed if isinstance(result, Diagnostic))
     contexts = tuple(
@@ -44,17 +53,22 @@ def check_sources(
         if isinstance(tree, ast.Module)
     )
     index = build_index(entry for _, ctx in contexts for entry in class_entries(ctx))
+    judge = _judge(sources, config, facts)
     found = tuple(
         diagnostic
         for source, ctx in contexts
         for diagnostic in apply_suppressions(
-            run_syntax_rules(dataclasses.replace(ctx, index=index), rules),
+            run_syntax_rules(
+                dataclasses.replace(ctx, index=index, semantic=_view(ctx.module, facts, judge)),
+                rules,
+            ),
             parse_suppressions(source.text, source.path),
             KNOWN_IDS,
         )
         if diagnostic.rule_id not in config.disable
     )
-    return tuple(sorted((*failures, *found), key=sort_key))
+    type_errors = () if facts is None or "MYPY" in config.disable else facts.type_errors
+    return tuple(sorted((*failures, *type_errors, *found), key=sort_key))
 
 
 def with_line_text(
@@ -72,13 +86,29 @@ def _line(lines: list[str] | tuple[()], number: int) -> str:
     return lines[number - 1] if 0 < number <= len(lines) else ""
 
 
+def _judge(sources: tuple[Source, ...], config: Config, facts: TypeFacts | None) -> TypeJudge:
+    first_party = config.first_party | frozenset(
+        source.module.split(".", maxsplit=1)[0] for source in sources
+    )
+    classes = MappingProxyType({}) if facts is None else facts.classes
+    return TypeJudge(classes, extra_immutable=config.immutable_types, first_party=first_party)
+
+
+def _view(module: str, facts: TypeFacts | None, judge: TypeJudge) -> SemanticView | None:
+    types = None if facts is None else facts.modules.get(module)
+    return None if types is None else SemanticView(types, judge)
+
+
 def _context(source: Source, tree: ast.Module, config: Config) -> FileContext:
-    return build_context(
-        tree,
-        path=source.path,
-        module=source.module,
-        is_package=source.is_package,
-        config=config,
-        zone=zone_of(source.module, config),
-        is_core_test=source.is_core_test,
+    return dataclasses.replace(
+        build_context(
+            tree,
+            path=source.path,
+            module=source.module,
+            is_package=source.is_package,
+            config=config,
+            zone=zone_of(source.module, config),
+            is_core_test=source.is_core_test,
+        ),
+        is_test=source.is_test,
     )

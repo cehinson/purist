@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Final, final
 
 from strictpy.model.diagnostics import Diagnostic, Span, sort_key
-from strictpy.model.rules import RuleMeta
+from strictpy.model.rules import Level, RuleMeta
 from strictpy.syntax.context import FileContext
 
 type Check = Callable[[ast.AST, FileContext], tuple[Diagnostic, ...]]
@@ -42,11 +42,14 @@ def parse_source(source: str, path: str) -> ast.Module | Diagnostic:
 
 
 def active_rules(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> tuple[SyntaxRule, ...]:
-    """Rules that apply to this file's zone and are not disabled."""
+    """Rules that apply to this file's zone, are not disabled, and have the types they need."""
+    has_types = ctx.semantic is not None
     return tuple(
         rule
         for rule in rules
-        if ctx.zone in rule.meta.zones and rule.meta.id not in ctx.config.disable
+        if ctx.zone in rule.meta.zones
+        and rule.meta.id not in ctx.config.disable
+        and (has_types or rule.meta.level is Level.SYNTAX)
     )
 
 
@@ -62,4 +65,5 @@ def run_syntax_rules(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> tuple[D
     for node in ast.walk(ctx.tree):
         for rule in by_type.get(type(node), ()):
             found.extend(rule.check(node, ctx))
-    return tuple(sorted(found, key=sort_key))
+    unique = {(d.rule_id, d.span.line, d.span.col): d for d in found}
+    return tuple(sorted(unique.values(), key=sort_key))

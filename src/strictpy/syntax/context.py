@@ -9,6 +9,7 @@ from typing import final
 from strictpy.config.model import Config, Zone
 from strictpy.model.diagnostics import Diagnostic, Span
 from strictpy.model.rules import RuleMeta
+from strictpy.semantic.view import SemanticView
 from strictpy.syntax.index import EMPTY_INDEX, ProjectIndex
 
 type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
@@ -31,6 +32,10 @@ class FileContext:
     imports: Mapping[str, str]
     bound_names: frozenset[str]
     index: ProjectIndex = EMPTY_INDEX
+    semantic: SemanticView | None = None
+    """Types for this file; None when the type tier is not running."""
+    is_test: bool = False
+    """The file is under one of the configured test directories."""
 
     def parent(self, node: ast.AST) -> ast.AST | None:
         """The node's parent, or None for the module."""

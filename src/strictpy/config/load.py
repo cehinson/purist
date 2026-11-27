@@ -11,7 +11,17 @@ from typing import Final
 from strictpy.config.model import Config, ConfigError, ConfigResult
 
 _LIST_KEYS: Final = frozenset(
-    {"core", "kernel", "composition_root", "core_tests", "source_roots", "exclude", "disable"}
+    {
+        "core",
+        "kernel",
+        "composition_root",
+        "core_tests",
+        "tests",
+        "immutable_types",
+        "source_roots",
+        "exclude",
+        "disable",
+    }
 )
 _STRING_KEYS: Final = frozenset({"baseline"})
 _KNOWN_KEYS: Final = _LIST_KEYS | _STRING_KEYS
@@ -55,6 +65,12 @@ def parse_config(raw: Mapping[str, object]) -> ConfigResult:
     core_tests = _strings(raw, "core_tests", ())
     if isinstance(core_tests, ConfigError):
         return core_tests
+    tests = _strings(raw, "tests", ("tests",))
+    if isinstance(tests, ConfigError):
+        return tests
+    immutable_types = _strings(raw, "immutable_types", ())
+    if isinstance(immutable_types, ConfigError):
+        return immutable_types
     source_roots = _strings(raw, "source_roots", ("src", "."))
     if isinstance(source_roots, ConfigError):
         return source_roots
@@ -75,6 +91,8 @@ def parse_config(raw: Mapping[str, object]) -> ConfigResult:
         kernel=kernel,
         composition_root=root,
         core_tests=core_tests,
+        tests=tests,
+        immutable_types=frozenset(immutable_types),
         source_roots=source_roots,
         exclude=exclude,
         baseline=baseline,
