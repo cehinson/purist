@@ -1,0 +1,90 @@
+"""Find and read the files to check. Shell."""
+
+from pathlib import Path, PurePosixPath
+from typing import Final
+
+from strictpy.check import Source
+from strictpy.config.model import Config
+from strictpy.model.diagnostics import Diagnostic, Span
+
+SKIPPED_DIRECTORIES: Final = frozenset(
+    {"__pycache__", "build", "dist", "node_modules", "site-packages", "venv"}
+)
+READ_ERROR_ID: Final = "E902"
+
+
+def discover(paths: tuple[Path, ...], root: Path, config: Config) -> tuple[Path, ...]:
+    """Python files under `paths`, skipping hidden, build, and excluded directories."""
+    found: set[Path] = set()
+    for path in paths:
+        resolved = path.resolve()
+        if resolved.is_file() and resolved.suffix == ".py":
+            found.add(resolved)
+        elif resolved.is_dir():
+            found.update(
+                p for p in resolved.rglob("*.py") if not _skipped(p, resolved, root, config)
+            )
+    return tuple(sorted(found))
+
+
+def load_sources(
+    files: tuple[Path, ...], root: Path, config: Config
+) -> tuple[tuple[Source, ...], tuple[Diagnostic, ...]]:
+    """Read files into `Source`s. Unreadable files become diagnostics."""
+    sources: list[Source] = []
+    errors: list[Diagnostic] = []
+    for file in files:
+        display = relative_display(file, root)
+        module, is_package = module_name(file, root, config)
+        try:
+            text = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            span = Span(path=display, line=1, col=0, end_line=1, end_col=0)
+            errors.append(Diagnostic(READ_ERROR_ID, span, f"cannot read file: {error}", "", ""))
+            continue
+        sources.append(
+            Source(
+                path=display,
+                module=module,
+                is_package=is_package,
+                is_core_test=_is_core_test(display, config),
+                text=text,
+            )
+        )
+    return tuple(sources), tuple(errors)
+
+
+def module_name(file: Path, root: Path, config: Config) -> tuple[str, bool]:
+    """Dotted module name for a file, from the most specific source root that contains it."""
+    roots = sorted((root / source_root).resolve() for source_root in config.source_roots)
+    containing = tuple(r for r in roots if file.is_relative_to(r))
+    base = max(containing, key=lambda r: len(r.parts)) if containing else file.parent
+    parts = file.relative_to(base).with_suffix("").parts
+    is_package = parts[-1:] == ("__init__",)
+    return ".".join(parts[:-1] if is_package else parts), is_package
+
+
+def relative_display(file: Path, root: Path) -> str:
+    """POSIX path relative to the project root when possible."""
+    try:
+        return PurePosixPath(file.relative_to(root.resolve())).as_posix()
+    except ValueError:
+        return file.as_posix()
+
+
+def _is_core_test(display: str, config: Config) -> bool:
+    return any(
+        display == prefix.rstrip("/") or display.startswith(prefix.rstrip("/") + "/")
+        for prefix in config.core_tests
+    )
+
+
+def _skipped(file: Path, start: Path, root: Path, config: Config) -> bool:
+    parts = file.relative_to(start).parts[:-1]
+    if any(part.startswith(".") or part in SKIPPED_DIRECTORIES for part in parts):
+        return True
+    display = relative_display(file, root)
+    return any(
+        display == prefix.rstrip("/") or display.startswith(prefix.rstrip("/") + "/")
+        for prefix in config.exclude
+    )

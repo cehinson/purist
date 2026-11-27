@@ -1,0 +1,155 @@
+"""Command line interface. Composition root: reads config and files, wires, prints."""
+
+import argparse
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from strictpy.catalog import RULES_BY_ID, rule_meta
+from strictpy.check import Source, check_sources, with_line_text
+from strictpy.config.load import find_pyproject, load_config
+from strictpy.config.model import Config, ConfigError, zone_of
+from strictpy.io.baseline_file import BaselineError, read_baseline, write_baseline
+from strictpy.io.files import discover, load_sources
+from strictpy.model.diagnostics import Diagnostic
+from strictpy.output.formats import (
+    Format,
+    render_json,
+    render_rule,
+    render_rule_list,
+    render_text,
+    summary,
+)
+from strictpy.suppress.baseline import fingerprints, new_violations, shrink
+
+EXIT_CLEAN = 0
+EXIT_VIOLATIONS = 1
+EXIT_ERROR = 2
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run strictpy and return the process exit code."""
+    args = _parser().parse_args(argv)
+    match args.command:
+        case "rules":
+            sys.stdout.write(render_rule_list(tuple(RULES_BY_ID.values())))
+            return EXIT_CLEAN
+        case "explain":
+            return _explain(args.rule)
+        case _:
+            pass
+    project = _load_project()
+    if isinstance(project, ConfigError):
+        sys.stderr.write(f"strictpy: {project.message}\n")
+        return EXIT_ERROR
+    root, config = project
+    paths = tuple(Path(p) for p in args.paths) or (root,)
+    sources, read_errors = load_sources(discover(paths, root, config), root, config)
+    match args.command:
+        case "zones":
+            sys.stdout.write(
+                "".join(f"{zone_of(s.module, config).value:7} {s.module}\n" for s in sources)
+            )
+            return EXIT_CLEAN
+        case "baseline":
+            return _baseline(root, config, sources)
+        case _:
+            return _check(root, config, sources, read_errors, args)
+
+
+def _check(
+    root: Path,
+    config: Config,
+    sources: tuple[Source, ...],
+    read_errors: tuple[Diagnostic, ...],
+    args: argparse.Namespace,
+) -> int:
+    diagnostics = (*read_errors, *check_sources(sources, config))
+    baseline = (
+        None
+        if args.no_baseline or config.baseline is None
+        else read_baseline(root / config.baseline)
+    )
+    if isinstance(baseline, BaselineError):
+        sys.stderr.write(f"strictpy: {baseline.message}\n")
+        return EXIT_ERROR
+    shown = (
+        diagnostics
+        if baseline is None
+        else new_violations(with_line_text(diagnostics, sources), baseline)
+    )
+    hidden = len(diagnostics) - len(shown)
+    output_format = Format(args.format)
+    match output_format:
+        case Format.TEXT:
+            sys.stdout.write(render_text(shown) + summary(len(shown), hidden))
+        case Format.JSON:
+            sys.stdout.write(render_json(shown))
+        case Format.HOOK:
+            if shown:
+                sys.stderr.write(render_text(shown) + summary(len(shown), hidden))
+                return EXIT_ERROR
+            return EXIT_CLEAN
+    return EXIT_VIOLATIONS if shown else EXIT_CLEAN
+
+
+def _baseline(root: Path, config: Config, sources: tuple[Source, ...]) -> int:
+    if config.baseline is None:
+        sys.stderr.write('strictpy: set `baseline = "<file>"` in [tool.strictpy] first\n')
+        return EXIT_ERROR
+    path = root / config.baseline
+    existing = read_baseline(path)
+    if isinstance(existing, BaselineError):
+        sys.stderr.write(f"strictpy: {existing.message}\n")
+        return EXIT_ERROR
+    current = frozenset(fingerprints(with_line_text(check_sources(sources, config), sources)))
+    updated = shrink(current, existing)
+    error = write_baseline(path, updated)
+    if error is not None:
+        sys.stderr.write(f"strictpy: {error.message}\n")
+        return EXIT_ERROR
+    not_added = len(current - updated)
+    sys.stdout.write(f"Wrote {len(updated)} entries to {config.baseline}.\n")
+    if not_added:
+        sys.stdout.write(f"{not_added} new violations were not added; fix them instead.\n")
+    return EXIT_CLEAN
+
+
+def _explain(rule_id: str) -> int:
+    meta = rule_meta(rule_id)
+    if meta is None:
+        sys.stderr.write(f"strictpy: unknown rule `{rule_id}` (see `strictpy rules`)\n")
+        return EXIT_ERROR
+    sys.stdout.write(render_rule(meta))
+    return EXIT_CLEAN
+
+
+def _load_project() -> tuple[Path, Config] | ConfigError:
+    cwd = Path.cwd()
+    pyproject = find_pyproject(cwd)
+    if pyproject is None:
+        return cwd, Config()
+    config = load_config(pyproject)
+    if isinstance(config, ConfigError):
+        return config
+    return pyproject.parent, config
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="strictpy", description="Lint Python for a pure, immutable, typed core."
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check", help="check files (default: the project)")
+    check.add_argument("paths", nargs="*")
+    check.add_argument("--format", choices=[f.value for f in Format], default=Format.TEXT.value)
+    check.add_argument("--fast", action="store_true", help="syntax rules only (the v0.1 default)")
+    check.add_argument("--no-baseline", action="store_true", help="report baselined problems too")
+    baseline = commands.add_parser("baseline", help="create or shrink the baseline file")
+    baseline.add_argument("paths", nargs="*")
+    zones = commands.add_parser("zones", help="show each module's zone")
+    zones.add_argument("paths", nargs="*")
+    commands.add_parser("rules", help="list all rules")
+    explain = commands.add_parser("explain", help="explain one rule")
+    explain.add_argument("rule")
+    return parser
