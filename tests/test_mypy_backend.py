@@ -1,0 +1,145 @@
+import ast
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from typing import override
+
+from strictpy.backends.mypy_backend import MypyBackend
+from strictpy.semantic.facts import (
+    CallableT,
+    LiteralT,
+    NamedT,
+    NoneT,
+    Param,
+    Signature,
+    TupleT,
+    TypeFacts,
+    TypeObjT,
+    UnionT,
+)
+
+SOURCE = textwrap.dedent(
+    """
+    from dataclasses import dataclass
+    from enum import Enum
+    from typing import Final, NamedTuple, Protocol, final
+
+    class Color(Enum):
+        RED = 1
+        BLUE = 2
+
+    @final
+    @dataclass(frozen=True)
+    class Item:
+        name: str
+        tags: list[str]
+
+    class Point(NamedTuple):
+        x: int
+        y: int
+
+    class Repo(Protocol):
+        def get(self) -> int: ...
+
+    class Service:
+        registry: dict[str, int] = {}
+
+        def __init__(self, repo: Repo) -> None:
+            self.repo = repo
+
+    LIMIT: Final = 3
+    NAMES = ["a"]
+
+    def build(repo: Repo, color: Color | None) -> tuple[int, ...]:
+        service = Service(repo)
+        return (service.repo.get(),)
+
+    def broken() -> int:
+        return "x"
+    """
+)
+
+
+class MypyBackendTest(unittest.TestCase):
+    facts: TypeFacts
+
+    @classmethod
+    @override
+    def setUpClass(cls) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "sample.py").write_text(SOURCE, encoding="utf-8")
+            cls.facts = MypyBackend().analyze((root / "sample.py",), root)
+
+    def test_analyze_signatures_keyed_by_def_line(self) -> None:
+        line = next(
+            node.lineno
+            for node in ast.walk(ast.parse(SOURCE))
+            if isinstance(node, ast.FunctionDef) and node.name == "build"
+        )
+        signature = self.facts.modules["sample"].functions[(line, "build")]
+        self.assertEqual(
+            signature,
+            Signature(
+                params=(
+                    Param("repo", NamedT("sample.Repo")),
+                    Param("color", UnionT((NamedT("sample.Color"), NoneT()))),
+                ),
+                returns=TupleT((NamedT("builtins.int"),), variadic=True),
+            ),
+        )
+
+    def test_analyze_expression_types_match_ast_spans(self) -> None:
+        tree = ast.parse(SOURCE)
+        call = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == "Service"
+        )
+        expressions = self.facts.modules["sample"].expressions
+        callee = call.func
+        assert callee.end_lineno is not None and callee.end_col_offset is not None
+        key = (callee.lineno, callee.col_offset, callee.end_lineno, callee.end_col_offset)
+        self.assertEqual(expressions[key], TypeObjT("sample.Service"))
+
+    def test_analyze_class_facts(self) -> None:
+        classes = self.facts.classes
+        self.assertTrue(classes["sample.Color"].is_enum)
+        self.assertTrue(classes["sample.Item"].frozen_record)
+        self.assertEqual(
+            [(f.name, f.type) for f in classes["sample.Item"].fields],
+            [
+                ("name", NamedT("builtins.str")),
+                ("tags", NamedT("builtins.list", (NamedT("builtins.str"),))),
+            ],
+        )
+        self.assertTrue(classes["sample.Point"].is_named_tuple)
+        self.assertEqual([f.name for f in classes["sample.Point"].fields], ["x", "y"])
+        self.assertTrue(classes["sample.Repo"].is_protocol)
+        self.assertTrue(classes["sample.Service"].is_service)
+        self.assertEqual([a.name for a in classes["sample.Service"].class_attributes], ["registry"])
+
+    def test_analyze_module_variables(self) -> None:
+        variables = self.facts.modules["sample"].variables
+        self.assertTrue(variables["LIMIT"].is_final)
+        self.assertIsInstance(variables["LIMIT"].type, NamedT | LiteralT)
+        self.assertEqual(
+            variables["NAMES"].type, NamedT("builtins.list", (NamedT("builtins.str"),))
+        )
+        self.assertNotIn("Final", variables)
+
+    def test_analyze_reports_mypy_errors(self) -> None:
+        errors = self.facts.type_errors
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0].rule_id, "MYPY")
+        self.assertEqual(errors[0].span.path, "sample.py")
+        self.assertIn("return-value", errors[0].what)
+
+    def test_analyze_callables_lower_to_callable(self) -> None:
+        expressions = self.facts.modules["sample"].expressions
+        self.assertIn(CallableT(), expressions.values())
+
+
+if __name__ == "__main__":
+    unittest.main()

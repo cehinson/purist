@@ -1,0 +1,346 @@
+"""The mypy backend. Shell: runs the project's own mypy and lowers its results to facts.
+
+mypy is not a dependency of strictpy. This module is only imported by the composition
+root after it has checked that mypy is installed in the environment strictpy runs in.
+
+mypy is compiled with mypyc, so its visitor classes can't be subclassed here. Expressions
+come from `get_subexpressions`, and definitions from a small walk over statements.
+"""
+
+import re
+from collections.abc import Mapping
+from pathlib import Path
+from types import MappingProxyType
+from typing import Final, final
+
+from mypy import build
+from mypy.errors import CompileError
+from mypy.main import process_options
+from mypy.nodes import (
+    Block,
+    ClassDef,
+    Decorator,
+    Expression,
+    ForStmt,
+    FuncDef,
+    IfStmt,
+    MatchStmt,
+    MypyFile,
+    OverloadedFuncDef,
+    Statement,
+    TryStmt,
+    TypeInfo,
+    Var,
+    WhileStmt,
+    WithStmt,
+)
+from mypy.server.subexpr import get_subexpressions
+from mypy.types import (
+    AnyType,
+    CallableType,
+    Instance,
+    LiteralType,
+    NoneType,
+    Overloaded,
+    ParamSpecType,
+    TupleType,
+    Type,
+    TypedDictType,
+    TypeType,
+    TypeVarTupleType,
+    TypeVarType,
+    UninhabitedType,
+    UnionType,
+    get_proper_type,
+)
+
+from strictpy.io.files import relative_display
+from strictpy.model.diagnostics import Diagnostic, Span
+from strictpy.semantic.facts import (
+    AnyT,
+    CallableT,
+    ClassFacts,
+    LiteralT,
+    ModuleTypes,
+    NamedT,
+    NoneT,
+    Param,
+    Signature,
+    SpanKey,
+    TupleT,
+    TypeFacts,
+    TypeObjT,
+    TypeRef,
+    TypeVarT,
+    UnionT,
+    UnknownT,
+    Variable,
+)
+
+MYPY_RULE_ID: Final = "MYPY"
+ERROR_LINE: Final = re.compile(
+    r"^(?P<path>.+?):(?P<line>\d+):(?P<col>\d+): error: "
+    r"(?P<message>.*?)(?:  \[(?P<code>[\w-]+)\])?$"
+)
+
+
+@final
+class MypyBackend:
+    """Runs mypy once over the project, with the project's mypy configuration."""
+
+    def analyze(self, files: tuple[Path, ...], root: Path) -> TypeFacts:
+        """Type-check `files` and lower mypy's results into facts."""
+        args = ["--show-column-numbers", "--no-error-summary", *_config_args(root)]
+        sources, options = process_options([*args, *(str(f) for f in files)])
+        for source in sources:
+            if source.path is not None:
+                source.text = Path(source.path).read_text(encoding="utf-8")
+        options.export_types = True
+        options.preserve_asts = True
+        try:
+            result = build.build(sources, options)
+        except CompileError as error:
+            return TypeFacts(
+                MappingProxyType({}), MappingProxyType({}), _errors(error.messages, root)
+            )
+        lowering = _Lowering()
+        targets = frozenset(source.module for source in sources)
+        modules = {
+            name: lowering.module(tree, result.types)
+            for name, tree in result.files.items()
+            if name in targets
+        }
+        return TypeFacts(
+            modules=MappingProxyType(modules),
+            classes=MappingProxyType(dict(lowering.classes)),
+            type_errors=_errors(result.errors, root),
+        )
+
+
+def _config_args(root: Path) -> tuple[str, ...]:
+    pyproject = root / "pyproject.toml"
+    return ("--config-file", str(pyproject)) if pyproject.is_file() else ()
+
+
+def _errors(lines: list[str], root: Path) -> tuple[Diagnostic, ...]:
+    found: list[Diagnostic] = []
+    for line in lines:
+        match = ERROR_LINE.match(line)
+        if match is None:
+            continue
+        number, col = int(match.group("line")), max(int(match.group("col")) - 1, 0)
+        code = match.group("code")
+        span = Span(
+            path=relative_display(Path(match.group("path")).resolve(), root),
+            line=number,
+            col=col,
+            end_line=number,
+            end_col=col,
+        )
+        found.append(
+            Diagnostic(
+                rule_id=MYPY_RULE_ID,
+                span=span,
+                what=match.group("message") + (f"  [{code}]" if code else ""),
+                why="mypy reported a type error.",
+                fix="fix the type error, or silence it with `# type: ignore[code]`.",
+            )
+        )
+    return tuple(found)
+
+
+class _Lowering:
+    """Lowers mypy types to `TypeRef`s, collecting facts for every class it meets."""
+
+    def __init__(self) -> None:
+        self.classes: dict[str, ClassFacts] = {}
+        self._pending: set[str] = set()
+
+    def module(self, tree: MypyFile, types: Mapping[Expression, Type]) -> ModuleTypes:
+        expressions: dict[SpanKey, TypeRef] = {}
+        for expr in get_subexpressions(tree):
+            found = types.get(expr)
+            if found is None or expr.end_line is None or expr.end_column is None:
+                continue
+            if type(expr).__name__ == "TempNode":
+                continue
+            key = (expr.line, expr.column, expr.end_line, expr.end_column)
+            expressions.setdefault(key, self.type(found))
+        functions = {
+            (func.line, func.name): signature
+            for func in _functions(tree.defs)
+            if (signature := self._signature(func)) is not None
+        }
+        variables = {
+            name: Variable(name, self.type(node.type), is_final=node.is_final)
+            for name, symbol in tree.names.items()
+            if isinstance(node := symbol.node, Var)
+            and node.type is not None
+            and node.fullname == f"{tree.fullname}.{name}"
+        }
+        for definition in _classes(tree.defs):
+            self.record(definition.info)
+        return ModuleTypes(
+            module=tree.fullname,
+            expressions=MappingProxyType(expressions),
+            functions=MappingProxyType(functions),
+            variables=MappingProxyType(variables),
+        )
+
+    def type(self, t: Type) -> TypeRef:  # noqa: PLR0912 (one case per mypy type)
+        proper = get_proper_type(t)
+        match proper:
+            case Instance(type=info) if info.fullname == "builtins.tuple":
+                item = self.type(proper.args[0]) if proper.args else AnyT()
+                return TupleT((item,), variadic=True)
+            case Instance(type=info):
+                self.record(info)
+                return NamedT(info.fullname, tuple(self.type(arg) for arg in proper.args))
+            case TupleType(partial_fallback=fallback) if fallback.type.fullname != "builtins.tuple":
+                self.record(fallback.type)
+                return NamedT(fallback.type.fullname)
+            case TupleType(items=items):
+                return TupleT(tuple(self.type(item) for item in items), variadic=False)
+            case UnionType(items=items):
+                return UnionT(tuple(self.type(item) for item in items))
+            case LiteralType(fallback=fallback):
+                self.record(fallback.type)
+                return LiteralT(fallback.type.fullname)
+            case CallableType() | Overloaded() if proper.is_type_obj():
+                info = proper.type_object()
+                self.record(info)
+                return TypeObjT(info.fullname)
+            case CallableType() | Overloaded():
+                return CallableT()
+            case TypeType(item=Instance(type=info)):
+                self.record(info)
+                return TypeObjT(info.fullname)
+            case NoneType():
+                return NoneT()
+            case TypeVarType(name=name) | ParamSpecType(name=name) | TypeVarTupleType(name=name):
+                return TypeVarT(name)
+            case AnyType():
+                return AnyT()
+            case TypedDictType():
+                return NamedT("builtins.dict")
+            case UninhabitedType():
+                return UnknownT("Never")
+            case _:
+                return UnknownT(str(proper))
+
+    def record(self, info: TypeInfo) -> None:
+        """Collect facts for a class, once."""
+        name = info.fullname
+        if name in self.classes or name in self._pending:
+            return
+        self._pending.add(name)
+        dataclass = info.metadata.get("dataclass")
+        attrs = info.metadata.get("attrs")
+        record_meta = dataclass if dataclass is not None else attrs
+        frozen = None if record_meta is None else bool(record_meta.get("frozen", False))
+        is_named_tuple = info.tuple_type is not None and name != "builtins.tuple"
+        variables = _own_variables(info)
+        is_record = record_meta is not None or is_named_tuple
+        field_names = (
+            frozenset(attribute["name"] for attribute in record_meta.get("attributes", ()))
+            if record_meta is not None
+            else frozenset(key for key, _, _ in variables if not key.startswith("_"))
+        )
+        fields = tuple(
+            Variable(key, self.type(var_type), is_final=node.is_final)
+            for key, node, var_type in variables
+            if is_record and key in field_names and not node.is_classvar
+        )
+        class_attributes = tuple(
+            Variable(key, self.type(var_type), is_final=node.is_final)
+            for key, node, var_type in variables
+            if node.is_initialized_in_class
+            and not (is_record and key in field_names and not node.is_classvar)
+        )
+        self.classes[name] = ClassFacts(
+            fullname=name,
+            module=info.module_name,
+            ancestors=tuple(base.fullname for base in info.mro),
+            is_protocol=info.is_protocol,
+            is_enum=info.is_enum,
+            is_final=info.is_final,
+            is_abstract=info.is_abstract,
+            is_exception=info.has_base("builtins.BaseException"),
+            is_named_tuple=is_named_tuple,
+            is_newtype=info.is_newtype,
+            frozen_record=frozen,
+            fields=fields,
+            class_attributes=class_attributes,
+        )
+        self._pending.discard(name)
+
+    def _signature(self, func: FuncDef) -> Signature | None:
+        callable_type = func.type
+        if not isinstance(callable_type, CallableType):
+            return None
+        params = tuple(
+            Param(name, self.type(arg_type))
+            for name, arg_type in zip(callable_type.arg_names, callable_type.arg_types, strict=True)
+            if name is not None
+        )
+        return Signature(params=params, returns=self.type(callable_type.ret_type))
+
+
+def _own_variables(info: TypeInfo) -> tuple[tuple[str, Var, Type], ...]:
+    """Typed variables a class defines itself, without dunders or mypy's internal names."""
+    found: list[tuple[str, Var, Type]] = []
+    for key, symbol in info.names.items():
+        node = symbol.node
+        if not isinstance(node, Var) or node.type is None or "-" in key:
+            continue
+        if key.startswith("__") and key.endswith("__"):
+            continue
+        found.append((key, node, node.type))
+    return tuple(found)
+
+
+def _children(stmt: Statement) -> tuple[Statement, ...]:
+    """Statements nested directly inside a compound statement."""
+    match stmt:
+        case ClassDef(defs=block) | FuncDef(body=block):
+            return tuple(block.body)
+        case Decorator(func=func):
+            return (func,)
+        case OverloadedFuncDef(items=items):
+            return tuple(items)
+        case IfStmt(body=bodies, else_body=else_body):
+            return _blocks((*bodies, else_body))
+        case ForStmt(body=body, else_body=else_body) | WhileStmt(body=body, else_body=else_body):
+            return _blocks((body, else_body))
+        case WithStmt(body=body):
+            return tuple(body.body)
+        case TryStmt(body=body, handlers=handlers, else_body=else_body, finally_body=final):
+            return _blocks((body, *handlers, else_body, final))
+        case MatchStmt(bodies=bodies):
+            return _blocks(tuple(bodies))
+        case Block(body=body):
+            return tuple(body)
+        case _:
+            return ()
+
+
+def _blocks(blocks: tuple[Block | None, ...]) -> tuple[Statement, ...]:
+    return tuple(stmt for block in blocks if block is not None for stmt in block.body)
+
+
+def _walk(stmts: list[Statement] | tuple[Statement, ...]) -> tuple[Statement, ...]:
+    found: list[Statement] = []
+    pending = list(stmts)
+    while pending:
+        stmt = pending.pop()
+        found.append(stmt)
+        pending.extend(_children(stmt))
+    return tuple(found)
+
+
+def _functions(stmts: list[Statement]) -> tuple[FuncDef, ...]:
+    return tuple(stmt for stmt in _walk(stmts) if isinstance(stmt, FuncDef))
+
+
+def _classes(stmts: list[Statement]) -> tuple[ClassDef, ...]:
+    return tuple(stmt for stmt in _walk(stmts) if isinstance(stmt, ClassDef))
