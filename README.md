@@ -11,9 +11,8 @@ pure, immutable, exhaustively typed domain logic, with all I/O and wiring at the
 ## Development
 
 ```sh
-uv sync
-uv run ruff check
-uv run ruff format --check
-uv run mypy
-uv run python -m unittest discover -s tests
+make install   # uv sync: ruff and mypy into .venv
+make format    # ruff format + safe fixes
+make check     # lint (ruff, mypy) + tests
+make help      # all targets
 ```
