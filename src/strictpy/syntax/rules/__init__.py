@@ -3,14 +3,16 @@
 from typing import Final
 
 from strictpy.syntax.engine import SyntaxRule
-from strictpy.syntax.rules import eff, err, imm, lay, mod, sumtypes, tst
+from strictpy.syntax.rules import di, eff, err, imm, lay, mod, par, sumtypes, tst
 
 ALL_RULES: Final[tuple[SyntaxRule, ...]] = (
     *lay.RULES,
     *eff.RULES,
     *imm.RULES,
     *mod.RULES,
+    *di.RULES,
     *sumtypes.RULES,
     *err.RULES,
+    *par.RULES,
     *tst.RULES,
 )
