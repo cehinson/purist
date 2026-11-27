@@ -46,7 +46,10 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["PLR2004", "ANN"]
+"tests/**" = ["PLR2004", "PLR0913", "ANN"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["strictpy", "tests"]
 
 [tool.mypy]
 python_version = "3.12"
