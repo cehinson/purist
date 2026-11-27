@@ -1,12 +1,13 @@
 import unittest
+from typing import Final
 
 from strictpy.config.model import Zone
 from strictpy.syntax.rules import sumtypes
 from tests.support import RuleTestCase
 
-TYPED = tuple(rule for rule in sumtypes.RULES if rule.meta.id != "SUM004")
+TYPED: Final = tuple(rule for rule in sumtypes.RULES if rule.meta.id != "SUM004")
 
-SHAPES = """
+SHAPES: Final = """
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum

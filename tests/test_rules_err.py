@@ -1,4 +1,5 @@
 import unittest
+from typing import Final
 
 from strictpy.config.model import Zone
 from strictpy.syntax.rules import err
@@ -8,7 +9,7 @@ from tests.support import RuleTestCase
 class Err001And004Test(RuleTestCase):
     rules = err.RULES
 
-    SOURCE = """
+    SOURCE: Final = """
         def f():
             try:
                 pass

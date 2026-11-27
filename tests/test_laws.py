@@ -11,13 +11,18 @@ from hypothesis import strategies as st
 from strictpy.model.diagnostics import Diagnostic, Span
 from strictpy.semantic.allowlist import build_allowlist
 from strictpy.semantic.facts import (
+    AnyT,
+    CallableT,
     ClassFacts,
     LiteralT,
     NamedT,
     NoneT,
     TupleT,
+    TypeObjT,
     TypeRef,
+    TypeVarT,
     UnionT,
+    UnknownT,
     Variable,
 )
 from strictpy.semantic.properties import TypeJudge
@@ -41,7 +46,9 @@ SPAN: Final = Span("f.py", 1, 0, 1, 1)
 
 ALLOW: Final = build_allowlist(("lib.pure",))
 FIRST_PARTY: Final = frozenset({"app"})
-EXTERNAL: Final = {"lib.pure": "pure", "lib.effect": "impure", "app.missing": "unknown"}
+EXTERNAL: Final = MappingProxyType(
+    {"lib.pure": "pure", "lib.effect": "impure", "app.missing": "unknown"}
+)
 
 
 @st.composite
@@ -176,7 +183,16 @@ def test_type_judge_laws(t: TypeRef) -> None:
     match t:
         case TupleT(items=items) | UnionT(members=items):
             assert JUDGE.is_deeply_immutable(t) == all(JUDGE.is_deeply_immutable(i) for i in items)
-        case _:
+        case (
+            NamedT()
+            | LiteralT()
+            | CallableT()
+            | TypeObjT()
+            | NoneT()
+            | TypeVarT()
+            | AnyT()
+            | UnknownT()
+        ):
             pass
 
 

@@ -3,7 +3,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
-from typing import override
+from typing import Final, override
 
 from strictpy.backends.mypy_backend import MypyBackend
 from strictpy.semantic.facts import (
@@ -20,7 +20,7 @@ from strictpy.semantic.facts import (
     UnknownT,
 )
 
-SOURCE = textwrap.dedent(
+SOURCE: Final = textwrap.dedent(
     """
     from dataclasses import dataclass
     from enum import Enum

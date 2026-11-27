@@ -7,6 +7,8 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from types import MappingProxyType
+from typing import Final
 
 from strictpy.backends.mypy_backend import MypyBackend
 from strictpy.check import Source, check_sources
@@ -17,21 +19,23 @@ from strictpy.syntax.context import FileContext, build_context
 from strictpy.syntax.engine import SyntaxRule, run_syntax_rules
 from strictpy.syntax.index import EMPTY_INDEX, ProjectIndex
 
-MARK = re.compile(r"#\s*E:\s*([A-Z0-9, ]+)")
+MARK: Final = re.compile(r"#\s*E:\s*([A-Z0-9, ]+)")
 
-DEFAULT_CONFIG = Config(
+DEFAULT_CONFIG: Final = Config(
     core=("app.domain",),
     kernel=("app.numerics",),
     composition_root=("app.main",),
     core_tests=("tests/domain",),
 )
 
-MODULE_FOR_ZONE = {
-    Zone.CORE: "app.domain.mod",
-    Zone.KERNEL: "app.numerics.mod",
-    Zone.SHELL: "app.adapters.mod",
-    Zone.ROOT: "app.main",
-}
+MODULE_FOR_ZONE: Final = MappingProxyType(
+    {
+        Zone.CORE: "app.domain.mod",
+        Zone.KERNEL: "app.numerics.mod",
+        Zone.SHELL: "app.adapters.mod",
+        Zone.ROOT: "app.main",
+    }
+)
 
 
 def make_context(

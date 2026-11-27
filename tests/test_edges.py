@@ -5,6 +5,7 @@ import tempfile
 import textwrap
 from pathlib import Path
 from types import MappingProxyType
+from typing import Final
 
 from strictpy.backends.mypy_backend import MypyBackend
 from strictpy.check import Source, check_sources
@@ -28,11 +29,11 @@ from strictpy.syntax.engine import on_graph, on_typed
 from strictpy.syntax.rules import eff, lay, par, sumtypes
 from tests.support import RuleTestCase, make_context
 
-META = RuleMeta("TST900", "test", frozenset(Zone), Level.TYPED, "why", "fix")
-EMPTY_TYPES = ModuleTypes(
+META: Final = RuleMeta("TST900", "test", frozenset(Zone), Level.TYPED, "why", "fix")
+EMPTY_TYPES: Final = ModuleTypes(
     "app.domain.mod", MappingProxyType({}), MappingProxyType({}), MappingProxyType({})
 )
-JUDGE = TypeJudge(MappingProxyType({}), frozenset(), frozenset())
+JUDGE: Final = TypeJudge(MappingProxyType({}), frozenset(), frozenset())
 
 
 def test_adapters_skip_files_without_types() -> None:

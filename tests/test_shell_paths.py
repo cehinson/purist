@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from typing import Final
 
 import pytest
 
@@ -17,7 +18,7 @@ from strictpy.io.baseline_file import BaselineError, read_baseline, write_baseli
 from strictpy.io.files import discover, load_sources, relative_display
 from strictpy.io.git import GitError, changed_lines
 
-CORE_CODE = "def total(xs: tuple[int, ...]) -> int:\n    print(xs)\n    return sum(xs)\n"
+CORE_CODE: Final = "def total(xs: tuple[int, ...]) -> int:\n    print(xs)\n    return sum(xs)\n"
 
 
 def make_project(root: Path, table: str = 'core = ["app"]\nbaseline = "base.json"\n') -> Path:

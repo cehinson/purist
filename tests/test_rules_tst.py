@@ -1,10 +1,11 @@
 import unittest
+from typing import Final
 
 from strictpy.config.model import Zone
 from strictpy.syntax.rules import tst
 from tests.support import RuleTestCase
 
-SOURCE = """
+SOURCE: Final = """
 from unittest.mock import patch  # E: TST001
 import unittest.mock  # E: TST001
 

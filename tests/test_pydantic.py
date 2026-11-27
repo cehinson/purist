@@ -1,12 +1,13 @@
 import textwrap
 import unittest
 from types import MappingProxyType
+from typing import Final
 
 from strictpy.check import Source, check_sources, resolve_models
 from strictpy.semantic.facts import ClassFacts, TypeFacts
 from tests.support import DEFAULT_CONFIG
 
-MODELS = """
+MODELS: Final = """
 from pydantic import BaseModel, ConfigDict
 from app.elsewhere import THEIR_CONFIG
 

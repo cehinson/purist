@@ -8,6 +8,7 @@ import shutil
 import sysconfig
 import tempfile
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final
 
 import pytest
@@ -16,19 +17,26 @@ from strictpy.backends.mypy_backend import MypyBackend
 from strictpy.catalog import RULES_BY_ID
 from strictpy.check import Source, check_sources
 from strictpy.config.model import Config
-from strictpy.io.allowlist_file import load_allowlist
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.output.formats import render_json, render_sarif, render_text
+from strictpy.semantic.allowlist import Allowlist
 
 CORPUS: Final = Path(__file__).parent / "corpus"
-CORPUS_FILES: Final = tuple(sorted(CORPUS.glob("*.py")))
-ZONE_CONFIGS: Final = {
-    "core": Config(core=("pkg",), core_tests=("tests",)),
-    "kernel": Config(kernel=("pkg",)),
-    "shell": Config(),
-    "root": Config(composition_root=("pkg",)),
-}
-ALLOWLIST: Final = load_allowlist(())
+# Listed, not globbed, so collecting the tests reads no files.
+# test_corpus_list_matches_the_directory keeps the list complete.
+CORPUS_FILES: Final = ("broken_and_odd.py", "empty.py", "kitchen_sink.py")
+ZONE_CONFIGS: Final = MappingProxyType(
+    {
+        "core": Config(core=("pkg",), core_tests=("tests",)),
+        "kernel": Config(kernel=("pkg",)),
+        "shell": Config(),
+        "root": Config(composition_root=("pkg",)),
+    }
+)
+
+
+def test_corpus_list_matches_the_directory() -> None:
+    assert tuple(sorted(p.name for p in CORPUS.glob("*.py"))) == CORPUS_FILES
 
 
 def _render_all(found: tuple[Diagnostic, ...]) -> None:
@@ -38,9 +46,12 @@ def _render_all(found: tuple[Diagnostic, ...]) -> None:
 
 
 @pytest.mark.parametrize("zone", sorted(ZONE_CONFIGS))
-@pytest.mark.parametrize("path", CORPUS_FILES, ids=lambda p: p.name)
-def test_corpus_all_tiers_every_zone_no_crash(path: Path, zone: str) -> None:
+@pytest.mark.parametrize("name", CORPUS_FILES)
+def test_corpus_all_tiers_every_zone_no_crash(
+    name: str, zone: str, stdlib_allowlist: Allowlist
+) -> None:
     config = ZONE_CONFIGS[zone]
+    path = CORPUS / name
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         package = root / "pkg"
@@ -59,8 +70,8 @@ def test_corpus_all_tiers_every_zone_no_crash(path: Path, zone: str) -> None:
         is_core_test=zone == "core",
         text=path.read_text(encoding="utf-8"),
     )
-    fast = check_sources((source,), config, None, allowlist=ALLOWLIST)
-    typed = check_sources((source,), config, facts, allowlist=ALLOWLIST)
+    fast = check_sources((source,), config, None, allowlist=stdlib_allowlist)
+    typed = check_sources((source,), config, facts, allowlist=stdlib_allowlist)
     _render_all(fast)
     _render_all(typed)
 
@@ -93,7 +104,7 @@ def _stdlib_sources() -> tuple[Source, ...]:
 
 
 @pytest.mark.parametrize("zone", ["core", "shell"])
-def test_stdlib_syntax_tier_every_file_no_crash(zone: str) -> None:
-    found = check_sources(_stdlib_sources(), ZONE_CONFIGS[zone], None, allowlist=ALLOWLIST)
+def test_stdlib_syntax_tier_every_file_no_crash(zone: str, stdlib_allowlist: Allowlist) -> None:
+    found = check_sources(_stdlib_sources(), ZONE_CONFIGS[zone], None, allowlist=stdlib_allowlist)
     assert found  # the stdlib breaks plenty of these rules; an empty result means nothing ran
     _render_all(found)

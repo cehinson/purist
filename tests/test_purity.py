@@ -1,4 +1,5 @@
 import unittest
+from typing import Final
 
 from strictpy.model.diagnostics import Span
 from strictpy.semantic.allowlist import build_allowlist
@@ -13,9 +14,9 @@ from strictpy.semantic.purity import (
     reason_chain,
 )
 
-SPAN = Span("f.py", 1, 0, 1, 1)
-ALLOW = build_allowlist(("builtins.len", "math.*"))
-FIRST_PARTY = frozenset({"app"})
+SPAN: Final = Span("f.py", 1, 0, 1, 1)
+ALLOW: Final = build_allowlist(("builtins.len", "math.*"))
+FIRST_PARTY: Final = frozenset({"app"})
 
 
 def node(name: str, *callees: str | None, effects: tuple[str, ...] = ()) -> FunctionNode:

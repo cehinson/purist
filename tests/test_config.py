@@ -1,11 +1,12 @@
 import unittest
+from typing import Final
 
 from strictpy.config.load import parse_config
 from strictpy.config.model import Config, ConfigError, Zone, zone_of
 
 
 class ZoneOfTest(unittest.TestCase):
-    config = Config(
+    config: Final = Config(
         core=("app.domain",),
         kernel=("app.domain.numerics",),
         composition_root=("app.main", "app.__main__"),

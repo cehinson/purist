@@ -1,10 +1,11 @@
 import unittest
+from typing import Final
 
 from strictpy.config.model import Zone
 from strictpy.syntax.rules import mod
 from tests.support import RuleTestCase
 
-MOD001_RULES = tuple(rule for rule in mod.RULES if rule.meta.id == "MOD001")
+MOD001_RULES: Final = tuple(rule for rule in mod.RULES if rule.meta.id == "MOD001")
 
 
 class Mod001TypedTest(RuleTestCase):

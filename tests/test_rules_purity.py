@@ -1,12 +1,13 @@
 import unittest
+from typing import Final
 
 from strictpy.config.model import Config, Zone
 from strictpy.syntax.rules import eff, mod, par
 from tests.support import DEFAULT_CONFIG, RuleTestCase, run_typed
 
-EFF002_RULES = tuple(rule for rule in eff.RULES if rule.meta.id == "EFF002")
-MOD003_RULES = tuple(rule for rule in mod.RULES if rule.meta.id == "MOD003")
-PAR001_RULES = tuple(rule for rule in par.RULES if rule.meta.id == "PAR001")
+EFF002_RULES: Final = tuple(rule for rule in eff.RULES if rule.meta.id == "EFF002")
+MOD003_RULES: Final = tuple(rule for rule in mod.RULES if rule.meta.id == "MOD003")
+PAR001_RULES: Final = tuple(rule for rule in par.RULES if rule.meta.id == "PAR001")
 
 
 class Eff002Test(RuleTestCase):
