@@ -172,6 +172,8 @@ class ModuleTypes:
     """By (`def` line, name)."""
     variables: MappingProxyType[str, Variable]
     """Module-level variables defined in this module."""
+    definitions: MappingProxyType[SpanKey, str] = MappingProxyType({})
+    """For expressions that refer to a function or method: its full name."""
 
 
 @final

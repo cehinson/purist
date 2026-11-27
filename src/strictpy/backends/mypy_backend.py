@@ -158,6 +158,7 @@ class _Lowering:
 
     def module(self, tree: MypyFile, types: Mapping[Expression, Type]) -> ModuleTypes:
         expressions: dict[SpanKey, TypeRef] = {}
+        definitions: dict[SpanKey, str] = {}
         for expr in get_subexpressions(tree):
             found = types.get(expr)
             if found is None or expr.end_line is None or expr.end_column is None:
@@ -166,6 +167,9 @@ class _Lowering:
                 continue
             key = (expr.line, expr.column, expr.end_line, expr.end_column)
             expressions.setdefault(key, self.type(found))
+            target = _definition(found)
+            if target is not None:
+                definitions.setdefault(key, target)
         functions = {
             (func.line, func.name): signature
             for func in _functions(tree.defs)
@@ -185,6 +189,7 @@ class _Lowering:
             expressions=MappingProxyType(expressions),
             functions=MappingProxyType(functions),
             variables=MappingProxyType(variables),
+            definitions=MappingProxyType(definitions),
         )
 
     def type(self, t: Type) -> TypeRef:  # noqa: PLR0912 (one case per mypy type)
@@ -284,6 +289,19 @@ class _Lowering:
             if name is not None
         )
         return Signature(params=params, returns=self.type(callable_type.ret_type))
+
+
+def _definition(t: Type) -> str | None:
+    """Full name of the function a callable type comes from, if mypy knows it."""
+    proper = get_proper_type(t)
+    match proper:
+        case CallableType() if not proper.is_type_obj():
+            definition = proper.definition
+        case Overloaded() if not proper.is_type_obj() and proper.items:
+            definition = proper.items[0].definition
+        case _:
+            return None
+    return None if definition is None else definition.fullname
 
 
 def _own_variables(info: TypeInfo) -> tuple[tuple[str, Var, Type], ...]:
