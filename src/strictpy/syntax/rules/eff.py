@@ -223,11 +223,106 @@ def _check_alias(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
             return ()
 
 
+MUTATING_METHODS: Final = frozenset(
+    {
+        "add",
+        "append",
+        "appendleft",
+        "clear",
+        "difference_update",
+        "discard",
+        "extend",
+        "extendleft",
+        "fill",
+        "insert",
+        "intersection_update",
+        "pop",
+        "popitem",
+        "popleft",
+        "remove",
+        "resize",
+        "reverse",
+        "rotate",
+        "setdefault",
+        "sort",
+        "symmetric_difference_update",
+        "update",
+    }
+)
+
+EFF004: Final = RuleMeta(
+    id="EFF004",
+    title="Do not mutate parameters",
+    zones=PURE_ZONES,
+    level=Level.TYPED,
+    why="callers don't expect the data they pass in to change.",
+    fix="build and return a new value instead (e.g. `sorted(xs)`, `dataclasses.replace`).",
+)
+
+
+def _caller_owned(func: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext) -> frozenset[str]:
+    """Parameters that still refer to the caller's data: never rebound, not the receiver."""
+    names = [param.arg for param in parameters(func)]
+    if ctx.is_method(func) and names:
+        names = names[1:]
+    rebound = frozenset(
+        node.id
+        for node in ast.walk(func)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del)
+    )
+    return frozenset(names) - rebound
+
+
+def _mutation(node: ast.AST, owned: frozenset[str], ctx: FileContext) -> str | None:
+    match node:
+        case ast.Assign(targets=targets) | ast.Delete(targets=targets):
+            hits = tuple(t for t in targets if _root(t) & owned and not isinstance(t, ast.Name))
+            return f"assigns to `{ast.unparse(hits[0])}`" if hits else None
+        case ast.AugAssign(target=target) | ast.AnnAssign(target=target) if _root(
+            target
+        ) & owned and not isinstance(target, ast.Name):
+            return f"assigns to `{ast.unparse(target)}`"
+        case ast.Call(func=ast.Attribute(value=receiver, attr=method)) if (
+            method in MUTATING_METHODS and root_names(receiver) & owned
+        ):
+            receiver_type = None if ctx.semantic is None else ctx.semantic.type_of(receiver)
+            judge = None if ctx.semantic is None else ctx.semantic.judge
+            if receiver_type is None or judge is None:
+                return None
+            if not judge.is_mutable_container(receiver_type):
+                return None
+            return f"calls `{ast.unparse(receiver)}.{method}()`"
+        case _:
+            return None
+
+
+def _root(target: ast.expr) -> frozenset[str]:
+    match target:
+        case ast.Attribute(value=value) | ast.Subscript(value=value):
+            return root_names(value)
+        case _:
+            return frozenset()
+
+
+def _check_parameter_mutation(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+    if ctx.semantic is None or not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+        return ()
+    owned = _caller_owned(node, ctx)
+    if not owned:
+        return ()
+    return tuple(
+        ctx.diagnostic(EFF004, inner, f"{what}, mutating a parameter")
+        for inner in ast.walk(node)
+        if (what := _mutation(inner, owned, ctx)) is not None
+    )
+
+
 _FUNCTIONS: Final = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 RULES: Final = (
     SyntaxRule(meta=EFF001, node_types=(ast.Call,), check=_check_effectful_call),
     SyntaxRule(meta=EFF003, node_types=(ast.Global, ast.Nonlocal), check=_check_global),
+    SyntaxRule(meta=EFF004, node_types=_FUNCTIONS, check=_check_parameter_mutation),
     SyntaxRule(meta=EFF005, node_types=(*_FUNCTIONS, ast.Lambda), check=_check_escape),
     SyntaxRule(meta=EFF006, node_types=_FUNCTIONS, check=_check_alias),
 )
