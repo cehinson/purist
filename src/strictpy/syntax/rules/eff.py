@@ -4,13 +4,13 @@ import ast
 from typing import Final
 
 from strictpy.config.model import PURE_ZONES, Zone
-from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
-from strictpy.semantic.purity import Impure
+from strictpy.semantic.purity import Impure, PurityTable
+from strictpy.semantic.view import SemanticView
 from strictpy.syntax.callgraph import call_site, local_names
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.effects import EFFECTFUL_CALLS, caller_owned, parameter_mutation
-from strictpy.syntax.engine import SyntaxRule
+from strictpy.syntax.engine import Diagnostics, on, on_graph, on_typed
 from strictpy.syntax.flow import Finding, State, Tracker, analyze
 from strictpy.syntax.patterns import (
     direct_names,
@@ -85,26 +85,21 @@ EFF006: Final = RuleMeta(
 )
 
 
-def _check_effectful_call(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    match node:
-        case ast.Call(func=func):
-            name = ctx.qualified_name(func)
-            if name in EFFECTFUL_CALLS:
-                shown = name.removeprefix("builtins.")
-                return (ctx.diagnostic(EFF001, node, f"{ctx.zone.value} code calls `{shown}()`"),)
-            return ()
-        case _:
-            return ()
+type Function = ast.FunctionDef | ast.AsyncFunctionDef
 
 
-def _check_global(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    match node:
-        case ast.Global(names=names) | ast.Nonlocal(names=names):
-            keyword = "global" if isinstance(node, ast.Global) else "nonlocal"
-            what = f"`{keyword} {', '.join(names)}` in {ctx.zone.value} code"
-            return (ctx.diagnostic(EFF003, node, what),)
-        case _:
-            return ()
+def _check_effectful_call(node: ast.Call, ctx: FileContext) -> Diagnostics:
+    name = ctx.qualified_name(node.func)
+    if name not in EFFECTFUL_CALLS:
+        return ()
+    shown = name.removeprefix("builtins.")
+    return (ctx.diagnostic(EFF001, node, f"{ctx.zone.value} code calls `{shown}()`"),)
+
+
+def _check_global(node: ast.Global | ast.Nonlocal, ctx: FileContext) -> Diagnostics:
+    keyword = "global" if isinstance(node, ast.Global) else "nonlocal"
+    what = f"`{keyword} {', '.join(node.names)}` in {ctx.zone.value} code"
+    return (ctx.diagnostic(EFF003, node, what),)
 
 
 def _mutable_tracker(ctx: FileContext) -> Tracker:
@@ -134,18 +129,17 @@ def _escape_message(finding: Finding) -> str:
     return f"a new mutable value is {verb}"
 
 
-def _check_escape(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    match node:
-        case ast.FunctionDef(body=body) | ast.AsyncFunctionDef(body=body):
-            findings = analyze(body, frozenset(), _mutable_tracker(ctx))
-            return tuple(
-                ctx.diagnostic(EFF005, finding.node, _escape_message(finding))
-                for finding in findings
-            )
-        case ast.Lambda(body=body) if is_fresh_mutable(body, ctx):
-            return (ctx.diagnostic(EFF005, node, "lambda returns a new mutable value"),)
-        case _:
-            return ()
+def _check_escape(node: Function, ctx: FileContext) -> Diagnostics:
+    findings = analyze(node.body, frozenset(), _mutable_tracker(ctx))
+    return tuple(
+        ctx.diagnostic(EFF005, finding.node, _escape_message(finding)) for finding in findings
+    )
+
+
+def _check_lambda_escape(node: ast.Lambda, ctx: FileContext) -> Diagnostics:
+    if not is_fresh_mutable(node.body, ctx):
+        return ()
+    return (ctx.diagnostic(EFF005, node, "lambda returns a new mutable value"),)
 
 
 def _is_mutable_annotation(annotation: ast.expr | None, ctx: FileContext) -> bool:
@@ -165,28 +159,22 @@ def _alias_tracker() -> Tracker:
     return Tracker(taints=aliases, iter_taints=aliases, sink=aliases, store_sink=None)
 
 
-def _check_alias(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    match node:
-        case ast.FunctionDef(body=body) | ast.AsyncFunctionDef(body=body):
-            mutable_params = frozenset(
-                param.arg
-                for param in parameters(node)
-                if _is_mutable_annotation(param.annotation, ctx)
-            )
-            if not mutable_params:
-                return ()
-            findings = analyze(body, mutable_params, _alias_tracker())
-            return tuple(
-                ctx.diagnostic(
-                    EFF006,
-                    finding.node,
-                    f"returns parameter `{sorted(root_names(finding.value) & finding.state)[0]}`"
-                    " or part of it",
-                )
-                for finding in findings
-            )
-        case _:
-            return ()
+def _check_alias(node: Function, ctx: FileContext) -> Diagnostics:
+    mutable_params = frozenset(
+        param.arg for param in parameters(node) if _is_mutable_annotation(param.annotation, ctx)
+    )
+    if not mutable_params:
+        return ()
+    findings = analyze(node.body, mutable_params, _alias_tracker())
+    return tuple(
+        ctx.diagnostic(
+            EFF006,
+            finding.node,
+            f"returns parameter `{sorted(root_names(finding.value) & finding.state)[0]}`"
+            " or part of it",
+        )
+        for finding in findings
+    )
 
 
 EFF004: Final = RuleMeta(
@@ -199,9 +187,7 @@ EFF004: Final = RuleMeta(
 )
 
 
-def _check_parameter_mutation(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    if ctx.semantic is None or not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-        return ()
+def _check_parameter_mutation(node: Function, ctx: FileContext, _view: SemanticView) -> Diagnostics:
     owned = caller_owned(node, ctx)
     if not owned:
         return ()
@@ -223,11 +209,9 @@ EFF002: Final = RuleMeta(
 )
 
 
-def _check_impure_calls(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    view = ctx.semantic
-    purity = None if view is None else view.purity
-    if view is None or purity is None or not isinstance(node, ast.Call):
-        return ()
+def _check_impure_calls(
+    node: ast.Call, ctx: FileContext, view: SemanticView, purity: PurityTable
+) -> Diagnostics:
     if ctx.qualified_name(node.func) in EFFECTFUL_CALLS:
         return ()  # reported by EFF001
     function = ctx.enclosing_function(node)
@@ -243,9 +227,7 @@ def _check_impure_calls(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ..
     return (ctx.diagnostic(EFF002, node, what),)
 
 
-def _outermost_function(
-    func: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext
-) -> ast.FunctionDef | ast.AsyncFunctionDef:
+def _outermost_function(func: Function, ctx: FileContext) -> Function:
     outer = func
     for ancestor in ctx.ancestors(func):
         if isinstance(ancestor, ast.FunctionDef | ast.AsyncFunctionDef):
@@ -253,13 +235,16 @@ def _outermost_function(
     return outer
 
 
-_FUNCTIONS: Final = (ast.FunctionDef, ast.AsyncFunctionDef)
-
 RULES: Final = (
-    SyntaxRule(meta=EFF002, node_types=(ast.Call,), check=_check_impure_calls),
-    SyntaxRule(meta=EFF001, node_types=(ast.Call,), check=_check_effectful_call),
-    SyntaxRule(meta=EFF003, node_types=(ast.Global, ast.Nonlocal), check=_check_global),
-    SyntaxRule(meta=EFF004, node_types=_FUNCTIONS, check=_check_parameter_mutation),
-    SyntaxRule(meta=EFF005, node_types=(*_FUNCTIONS, ast.Lambda), check=_check_escape),
-    SyntaxRule(meta=EFF006, node_types=_FUNCTIONS, check=_check_alias),
+    on_graph(EFF002, ast.Call, _check_impure_calls),
+    on(EFF001, ast.Call, _check_effectful_call),
+    on(EFF003, ast.Global, _check_global),
+    on(EFF003, ast.Nonlocal, _check_global),
+    on_typed(EFF004, ast.FunctionDef, _check_parameter_mutation),
+    on_typed(EFF004, ast.AsyncFunctionDef, _check_parameter_mutation),
+    on(EFF005, ast.FunctionDef, _check_escape),
+    on(EFF005, ast.AsyncFunctionDef, _check_escape),
+    on(EFF005, ast.Lambda, _check_lambda_escape),
+    on(EFF006, ast.FunctionDef, _check_alias),
+    on(EFF006, ast.AsyncFunctionDef, _check_alias),
 )

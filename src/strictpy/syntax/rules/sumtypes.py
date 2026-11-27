@@ -21,9 +21,10 @@ from strictpy.semantic.facts import (
     UnknownT,
 )
 from strictpy.semantic.properties import TypeJudge
+from strictpy.semantic.view import SemanticView
 from strictpy.syntax.classes import base_name, class_entries
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.engine import SyntaxRule
+from strictpy.syntax.engine import Diagnostics, on, on_typed
 
 ASSERT_NEVER: Final = frozenset({"typing.assert_never", "typing_extensions.assert_never"})
 
@@ -62,14 +63,6 @@ SUM004: Final = RuleMeta(
 )
 
 
-def _types(ctx: FileContext) -> TypeJudge | None:
-    return None if ctx.semantic is None else ctx.semantic.judge
-
-
-def _subject_type(expr: ast.expr, ctx: FileContext) -> TypeRef | None:
-    return None if ctx.semantic is None else ctx.semantic.type_of(expr)
-
-
 def _is_irrefutable(pattern: ast.pattern) -> bool:
     match pattern:
         case ast.MatchAs(pattern=None):
@@ -90,11 +83,9 @@ def _is_assert_never(body: Sequence[ast.stmt], ctx: FileContext) -> bool:
             return False
 
 
-def _check_wildcard(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    judge = _types(ctx)
-    if judge is None or not isinstance(node, ast.Match):
-        return ()
-    subject = _subject_type(node.subject, ctx)
+def _check_wildcard(node: ast.Match, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    judge = view.judge
+    subject = view.type_of(node.subject)
     if subject is None or not judge.is_closed(subject):
         return ()
     shown = judge.describe(subject)
@@ -134,10 +125,8 @@ def _chain_subjects(node: ast.If, ctx: FileContext) -> tuple[str | None, ...]:
     return tuple(subjects)
 
 
-def _check_if_dispatch(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    judge = _types(ctx)
-    if judge is None or not isinstance(node, ast.If):
-        return ()
+def _check_if_dispatch(node: ast.If, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    judge = view.judge
     parent = ctx.parent(node)
     if isinstance(parent, ast.If) and parent.orelse == [node]:
         return ()
@@ -145,7 +134,7 @@ def _check_if_dispatch(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...
     first = _variant_subject(node.test, ctx)
     if first is None or len(subjects) < 2 or len(set(subjects)) != 1:
         return ()
-    subject_type = _subject_type(first, ctx)
+    subject_type = view.type_of(first)
     if subject_type is None or not judge.is_closed(subject_type):
         return ()
     what = (
@@ -184,13 +173,11 @@ def _open_first_party(t: TypeRef, judge: TypeJudge) -> str | None:
             return None
 
 
-def _check_open_subject(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    judge = _types(ctx)
-    if judge is None or not isinstance(node, ast.Match):
-        return ()
+def _check_open_subject(node: ast.Match, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    judge = view.judge
     if not any(_has_class_pattern(case.pattern) for case in node.cases):
         return ()
-    subject = _subject_type(node.subject, ctx)
+    subject = view.type_of(node.subject)
     open_type = None if subject is None else _open_first_party(subject, judge)
     if open_type is None:
         return ()
@@ -204,8 +191,8 @@ def _resolve_base(base: ast.expr, ctx: FileContext) -> str | None:
     return base_name(base, ctx)
 
 
-def _check_subclass(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    if not isinstance(node, ast.ClassDef) or not node.bases:
+def _check_subclass(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
+    if not node.bases:
         return ()
     index = ctx.index.merged(class_entries(ctx))
     found: list[Diagnostic] = []
@@ -219,8 +206,8 @@ def _check_subclass(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
 
 
 RULES: Final = (
-    SyntaxRule(meta=SUM001, node_types=(ast.Match,), check=_check_wildcard),
-    SyntaxRule(meta=SUM002, node_types=(ast.If,), check=_check_if_dispatch),
-    SyntaxRule(meta=SUM003, node_types=(ast.Match,), check=_check_open_subject),
-    SyntaxRule(meta=SUM004, node_types=(ast.ClassDef,), check=_check_subclass),
+    on_typed(SUM001, ast.Match, _check_wildcard),
+    on_typed(SUM002, ast.If, _check_if_dispatch),
+    on_typed(SUM003, ast.Match, _check_open_subject),
+    on(SUM004, ast.ClassDef, _check_subclass),
 )

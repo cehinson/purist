@@ -19,10 +19,10 @@ from strictpy.semantic.facts import (
     UnionT,
     UnknownT,
 )
-from strictpy.semantic.purity import CallSite, Impure
+from strictpy.semantic.purity import CallSite, Impure, PurityTable
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.engine import SyntaxRule
+from strictpy.syntax.engine import Diagnostics, on_graph, on_typed
 
 EXECUTOR_BASES: Final = frozenset(
     {"concurrent.futures._base.Executor", "multiprocessing.pool.Pool"}
@@ -116,10 +116,7 @@ def _mapped_iterables(call: ast.Call, view: SemanticView) -> tuple[ast.expr, ...
             return ()
 
 
-def _check_worker_arguments(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    view = ctx.semantic
-    if view is None or not isinstance(node, ast.Call):
-        return ()
+def _check_worker_arguments(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
     judge = view.judge
     found: list[Diagnostic] = []
     for argument in (a for shared in _shared_arguments(node, ctx, view) for a in _unpack(shared)):
@@ -161,11 +158,9 @@ def _worker_function(call: ast.Call, ctx: FileContext, view: SemanticView) -> as
             return None
 
 
-def _check_worker_function(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    view = ctx.semantic
-    purity = None if view is None else view.purity
-    if view is None or purity is None or not isinstance(node, ast.Call):
-        return ()
+def _check_worker_function(
+    node: ast.Call, ctx: FileContext, view: SemanticView, purity: PurityTable
+) -> Diagnostics:
     function = _worker_function(node, ctx, view)
     callee = None if function is None else view.definition_of(function)
     if function is None or callee is None:
@@ -178,6 +173,6 @@ def _check_worker_function(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic,
 
 
 RULES: Final = (
-    SyntaxRule(meta=PAR001, node_types=(ast.Call,), check=_check_worker_function),
-    SyntaxRule(meta=PAR002, node_types=(ast.Call,), check=_check_worker_arguments),
+    on_graph(PAR001, ast.Call, _check_worker_function),
+    on_typed(PAR002, ast.Call, _check_worker_arguments),
 )

@@ -8,11 +8,12 @@ from strictpy.config.model import ALL_ZONES, NOT_ROOT
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import NamedT
-from strictpy.semantic.purity import Impure
+from strictpy.semantic.purity import Impure, PurityTable
+from strictpy.semantic.view import SemanticView
 from strictpy.syntax.callgraph import call_site
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.effects import EFFECTFUL_CALLS
-from strictpy.syntax.engine import SyntaxRule
+from strictpy.syntax.engine import Diagnostics, on, on_graph, on_typed
 from strictpy.syntax.patterns import is_fresh_mutable
 
 IMPORT_TIME_EFFECTS: Final = EFFECTFUL_CALLS | frozenset(
@@ -203,9 +204,7 @@ def _assigned_values(stmt: ast.stmt) -> tuple[tuple[str, ast.expr], ...]:
             return ()
 
 
-def _check_mutable_module_values(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    if not isinstance(node, ast.Module):
-        return ()
+def _check_mutable_module_values(node: ast.Module, ctx: FileContext) -> Diagnostics:
     return tuple(
         ctx.diagnostic(MOD001, stmt, f"module-level `{name}` is a mutable value")
         for stmt in module_statements(node)
@@ -235,9 +234,7 @@ def _is_exempt_binding(stmt: ast.Assign | ast.AnnAssign, ctx: FileContext) -> bo
             return False
 
 
-def _check_final(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    if not isinstance(node, ast.Module):
-        return ()
+def _check_final(node: ast.Module, ctx: FileContext) -> Diagnostics:
     found: list[Diagnostic] = []
     for stmt in module_statements(node):
         if not isinstance(stmt, ast.Assign | ast.AnnAssign) or _is_exempt_binding(stmt, ctx):
@@ -279,9 +276,7 @@ def _effect_name(node: ast.AST, ctx: FileContext) -> str | None:
             return None
 
 
-def _check_import_time(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    if not isinstance(node, ast.Module):
-        return ()
+def _check_import_time(node: ast.Module, ctx: FileContext) -> Diagnostics:
     found: list[Diagnostic] = []
     for stmt in module_statements(node):
         match stmt:
@@ -302,19 +297,13 @@ def _check_import_time(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...
     return tuple(found)
 
 
-def _check_environment(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+def _check_environment(node: ast.Name | ast.Attribute, ctx: FileContext) -> Diagnostics:
     if ctx.is_test:
         return ()  # tests read their own settings, such as a test database URL
-    match node:
-        case ast.Name() | ast.Attribute():
-            name = ctx.qualified_name(node)
-            if name in ENVIRONMENT_READS:
-                return (
-                    ctx.diagnostic(MOD004, node, f"`{name}` read outside the composition root"),
-                )
-            return ()
-        case _:
-            return ()
+    name = ctx.qualified_name(node)
+    if name not in ENVIRONMENT_READS:
+        return ()
+    return (ctx.diagnostic(MOD004, node, f"`{name}` read outside the composition root"),)
 
 
 MOD001_TYPED: Final = dataclasses.replace(MOD001, level=Level.TYPED)
@@ -322,10 +311,9 @@ MUTABLE_BY_DESIGN: Final = frozenset({"logging.Logger"})
 """Module-level objects the design allows despite being mutable."""
 
 
-def _check_typed_module_values(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    view = ctx.semantic
-    if view is None or not isinstance(node, ast.Module):
-        return ()
+def _check_typed_module_values(
+    node: ast.Module, ctx: FileContext, view: SemanticView
+) -> Diagnostics:
     found: list[Diagnostic] = []
     for stmt in module_statements(node):
         for name, _ in _assigned_values(stmt)[:1]:
@@ -347,11 +335,9 @@ MOD003_GRAPH: Final = dataclasses.replace(MOD003, level=Level.GRAPH)
 ALLOWED_AT_IMPORT: Final = frozenset({"logging.getLogger"})
 
 
-def _check_impure_initializers(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
-    view = ctx.semantic
-    purity = None if view is None else view.purity
-    if view is None or purity is None or not isinstance(node, ast.Module):
-        return ()
+def _check_impure_initializers(
+    node: ast.Module, ctx: FileContext, view: SemanticView, purity: PurityTable
+) -> Diagnostics:
     found: list[Diagnostic] = []
     for stmt in module_statements(node):
         match stmt:
@@ -375,10 +361,11 @@ def _check_impure_initializers(node: ast.AST, ctx: FileContext) -> tuple[Diagnos
 
 
 RULES: Final = (
-    SyntaxRule(meta=MOD001, node_types=(ast.Module,), check=_check_mutable_module_values),
-    SyntaxRule(meta=MOD003_GRAPH, node_types=(ast.Module,), check=_check_impure_initializers),
-    SyntaxRule(meta=MOD001_TYPED, node_types=(ast.Module,), check=_check_typed_module_values),
-    SyntaxRule(meta=MOD002, node_types=(ast.Module,), check=_check_final),
-    SyntaxRule(meta=MOD003, node_types=(ast.Module,), check=_check_import_time),
-    SyntaxRule(meta=MOD004, node_types=(ast.Name, ast.Attribute), check=_check_environment),
+    on(MOD001, ast.Module, _check_mutable_module_values),
+    on_typed(MOD001_TYPED, ast.Module, _check_typed_module_values),
+    on(MOD002, ast.Module, _check_final),
+    on(MOD003, ast.Module, _check_import_time),
+    on_graph(MOD003_GRAPH, ast.Module, _check_impure_initializers),
+    on(MOD004, ast.Name, _check_environment),
+    on(MOD004, ast.Attribute, _check_environment),
 )

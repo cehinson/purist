@@ -7,6 +7,8 @@ from typing import Final, final
 
 from strictpy.model.diagnostics import Diagnostic, Span, sort_key
 from strictpy.model.rules import Level, RuleMeta
+from strictpy.semantic.purity import PurityTable
+from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext
 
 type Check = Callable[[ast.AST, FileContext], tuple[Diagnostic, ...]]
@@ -20,6 +22,53 @@ class SyntaxRule:
     meta: RuleMeta
     node_types: tuple[type[ast.AST], ...]
     check: Check
+
+
+type Diagnostics = tuple[Diagnostic, ...]
+
+
+def on[N: ast.AST](
+    meta: RuleMeta, node_type: type[N], check: Callable[[N, FileContext], Diagnostics]
+) -> SyntaxRule:
+    """A rule for one node type. `check` receives exactly that type."""
+
+    def dispatch(node: ast.AST, ctx: FileContext) -> Diagnostics:
+        return check(node, ctx) if isinstance(node, node_type) else ()
+
+    return SyntaxRule(meta=meta, node_types=(node_type,), check=dispatch)
+
+
+def on_typed[N: ast.AST](
+    meta: RuleMeta,
+    node_type: type[N],
+    check: Callable[[N, FileContext, SemanticView], Diagnostics],
+) -> SyntaxRule:
+    """A type-tier rule. `check` also receives the file's types."""
+
+    def dispatch(node: ast.AST, ctx: FileContext) -> Diagnostics:
+        view = ctx.semantic
+        if view is None or not isinstance(node, node_type):
+            return ()
+        return check(node, ctx, view)
+
+    return SyntaxRule(meta=meta, node_types=(node_type,), check=dispatch)
+
+
+def on_graph[N: ast.AST](
+    meta: RuleMeta,
+    node_type: type[N],
+    check: Callable[[N, FileContext, SemanticView, PurityTable], Diagnostics],
+) -> SyntaxRule:
+    """A purity rule. `check` also receives the project's purity verdicts."""
+
+    def dispatch(node: ast.AST, ctx: FileContext) -> Diagnostics:
+        view = ctx.semantic
+        purity = None if view is None else view.purity
+        if view is None or purity is None or not isinstance(node, node_type):
+            return ()
+        return check(node, ctx, view, purity)
+
+    return SyntaxRule(meta=meta, node_types=(node_type,), check=dispatch)
 
 
 PARSE_ERROR_ID: Final = "E999"
