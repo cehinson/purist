@@ -62,6 +62,16 @@ class CliTest(unittest.TestCase):
         items = json.loads(result.stdout)
         self.assertEqual([item["rule"] for item in items], ["EFF001"])
 
+    def test_check_sarif_format_lists_results_and_rules(self) -> None:
+        result = run(self.project, "check", "--fast", "--format", "sarif")
+        document = json.loads(result.stdout)
+        self.assertEqual(document["version"], "2.1.0")
+        run_ = document["runs"][0]
+        self.assertEqual([r["ruleId"] for r in run_["results"]], ["EFF001"])
+        self.assertEqual([r["id"] for r in run_["tool"]["driver"]["rules"]], ["EFF001"])
+        region = run_["results"][0]["locations"][0]["physicalLocation"]["region"]
+        self.assertEqual((region["startLine"], region["startColumn"]), (7, 5))
+
     def test_hook_format_exits_2_on_stderr(self) -> None:
         result = run(self.project, "check", "--format", "hook")
         self.assertEqual(result.returncode, 2)
