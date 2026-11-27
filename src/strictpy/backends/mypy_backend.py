@@ -97,8 +97,8 @@ class MypyBackend:
         args = ["--show-column-numbers", "--no-error-summary", *_config_args(root)]
         sources, options = process_options([*args, *(str(f) for f in files)])
         for source in sources:
-            if source.path is not None:
-                source.text = Path(source.path).read_text(encoding="utf-8")
+            assert source.path is not None  # files given by path always have one
+            source.text = Path(source.path).read_text(encoding="utf-8")
         options.export_types = True
         options.preserve_asts = True
         try:
@@ -169,8 +169,6 @@ class _Lowering:
         for expr in get_subexpressions(tree):
             found = types.get(expr)
             if found is None or expr.end_line is None or expr.end_column is None:
-                continue
-            if type(expr).__name__ == "TempNode":
                 continue
             if not (_is_ascii(lines, expr.line) and _is_ascii(lines, expr.end_line)):
                 continue  # see _is_ascii
@@ -397,8 +395,6 @@ def _children(stmt: Statement) -> tuple[Statement, ...]:
             return _blocks((body, *handlers, else_body, final))
         case MatchStmt(bodies=bodies):
             return _blocks(tuple(bodies))
-        case Block(body=body):
-            return tuple(body)
         case _:
             return ()
 

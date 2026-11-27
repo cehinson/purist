@@ -1,0 +1,240 @@
+"""The CLI, config loading, and file access, run in-process with their failure paths."""
+
+import importlib.metadata
+import importlib.util
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from strictpy import cli
+from strictpy.config.load import find_pyproject, load_config, parse_config
+from strictpy.config.model import Config, ConfigError
+from strictpy.io import git
+from strictpy.io.baseline_file import BaselineError, read_baseline, write_baseline
+from strictpy.io.files import discover, load_sources, relative_display
+from strictpy.io.git import GitError, changed_lines
+
+CORE_CODE = "def total(xs: tuple[int, ...]) -> int:\n    print(xs)\n    return sum(xs)\n"
+
+
+def make_project(root: Path, table: str = 'core = ["app"]\nbaseline = "base.json"\n') -> Path:
+    (root / "pyproject.toml").write_text(f"[tool.strictpy]\n{table}", encoding="utf-8")
+    package = root / "src" / "app"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "calc.py").write_text(CORE_CODE, encoding="utf-8")
+    return root
+
+
+def run_cli(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *args: str
+) -> tuple[int, str, str]:
+    monkeypatch.chdir(root)
+    code = cli.main(list(args))
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+# --- CLI ----------------------------------------------------------------------------
+
+
+def test_cli_rules_lists_every_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "rules")
+    assert code == 0
+    assert "EFF001" in out and "SUP004" in out
+
+
+def test_cli_invalid_config_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_project(tmp_path, "core = 3\n")
+    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast")
+    assert code == 2
+    assert "`core` must be" in err
+
+
+def test_cli_no_python_files_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
+    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast")
+    assert code == 0
+    assert "no Python files found" in err
+
+
+def test_cli_without_pyproject_uses_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "mod.py").write_text("x = []\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "find_pyproject", lambda _start: None)
+    code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast")
+    assert code == 1
+    assert "MOD001" in out
+
+
+def test_cli_hook_clean_exits_0_silently(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_project(tmp_path)
+    clean = "from typing import Final\n\nX: Final = 1\n"
+    (tmp_path / "src" / "app" / "calc.py").write_text(clean, encoding="utf-8")
+    code, out, err = run_cli(
+        tmp_path, monkeypatch, capsys, "check", "--fast", "--format", "hook", "--no-baseline"
+    )
+    assert (code, out, err) == (0, "", "")
+
+
+def test_cli_broken_baseline_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_project(tmp_path)
+    (tmp_path / "base.json").write_text("not json", encoding="utf-8")
+    for command in (("check", "--fast"), ("baseline", "--fast")):
+        code, _, err = run_cli(tmp_path, monkeypatch, capsys, *command)
+        assert code == 2
+        assert "not valid JSON" in err
+
+
+def test_cli_baseline_needs_a_configured_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_project(tmp_path, 'core = ["app"]\n')
+    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "baseline", "--fast")
+    assert code == 2
+    assert "set `baseline" in err
+
+
+def test_cli_baseline_write_failure_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_project(tmp_path, 'core = ["app"]\nbaseline = "missing/dir/base.json"\n')
+    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "baseline", "--fast")
+    assert code == 2
+    assert "cannot write" in err
+
+
+def test_cli_baseline_shrinks_and_reports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_project(tmp_path)
+    run_cli(tmp_path, monkeypatch, capsys, "baseline", "--fast")
+    calc = tmp_path / "src" / "app" / "calc.py"
+    calc.write_text(CORE_CODE.replace("print(xs)", "print(xs, 1)"), encoding="utf-8")
+    code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "baseline", "--fast")
+    assert code == 0
+    assert "1 fixed entries were removed." in out
+    assert "1 new problems were not added" in out
+
+
+def test_cli_without_mypy_runs_syntax_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_project(tmp_path)
+    real = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name, *a: None if name == "mypy" else real(name, *a)
+    )
+    code, out, err = run_cli(tmp_path, monkeypatch, capsys, "check", "--format", "json")
+    assert "mypy is not installed" in err
+    assert [item["rule"] for item in json.loads(out)] == ["EFF001"]
+    assert code == 1
+
+
+def test_cli_interrupt_exits_130(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def interrupted(_args: object) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_run", interrupted)
+    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "rules")
+    assert code == 130
+    assert "interrupted" in err
+
+
+def test_cli_version_without_metadata_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing(_name: str) -> str:
+        raise importlib.metadata.PackageNotFoundError
+
+    monkeypatch.setattr(importlib.metadata, "version", missing)
+    assert cli._version() == "unknown"
+
+
+# --- Config -------------------------------------------------------------------------
+
+
+def test_find_pyproject_none_when_absent() -> None:
+    assert find_pyproject(Path("/")) is None
+
+
+def test_load_config_failures_and_defaults(tmp_path: Path) -> None:
+    path = tmp_path / "pyproject.toml"
+    path.write_text("[tool\n", encoding="utf-8")
+    assert isinstance(load_config(path), ConfigError)
+    path.write_text("[project]\nname = 'x'\n", encoding="utf-8")
+    assert load_config(path) == Config()
+    path.write_text("[tool]\nstrictpy = 1\n", encoding="utf-8")
+    assert load_config(path) == ConfigError("[tool.strictpy] must be a table")
+    assert isinstance(load_config(tmp_path / "missing.toml"), ConfigError)
+
+
+def test_parse_config_suppression_budget() -> None:
+    assert parse_config({"suppression_budget": 2}) == Config(suppression_budget=2)
+    for bad in (-1, True, "3"):
+        assert isinstance(parse_config({"suppression_budget": bad}), ConfigError)
+
+
+# --- Files, baseline, git -----------------------------------------------------------
+
+
+def test_discover_files_hidden_dirs_and_single_files(tmp_path: Path) -> None:
+    (tmp_path / ".hidden").mkdir()
+    (tmp_path / ".hidden" / "a.py").write_text("", encoding="utf-8")
+    (tmp_path / "b.py").write_text("", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("", encoding="utf-8")
+    found = discover((tmp_path, tmp_path / "b.py", tmp_path / "notes.txt"), tmp_path, Config())
+    assert [p.name for p in found] == ["b.py"]
+
+
+def test_load_sources_unreadable_file_becomes_diagnostic(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.py"
+    bad.write_bytes(b"\xff\xfe\x00not utf-8")
+    sources, errors = load_sources((bad,), tmp_path, Config())
+    assert sources == ()
+    assert [e.rule_id for e in errors] == ["E902"]
+
+
+def test_relative_display_outside_root_keeps_path(tmp_path: Path) -> None:
+    outside = Path("/usr/lib/python3/x.py")
+    assert relative_display(outside, tmp_path) == outside.as_posix()
+
+
+def test_baseline_file_failures(tmp_path: Path) -> None:
+    assert isinstance(read_baseline(tmp_path), BaselineError)  # a directory
+    path = tmp_path / "b.json"
+    path.write_text("{", encoding="utf-8")
+    assert isinstance(read_baseline(path), BaselineError)
+    path.write_text('{"version": 1, "fingerprints": [1]}', encoding="utf-8")
+    assert isinstance(read_baseline(path), BaselineError)
+    assert isinstance(write_baseline(tmp_path / "no" / "b.json", frozenset()), BaselineError)
+
+
+def test_changed_lines_git_missing_or_failing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", "")
+    assert changed_lines(tmp_path, "HEAD") == GitError("git is not installed")
+    monkeypatch.setenv("PATH", os.defpath)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    real = git._git
+
+    def ls_files_fails(root: Path, *args: str) -> str | GitError:
+        return GitError("boom") if args[0] == "ls-files" else real(root, *args)
+
+    monkeypatch.setattr(git, "_git", ls_files_fails)
+    assert changed_lines(tmp_path, "--cached") == GitError("boom")

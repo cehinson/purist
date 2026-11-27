@@ -699,21 +699,23 @@ Everything not listed is shell. Zones match by longest module prefix.
 
 ## 9. Testing
 
-1. **Rule fixtures.** One fixture file per rule, with expected errors written inline:
+`make test` runs pytest in parallel and **requires 100% line and branch coverage**, including the CLI's subprocesses. The only exclusions are code mypy proves unreachable (`case _: assert_never(...)`, falling off an exhaustive `match`) and the Python version check.
 
-   ```python
-   # zone: core
-   def stamp(x: int) -> str:
-       return f"{x} at {datetime.now()}"   # E: EFF001
+The suite has five layers:
 
-   def ok(x: int, now: datetime) -> str:
-       return f"{x} at {now}"
-   ```
+| Layer | Files | What it catches |
+|---|---|---|
+| **Rule tests** | `tests/test_rules_*.py` | Each rule against inline sources marked `# E: RULE`, with real mypy types for typed rules. |
+| **Edge and shell paths** | `test_edges.py`, `test_shell_paths.py`, `test_cli.py` | Every error path: bad config, unreadable files, broken baselines, git missing, no mypy, Ctrl-C. Fakes are used only at real boundaries. |
+| **Property tests** | `test_laws.py` | Laws that hold for any input. For example: purity inference agrees with a plain reachability oracle on random call graphs, in any node order. |
+| **Fuzzing** | `test_fuzz.py`, `strategies.py` | Random programs built as syntax trees (functions, classes, match, try, imports, suppressions) through every rule in every zone, and through the type tier. |
+| **Crash corpus** | `test_crashes.py`, `tests/corpus/` | Files using as many constructs as possible, through every tier, zone, and output format; plus the whole standard library through the syntax tier. |
 
-2. **Message snapshots.** The full text of every message is snapshot-tested.
-3. **Property tests.** `is_deeply_immutable` and purity propagation are tested with Hypothesis.
-4. **Self-hosting.** CI runs `strictpy` on itself.
-5. **Corpus gate.** Every rule runs against a fixed set of real open-source projects with zones configured. Every hit is reviewed. A rule ships only when its false positives are near zero.
+**Every crash becomes a corpus entry.** The recursive-alias crash found on a real project is in `tests/corpus/kitchen_sink.py`; against the code before the fix, the corpus fails with the same `RecursionError`. The corpus test also asserts that the type tier really ran, because a blocking mypy error makes the backend return no facts.
+
+**Rules can't hide dead guards.** Rules are registered through typed adapters (`on`, `on_typed`, `on_graph`) that hand each check its exact node type and, for typed rules, the `SemanticView`. The adapters hold the only guards, and they have their own tests.
+
+**Self-hosting.** `make check` runs strictpy on its own source, so strictpy keeps to its own rules.
 
 ---
 

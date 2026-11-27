@@ -101,7 +101,7 @@ source = ["src/strictpy"]
 patch = ["subprocess"]
 
 [tool.coverage.report]
-fail_under = 94  # ratchet: raise as gaps close, ending at 100
+fail_under = 100
 show_missing = true
 skip_covered = true
 exclude_also = [
@@ -109,11 +109,19 @@ exclude_also = [
     "case _:\\n\\s+assert_never\\(",
     "if __name__ == .__main__.:",
 ]
+# A `case` that never matches shows up as missing lines in its body. What is left is
+# falling off the end of an exhaustive `match`, which mypy rules out.
+partial_also = [
+    "^\\s*case\\b",
+    # Tests run on the newest Python only.
+    "sys\\.version_info",
+]
 
 [dependency-groups]
 dev = [
     "hypothesis>=6.170.17",
     "mypy>=2.4.1",
+    "pydantic>=2.14.4",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-xdist>=3.8.0",

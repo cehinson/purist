@@ -139,7 +139,7 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
                     calls.append(site)
             case _:
                 pass
-        mutation = parameter_mutation(node, owned, ctx) if owned else None
+        mutation = parameter_mutation(node, owned, ctx, view) if owned else None
         if mutation is not None:
             effects.append(Effect(f"{mutation}, mutating a parameter", ctx.span(node)))
     return FunctionNode(fullname, ctx.span(func), tuple(effects), tuple(calls))
