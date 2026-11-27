@@ -9,6 +9,7 @@ from typing import final
 from strictpy.config.model import Config, Zone
 from strictpy.model.diagnostics import Diagnostic, Span
 from strictpy.model.rules import RuleMeta
+from strictpy.syntax.index import EMPTY_INDEX, ProjectIndex
 
 type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 type ScopeNode = ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef
@@ -29,6 +30,7 @@ class FileContext:
     parents: Mapping[ast.AST, ast.AST]
     imports: Mapping[str, str]
     bound_names: frozenset[str]
+    index: ProjectIndex = EMPTY_INDEX
 
     def parent(self, node: ast.AST) -> ast.AST | None:
         """The node's parent, or None for the module."""
@@ -128,6 +130,7 @@ def build_context(  # noqa: PLR0913
     config: Config,
     zone: Zone,
     is_core_test: bool,
+    index: ProjectIndex = EMPTY_INDEX,
 ) -> FileContext:
     """Precompute parents, imports, and bound names for one file."""
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
@@ -154,6 +157,7 @@ def build_context(  # noqa: PLR0913
         parents=partial.parents,
         imports=MappingProxyType(dict(_import_bindings(partial))),
         bound_names=_bound_names(tree),
+        index=index,
     )
 
 

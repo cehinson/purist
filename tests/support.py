@@ -9,6 +9,7 @@ from strictpy.config.model import Config, Zone, zone_of
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.syntax.context import FileContext, build_context
 from strictpy.syntax.engine import SyntaxRule, run_syntax_rules
+from strictpy.syntax.index import EMPTY_INDEX, ProjectIndex
 
 MARK = re.compile(r"#\s*E:\s*([A-Z0-9, ]+)")
 
@@ -35,6 +36,7 @@ def make_context(
     is_package: bool = False,
     is_core_test: bool = False,
     config: Config = DEFAULT_CONFIG,
+    index: ProjectIndex = EMPTY_INDEX,
 ) -> FileContext:
     module_name = MODULE_FOR_ZONE[zone] if module is None else module
     actual_zone = zone_of(module_name, config)
@@ -46,6 +48,7 @@ def make_context(
         config=config,
         zone=actual_zone,
         is_core_test=is_core_test,
+        index=index,
     )
 
 

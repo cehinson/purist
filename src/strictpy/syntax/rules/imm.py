@@ -6,9 +6,10 @@ from typing import Final
 from strictpy.config.model import ALL_ZONES, Zone
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
-from strictpy.syntax.classes import Kind, classify, local_exception_names, record_decorator
+from strictpy.syntax.classes import classify, local_exception_names, record_decorator
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.engine import SyntaxRule
+from strictpy.syntax.index import Kind
 from strictpy.syntax.patterns import is_fresh_mutable
 
 CONSTRUCTION_METHODS: Final = frozenset(
