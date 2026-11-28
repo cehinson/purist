@@ -161,6 +161,24 @@ class FrameworkGlobalsTest(RuleTestCase):
     def test_shell_may_declare_framework_objects_at_module_level(self) -> None:
         self.assert_typed_marks(self.SOURCE, zone=Zone.SHELL, config=FRAMEWORK_CONFIG)
 
+    def test_shell_may_declare_a_command_line_parser_but_not_parse(self) -> None:
+        self.assert_typed_marks(
+            """
+            import argparse
+            from typing import Final
+
+            parser: Final = argparse.ArgumentParser(prog="tool")
+            parser.add_argument("--verbose", action="store_true")
+            network: Final = parser.add_argument_group("network")
+            network.add_argument("--timeout", type=float)
+            commands: Final = parser.add_subparsers(dest="command")
+            serve: Final = commands.add_parser("serve")
+            serve.add_argument("--port", type=int)
+            args: Final = parser.parse_args()  # E: MOD001, MOD003
+            """,
+            zone=Zone.SHELL,
+        )
+
     def test_core_may_not(self) -> None:
         found = run_typed(self.SOURCE, self.rules, zone=Zone.CORE, config=FRAMEWORK_CONFIG)
         messages = {d.what for d in found if d.rule_id == "MOD001"}
