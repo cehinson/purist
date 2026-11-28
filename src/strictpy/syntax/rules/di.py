@@ -3,7 +3,7 @@
 import ast
 from typing import Final
 
-from strictpy.config.model import ALL_ZONES, NOT_ROOT, PURE_ZONES, Zone, zone_of
+from strictpy.config.model import ALL_ZONES, NOT_ROOT, PURE_ZONES, ProjectKind, Zone, zone_of
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import (
@@ -137,7 +137,15 @@ def _built_from_scoped_resource(node: ast.Call, ctx: FileContext) -> bool:
     return any(isinstance(a, ast.Name) and a.id in opened for a in arguments)
 
 
+LIBRARY_HINT: Final = (
+    " This project has no `composition_root`: if it is a library, whose users build its "
+    'objects, set `kind = "library"`.'
+)
+
+
 def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    if ctx.config.kind is ProjectKind.LIBRARY and ctx.zone not in PURE_ZONES:
+        return ()  # a library's users are its composition root
     judge = view.judge
     callee = view.type_of(node.func)
     if not isinstance(callee, TypeObjT):
@@ -155,7 +163,8 @@ def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) ->
     io = judge.io_reason(callee.fullname)
     if io is not None:
         message += f"; it does I/O: {io}"
-    return (ctx.diagnostic(DI001, node, message),)
+    fix = None if ctx.config.composition_root else DI001.fix + LIBRARY_HINT
+    return (ctx.diagnostic(DI001, node, message, fix=fix),)
 
 
 def _check_dependencies(node: ast.ClassDef, ctx: FileContext, view: SemanticView) -> Diagnostics:

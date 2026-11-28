@@ -771,6 +771,8 @@ v0.1 is useful on its own and comes first. It catches the patterns that cause th
 | Failure results | **Domain unions**, no shipped `Result` type. | `Rejected(reason)` reads better than `Err(...)` and keeps errors typed and specific. |
 | Validation in `__post_init__` | **May raise `ValueError`.** | It protects class invariants. Parsing untrusted input returns a union and lives at the edge. |
 | Value vs service | **Structural.** No `@service` marker. | One less thing to forget. The definition in 3.3 is unambiguous. |
+| Libraries | **`kind = "library"`**, a preset: DI001 only in core and kernel, `raise_policy = "preconditions"`. | A library's users are its composition root. Python libraries reject bad arguments with `ValueError`; custom exceptions remain domain failures. Each setting can still be set on its own, as with mypy's `strict`. |
+| Built-in argument errors in core (ERR002) | **Reported by default** (`raise_policy = "values"`). | Only then does a core function's type show every way it can fail. A validated type is the strict alternative; `"preconditions"` is the Python-idiomatic one. |
 | Protocols in core | **Allowed as value protocols.** Core parameters can't use Protocols defined in the shell (DI003). | Structural typing of values is useful. Services in core are not. |
 | Kernel return values | Must not be a parameter or reachable from one (EFF006). Checked by syntax. | Simple, precise, and it covers the real danger: aliasing caller data. |
 | Unknown third-party types | **Mutable** unless in `immutable_types`. | Sound default, cheap to override. |

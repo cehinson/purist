@@ -5,11 +5,12 @@ Shell: reads files and parses untyped TOML into the frozen `Config`.
 
 import tomllib
 from collections.abc import Mapping
+from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
-from strictpy.config.model import Config, ConfigError, ConfigResult
+from strictpy.config.model import Config, ConfigError, ConfigResult, ProjectKind, RaisePolicy
 
 _LIST_KEYS: Final = frozenset(
     {
@@ -26,11 +27,13 @@ _LIST_KEYS: Final = frozenset(
         "source_roots",
         "exclude",
         "disable",
+        "allowed_raises",
     }
 )
 _STRING_KEYS: Final = frozenset({"baseline"})
 _INTEGER_KEYS: Final = frozenset({"suppression_budget"})
-_KNOWN_KEYS: Final = _LIST_KEYS | _STRING_KEYS | _INTEGER_KEYS
+_CHOICE_KEYS: Final = frozenset({"kind", "raise_policy"})
+_KNOWN_KEYS: Final = _LIST_KEYS | _STRING_KEYS | _INTEGER_KEYS | _CHOICE_KEYS
 
 
 def find_pyproject(start: Path) -> Path | None:
@@ -71,6 +74,13 @@ def parse_config(raw: Mapping[str, object]) -> ConfigResult:
     budget = _count(raw, "suppression_budget")
     if isinstance(budget, ConfigError):
         return budget
+    kind = _choice(raw, "kind", ProjectKind, ProjectKind.APPLICATION)
+    if isinstance(kind, ConfigError):
+        return kind
+    preset = RaisePolicy.PRECONDITIONS if kind is ProjectKind.LIBRARY else RaisePolicy.VALUES
+    policy = _choice(raw, "raise_policy", RaisePolicy, preset)
+    if isinstance(policy, ConfigError):
+        return policy
     return Config(
         core=lists["core"],
         kernel=lists["kernel"],
@@ -87,7 +97,26 @@ def parse_config(raw: Mapping[str, object]) -> ConfigResult:
         baseline=baseline,
         suppression_budget=budget,
         disable=frozenset(lists["disable"]),
+        kind=kind,
+        raise_policy=policy,
+        allowed_raises=frozenset(
+            name if "." in name else f"builtins.{name}" for name in lists["allowed_raises"]
+        ),
     )
+
+
+def _choice[E: Enum](
+    raw: Mapping[str, object], key: str, choices: type[E], default: E
+) -> E | ConfigError:
+    """One of an enum's values, given by its string; `default` when absent."""
+    value = raw.get(key)
+    if value is None:
+        return default
+    for choice in choices:
+        if choice.value == value:
+            return choice
+    shown = " or ".join(f'"{choice.value}"' for choice in choices)
+    return ConfigError(f"`{key}` must be {shown}")
 
 
 _LIST_DEFAULTS: Final = MappingProxyType({"tests": ("tests",), "source_roots": ("src", ".")})

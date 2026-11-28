@@ -1,7 +1,7 @@
 import unittest
 from typing import Final
 
-from strictpy.config.model import Zone
+from strictpy.config.model import Config, RaisePolicy, Zone
 from strictpy.syntax.rules import err
 from tests.support import RuleTestCase
 
@@ -111,6 +111,41 @@ class Err002Test(RuleTestCase):
                 except KeyError:
                     raise
             """,
+        )
+
+    def test_err002_precondition_policy_allows_builtin_argument_errors(self) -> None:
+        body = """
+            def factorial(n):
+                if n < 0:
+                    raise ValueError("negative")  # {argument}
+                if not isinstance(n, int):
+                    raise TypeError("not an int")  # {argument}
+                if n > 1000:
+                    raise OverflowError()  # E: ERR002
+                raise InsufficientFunds()  # E: ERR002
+            """
+        self.assert_marks(body.format(argument="E: ERR002"))
+        lenient = Config(core=("app.domain",), raise_policy=RaisePolicy.PRECONDITIONS)
+        self.assert_marks(body.format(argument="allowed"), config=lenient)
+
+    def test_err002_allowed_raises_names_extra_exceptions(self) -> None:
+        self.assert_marks(
+            """
+            import errors
+
+            def find(key):
+                raise LookupError(key)
+
+            def parse(text):
+                raise errors.InvalidArgument(text)
+
+            def other(text):
+                raise errors.Other(text)  # E: ERR002
+            """,
+            config=Config(
+                core=("app.domain",),
+                allowed_raises=frozenset({"builtins.LookupError", "errors.InvalidArgument"}),
+            ),
         )
 
     def test_err002_pydantic_validators_may_raise_value_error(self) -> None:

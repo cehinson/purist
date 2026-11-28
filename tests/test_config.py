@@ -2,7 +2,14 @@ import unittest
 from typing import Final
 
 from strictpy.config.load import parse_config
-from strictpy.config.model import Config, ConfigError, Zone, zone_of
+from strictpy.config.model import (
+    Config,
+    ConfigError,
+    ProjectKind,
+    RaisePolicy,
+    Zone,
+    zone_of,
+)
 
 
 class ZoneOfTest(unittest.TestCase):
@@ -54,6 +61,29 @@ class ParseConfigTest(unittest.TestCase):
                 disable=frozenset({"MOD002"}),
             ),
         )
+
+    def test_library_kind_presets_the_raise_policy(self) -> None:
+        library = parse_config({"kind": "library"})
+        self.assertEqual(
+            library,
+            Config(kind=ProjectKind.LIBRARY, raise_policy=RaisePolicy.PRECONDITIONS),
+        )
+        strict = parse_config({"kind": "library", "raise_policy": "values"})
+        self.assertEqual(strict, Config(kind=ProjectKind.LIBRARY, raise_policy=RaisePolicy.VALUES))
+        app = parse_config({"raise_policy": "preconditions"})
+        self.assertEqual(app, Config(raise_policy=RaisePolicy.PRECONDITIONS))
+
+    def test_allowed_raises_bare_names_are_builtins(self) -> None:
+        result = parse_config({"allowed_raises": ["LookupError", "mylib.errors.Invalid"]})
+        expected = frozenset({"builtins.LookupError", "mylib.errors.Invalid"})
+        self.assertEqual(result, Config(allowed_raises=expected))
+
+    def test_unknown_choice_is_an_error(self) -> None:
+        self.assertEqual(
+            parse_config({"kind": "app"}),
+            ConfigError('`kind` must be "application" or "library"'),
+        )
+        self.assertIsInstance(parse_config({"raise_policy": "lenient"}), ConfigError)
 
     def test_unknown_key_is_an_error(self) -> None:
         self.assertIsInstance(parse_config({"cores": ["x"]}), ConfigError)
