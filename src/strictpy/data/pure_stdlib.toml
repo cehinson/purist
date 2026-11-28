@@ -16,7 +16,7 @@ pure = [
     "builtins.issubclass", "builtins.iter", "builtins.len", "builtins.map", "builtins.max",
     "builtins.min", "builtins.next", "builtins.oct", "builtins.ord", "builtins.pow",
     "builtins.repr", "builtins.reversed", "builtins.round", "builtins.sorted",
-    "builtins.sum", "builtins.vars", "builtins.zip", "builtins.super",
+    "builtins.sum", "builtins.vars", "builtins.zip", "builtins.super", "builtins.locals",
 
     # Builtin value types: constructors and methods
     "builtins.bool.*", "builtins.bytes.*", "builtins.complex.*", "builtins.float.*",
@@ -41,6 +41,8 @@ pure = [
     "contextlib.suppress", "contextlib.contextmanager", "contextlib.nullcontext",
     "datetime.date.*", "datetime.datetime.*", "datetime.time.*", "datetime.timedelta.*",
     "datetime.timezone.*",
+    # In-memory buffers: like a local list, building and filling one is pure
+    "io.StringIO.*", "io.BytesIO.*", "_io.StringIO.*", "_io.BytesIO.*",
     "json.dumps", "json.loads",
     "pathlib.PurePath.*", "pathlib.PurePosixPath.*", "pathlib.PureWindowsPath.*",
     "pathlib.Path", "pathlib.Path.__init__", "pathlib.Path.__new__",
