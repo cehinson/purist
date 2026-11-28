@@ -128,10 +128,14 @@ def _check_raise(node: ast.Raise, ctx: FileContext) -> Diagnostics:
 
 def _check_import_fallback(node: ast.Try, ctx: FileContext) -> Diagnostics:
     imports = any(isinstance(stmt, ast.Import | ast.ImportFrom) for stmt in node.body)
-    catches = any(
-        name in IMPORT_ERRORS for handler in node.handlers for name in caught_names(handler, ctx)
+    # A handler that ends by raising (`raise ImportError("pip install x") from e`) only
+    # improves the error; it is not a fallback.
+    falls_back = any(
+        name in IMPORT_ERRORS and not isinstance(handler.body[-1], ast.Raise)
+        for handler in node.handlers
+        for name in caught_names(handler, ctx)
     )
-    if not (imports and catches):
+    if not (imports and falls_back):
         return ()
     return (ctx.diagnostic(ERR003, node, "import wrapped in `except ImportError`"),)
 

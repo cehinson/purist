@@ -471,6 +471,7 @@ def withdraw(acct: Account, amt: Money) -> Withdrawn | Insufficient:
 ### ERR003 — No import fallbacks
 **Zones:** all but root · **Level:** S
 **Why:** A silent fallback means the program behaves differently depending on what is installed.
+**Not reported:** a handler that ends by raising, such as `raise ImportError("install the yaml extra") from e`. It only improves the error message.
 
 ```python
 try:
