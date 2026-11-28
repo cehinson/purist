@@ -21,6 +21,12 @@ class PostgresOrderRepo:
     def get(self, order_id: int) -> int:
         return order_id
 
+    def __enter__(self) -> "PostgresOrderRepo":
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.connection.close()
+
 class Clock(ABC):
     @abstractmethod
     def now(self) -> float: ...
@@ -55,6 +61,10 @@ class OrderService:
     def __init__(self, repo: OrderRepo) -> None:
         self.repo = repo
         self.clock = SystemClock()  # E: DI001
+
+def report(connection: sqlite3.Connection) -> int:
+    with PostgresOrderRepo(connection) as repo:
+        return repo.get(1)
 
 def handler(connection: sqlite3.Connection) -> OrderService:
     order = Order(total=1)
