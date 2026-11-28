@@ -241,8 +241,14 @@ def total(items: Sequence[Item]) -> Money: ...   # ✅
 ```
 
 ### IMM006 — Class attributes are immutable and `Final`
-**Zones:** all · **Level:** S (literals) and T (checked types; `Final` on service classes)
+**Zones:** all · **Level:** S (literals) and T (checked types; `Final` on plain classes)
 **Why:** A mutable class attribute is shared state across all instances.
+**Field declarations are not state:** these are skipped:
+- descriptors (types with `__get__`/`__set__`, such as ORM columns);
+- calls to field factories (`dataclasses.field`, `attr.ib`, `attrs.field`, `pydantic.Field`, `sqlmodel.Field`, `sqlalchemy.Column`, `mapped_column`, `relationship`, …);
+- ctypes `_fields_`/`_anonymous_` in a `ctypes.Structure` or `Union`.
+
+In a class whose base couldn't be resolved, such as a form or model from a library that isn't installed, attributes are not asked to be `Final`.
 
 ```python
 class Registry:

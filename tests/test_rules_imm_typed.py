@@ -126,6 +126,27 @@ class Imm006TypedTest(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_imm006_field_declarations_not_reported(self) -> None:
+        self.assert_typed_marks(
+            """
+            import dataclasses
+            from not_installed import Form, TextField  # type: ignore[import-not-found]
+
+            class Price:
+                def __get__(self, obj: object, owner: type) -> int:
+                    return 1
+
+            class LoginForm(Form):
+                username = TextField("Username")
+
+            class Product:
+                price = Price()
+                tags: list[str] = dataclasses.field(default_factory=list)
+                limit = 3  # E: IMM006
+            """,
+            zone=Zone.SHELL,
+        )
+
     def test_imm006_overridden_attribute_is_not_asked_to_be_final(self) -> None:
         # mypy rejects `Final` on either side of an override.
         self.assert_typed_marks(
