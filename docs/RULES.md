@@ -338,7 +338,7 @@ app = build_app(settings)
 **Zones:** all but root, not in tests · **Level:** T
 **Why:** A class that builds its own dependencies cannot be configured or tested without patching.
 **Service:** a first-party plain class (not a value, record, model, Protocol, NewType, or TypedDict) that has collaborators. That means it implements a first-party interface (subclasses a Protocol or an abstract class), or it holds a resource (a connection, a client, a file), an interface, or another service, in any attribute. Plain classes that only hold data, such as a tree `Node`, a `Table` of rows or a mutable entity, are not services, so they can be built anywhere. Classes with a base that couldn't be resolved, for example from a library that isn't installed, are never services. A module's own private classes (`_Helper`) are implementation details and may be built inside that module.
-**Scoped services (unit of work):** a service built from a resource the same function opens with `with`/`async with` is allowed. The resource (a transaction, a request) doesn't exist when the root runs, so the root can't build it.
+**Scoped services (unit of work):** a service built as a `with` item (`with Client(...) as client:`) is owned by that block and allowed. So is a service built from a resource the same function opens with `with`/`async with`. The resource (a transaction, a request) doesn't exist when the root runs, so the root can't build it.
 
 ```python
 class OrderService:
