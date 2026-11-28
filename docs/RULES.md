@@ -278,7 +278,7 @@ def rename(self, name: str) -> None:
 **Why:** A mutable module-level value is a global variable.
 **Exempt:** imports, functions, classes, type aliases, `TypeVar`/`ParamSpec`/`NewType`, and `__all__`.
 **Typed part:** uses the checked type of each assigned value, so values built by calls (`SETTINGS: Final = load()`) are caught too. A wider annotation doesn't count: `labels: str | Sequence[str] | None = None` holds `None`.
-**Framework globals (shell and root only):** objects a framework expects at module level may be kept there: FastAPI/Starlette apps and routers, Flask apps and blueprints, Typer and Click commands, Celery apps, SQLAlchemy `MetaData` and tables, `logging.Logger`, and `ContextVar`. Add your own with `framework_globals = ["myframework.Registry"]` (subclasses are covered). Core and kernel get no exemption.
+**Framework globals (shell and root only):** objects a framework expects at module level may be kept there: FastAPI/Starlette apps and routers, Flask apps and blueprints, Typer and Click commands, Celery apps, SQLAlchemy `MetaData` and tables, `logging.Logger`, `ContextVar`, and `argparse` parsers with their argument groups and sub-parsers. Declaring a parser does no I/O; `args = parser.parse_args()` at module level reads `sys.argv` and is still reported (MOD003). Add your own with `framework_globals = ["myframework.Registry"]` (subclasses are covered). Core and kernel get no exemption.
 
 ```python
 RETRY_CODES = [500, 502, 503]                    # ❌

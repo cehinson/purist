@@ -110,9 +110,17 @@ WITH_DOES_NOT_CLOSE: Final = frozenset({"sqlite3.Connection"})
 DESCRIPTOR_METHODS: Final = frozenset({"__get__", "__set__"})
 
 STDLIB_FRAMEWORK_GLOBALS: Final = frozenset(
-    {"logging.Logger", "contextvars.ContextVar", "_contextvars.ContextVar"}
+    {
+        "_contextvars.ContextVar",
+        "argparse._ActionsContainer",
+        "argparse._SubParsersAction",
+        "contextvars.ContextVar",
+        "logging.Logger",
+    }
 )
-"""Mutable stdlib objects that belong at module level: loggers and context variables."""
+"""Mutable stdlib objects that belong at module level: loggers, context variables, and
+command-line parsers with their argument groups. Declaring a parser does no I/O; parsing
+(`args = parser.parse_args()`) does, and is still reported."""
 
 
 @final
