@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, final
 
+from strictpy.config.model import is_within
 from strictpy.semantic.facts import (
     AnyT,
     CallableT,
@@ -22,6 +23,7 @@ from strictpy.semantic.facts import (
     UnionT,
     UnknownT,
 )
+from strictpy.semantic.modules import EFFECT_MODULES
 
 IMMUTABLE_SCALARS: Final = frozenset(
     {
@@ -232,11 +234,15 @@ class TypeJudge:
     def is_service(self, name: str) -> bool:
         """A first-party class with collaborators, as opposed to data with methods.
 
-        A plain class (see `ClassFacts.is_plain`) is a service if it implements a
-        first-party interface (an abstract class or Protocol), or holds a resource, an
-        interface, or another service. A tree `Node`, a `Table` of rows, or a mutable
-        entity is data, so building one anywhere is fine. Classes whose bases strictpy can't
-        resolve are never services: what they hold is unknown.
+        A plain class (see `ClassFacts.is_plain`) is a service if it:
+        - implements a first-party interface (an abstract class or Protocol);
+        - holds a resource, an interface, another service, or a third-party object such as
+          a database engine or SDK client; or
+        - has no state but public methods (`SystemClock.now()`): behavior only.
+
+        A tree `Node`, a `Table` of rows, or a mutable entity is data, so building one
+        anywhere is fine. Classes whose bases strictpy can't resolve are never services:
+        what they hold is unknown.
         """
         return self._is_service(name, frozenset())
 
@@ -297,13 +303,12 @@ class TypeJudge:
         lineage = tuple(f for a in facts.ancestors if (f := self.classes.get(a)) is not None)
         if self.is_interface(name) or any(self.is_interface(a) for a in facts.ancestors[1:]):
             return True
+        own = tuple(f for f in lineage if self._is_first_party(f))
+        if not any(f.has_state for f in own):
+            # Behavior without state (`SystemClock.now()`); a sentinel has no public methods.
+            return any(not method.startswith("_") for method in facts.methods)
         inner = seen | {name}
-        return any(
-            self._holds_collaborator(t, inner)
-            for f in lineage
-            if self._is_first_party(f)
-            for t in f.attribute_types
-        )
+        return any(self._holds_collaborator(t, inner) for f in own for t in f.attribute_types)
 
     def _holds_collaborator(self, t: TypeRef, seen: frozenset[str]) -> bool:
         match t:
@@ -311,7 +316,10 @@ class TypeJudge:
                 if self.is_mutable_container(t):
                     return False
                 return (
-                    self.is_resource(t) or self.is_interface(name) or self._is_service(name, seen)
+                    self.is_resource(t)
+                    or self.is_interface(name)
+                    or self._is_service(name, seen)
+                    or self._is_library_object(name)
                 )
             case UnionT(members=members):
                 return any(self._holds_collaborator(member, seen) for member in members)
@@ -326,6 +334,28 @@ class TypeJudge:
                 | UnknownT()
             ):
                 return False
+
+    def _is_library_object(self, name: str) -> bool:
+        """An object with behavior from outside the project.
+
+        Third-party: an engine, a session factory, an SDK client. Standard library: only
+        classes from effect modules (`asyncio.Event`, `random.Random`, `threading.Lock`);
+        other stdlib classes such as `CookieJar` and `StringIO` are data.
+        """
+        facts = self.classes.get(name)
+        if (
+            facts is None
+            or not facts.is_plain
+            or self._is_first_party(facts)
+            or self._declared_immutable(name)
+        ):
+            return False
+        if not facts.is_stdlib:
+            return True
+        skipped = self.not_resources | STDLIB_NOT_RESOURCES
+        return not any(a in skipped for a in facts.ancestors) and any(
+            is_within(facts.module, module) for module in EFFECT_MODULES
+        )
 
     def is_mutable_container(self, t: TypeRef) -> bool:
         """A builtin or stdlib container that can be changed in place, or a `TypedDict`."""

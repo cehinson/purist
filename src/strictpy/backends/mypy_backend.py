@@ -9,6 +9,7 @@ come from `get_subexpressions`, and definitions from a small walk over statement
 
 import dataclasses
 import re
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from types import MappingProxyType
@@ -333,6 +334,11 @@ class _Lowering:
             is_typed_dict=info.typeddict_type is not None,
             attribute_types=tuple(self.type(var_type) for _, _, var_type in variables),
             has_unknown_base=info.fallback_to_any,
+            has_state=any(
+                isinstance(symbol.node, Var) and "-" not in key and not _is_dunder(key)
+                for key, symbol in info.names.items()
+            ),
+            is_stdlib=info.module_name.split(".", maxsplit=1)[0] in sys.stdlib_module_names,
             methods=frozenset(
                 key
                 for base in info.mro
@@ -395,6 +401,10 @@ def _model_config_ref(info: TypeInfo) -> str | None:
     return None
 
 
+def _is_dunder(name: str) -> bool:
+    return name.startswith("__") and name.endswith("__")
+
+
 def _own_variables(info: TypeInfo) -> tuple[tuple[str, Var, Type], ...]:
     """Typed variables a class defines itself, without dunders or mypy's internal names."""
     found: list[tuple[str, Var, Type]] = []
@@ -402,7 +412,7 @@ def _own_variables(info: TypeInfo) -> tuple[tuple[str, Var, Type], ...]:
         node = symbol.node
         if not isinstance(node, Var) or node.type is None or "-" in key:
             continue
-        if key.startswith("__") and key.endswith("__"):
+        if _is_dunder(key):
             continue
         found.append((key, node, node.type))
     return tuple(found)

@@ -5,62 +5,9 @@ from typing import Final
 
 from strictpy.config.model import NOT_ROOT, PURE_ZONES, Zone, is_within, zone_of
 from strictpy.model.rules import Level, RuleMeta
+from strictpy.semantic.modules import EFFECT_MODULES
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.engine import Diagnostics, on
-
-EFFECT_MODULES: Final = frozenset(
-    {
-        "aiohttp",
-        "asyncio",
-        "atexit",
-        "boto3",
-        "concurrent",
-        "ctypes",
-        "dotenv",
-        "fileinput",
-        "ftplib",
-        "getpass",
-        "glob",
-        "http.client",
-        "http.server",
-        "httpx",
-        "imaplib",
-        "io",
-        "locale",
-        "logging",
-        "mmap",
-        "multiprocessing",
-        "os",
-        "platform",
-        "poplib",
-        "psycopg",
-        "psycopg2",
-        "pymysql",
-        "random",
-        "redis",
-        "requests",
-        "sched",
-        "secrets",
-        "select",
-        "selectors",
-        "shutil",
-        "signal",
-        "smtplib",
-        "socket",
-        "socketserver",
-        "sqlalchemy",
-        "sqlite3",
-        "ssl",
-        "subprocess",
-        "sys",
-        "tempfile",
-        "threading",
-        "time",
-        "urllib.request",
-        "urllib3",
-        "webbrowser",
-    }
-)
 
 LAY001: Final = RuleMeta(
     id="LAY001",
