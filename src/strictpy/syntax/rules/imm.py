@@ -217,7 +217,7 @@ def _check_typed_class_attributes(
                 what = f"class attribute `{node.name}.{name}` has mutable type `{shown}`"
                 found.append(ctx.diagnostic(IMM006_TYPED, stmt, with_reason(what, reason)))
             elif (
-                facts.is_service
+                facts.is_plain
                 and not attribute.is_final
                 and not _overridden(facts, name, view.judge.classes)
             ):

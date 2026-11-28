@@ -6,6 +6,8 @@ from strictpy.syntax.rules import di
 from tests.support import RuleTestCase
 
 SERVICES: Final = """
+import sqlite3
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -13,20 +15,32 @@ class OrderRepo(Protocol):
     def get(self, order_id: int) -> int: ...
 
 class PostgresOrderRepo:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.connection = connection
+
     def get(self, order_id: int) -> int:
         return order_id
 
-class Clock:
+class Clock(ABC):
+    @abstractmethod
+    def now(self) -> float: ...
+
+class SystemClock(Clock):
     def now(self) -> float:
         return 0.0
+
+class Node:
+    def __init__(self, value: int, after: "Node | None" = None) -> None:
+        self.value = value
+        self.after = after
 
 @dataclass(frozen=True)
 class Order:
     total: int
 
 class _Accumulator:
-    def __init__(self) -> None:
-        self.total = 0
+    def __init__(self, repo: OrderRepo) -> None:
+        self.repo = repo
 """
 
 
@@ -40,18 +54,53 @@ class Di001Test(RuleTestCase):
 class OrderService:
     def __init__(self, repo: OrderRepo) -> None:
         self.repo = repo
-        self.clock = Clock()  # E: DI001
+        self.clock = SystemClock()  # E: DI001
 
-def handler() -> OrderService:
+def handler(connection: sqlite3.Connection) -> OrderService:
     order = Order(total=1)
-    helper = _Accumulator()
-    return OrderService(PostgresOrderRepo())  # E: DI001, DI001
+    helper = _Accumulator(PostgresOrderRepo(connection))  # E: DI001
+    return OrderService(PostgresOrderRepo(connection))  # E: DI001, DI001
+""",
+            zone=Zone.SHELL,
+        )
+
+    def test_di001_data_classes_with_methods_not_reported(self) -> None:
+        self.assert_typed_marks(
+            SERVICES
+            + """
+class Table:
+    def __init__(self) -> None:
+        self.rows: list[Node] = []
+
+    def add(self, node: Node) -> None:
+        self.rows.append(node)
+
+def build() -> Table:
+    table = Table()
+    table.add(Node(1, Node(2)))
+    return table
+""",
+            zone=Zone.SHELL,
+        )
+
+    def test_di001_class_with_unresolved_base_not_reported(self) -> None:
+        self.assert_typed_marks(
+            SERVICES
+            + """
+from not_installed import Form  # type: ignore[import-not-found]
+
+class LoginForm(Form):
+    def __init__(self, repo: OrderRepo) -> None:
+        self.repo = repo
+
+def login(repo: OrderRepo) -> LoginForm:
+    return LoginForm(repo)
 """,
             zone=Zone.SHELL,
         )
 
     def test_di001_root_and_tests_may_build_services(self) -> None:
-        source = SERVICES + "\nrepo = PostgresOrderRepo()\n"
+        source = SERVICES + "\nclock = SystemClock()\n"
         self.assert_typed_marks(source, zone=Zone.ROOT)
         self.assert_typed_marks(source, zone=Zone.SHELL, is_test=True)
 
@@ -68,10 +117,23 @@ class OrderService:
         self,
         repo: PostgresOrderRepo,  # E: DI002
         fallback: OrderRepo,
-        clock: Clock | None,  # E: DI002
+        clock: Clock,
+        system: SystemClock | None,  # E: DI002
+        head: Node,
         limit: int,
     ) -> None:
         self.repo = repo
+
+class Checkout:
+    def __init__(self, orders: OrderService) -> None:  # E: DI002
+        self.orders = orders
+
+class LegacyClock(Clock):
+    def __init__(self, repo):
+        self.repo = repo
+
+    def now(self) -> float:
+        return 0.0
 """,
             zone=Zone.SHELL,
         )
@@ -85,7 +147,7 @@ class Di003Test(RuleTestCase):
         self.assert_typed_marks(
             SERVICES
             + """
-def checkout(order: Order, clock: Clock, now: float) -> int:  # E: DI003
+def checkout(order: Order, clock: Clock, now: float, head: Node) -> int:  # E: DI003
     return order.total
 """,
             config=config,

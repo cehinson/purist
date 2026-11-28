@@ -118,7 +118,7 @@ class MypyBackendTest(unittest.TestCase):
         self.assertTrue(classes["sample.Point"].is_named_tuple)
         self.assertEqual([f.name for f in classes["sample.Point"].fields], ["x", "y"])
         self.assertTrue(classes["sample.Repo"].is_protocol)
-        self.assertTrue(classes["sample.Service"].is_service)
+        self.assertTrue(classes["sample.Service"].is_plain)
         self.assertEqual([a.name for a in classes["sample.Service"].class_attributes], ["registry"])
 
     def test_analyze_module_variables(self) -> None:

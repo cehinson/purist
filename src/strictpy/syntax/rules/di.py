@@ -58,16 +58,21 @@ def _first_party(facts: ClassFacts, judge: TypeJudge) -> bool:
     return facts.module.split(".", maxsplit=1)[0] in judge.first_party
 
 
-def _service(t: TypeRef, judge: TypeJudge) -> ClassFacts | None:
-    """The first-party service class `t` refers to, looking inside unions."""
+def _service(t: TypeRef, judge: TypeJudge, *, concrete: bool) -> ClassFacts | None:
+    """The first-party service class `t` refers to, looking inside unions.
+
+    With `concrete`, interfaces (abstract classes) don't count.
+    """
     match t:
         case NamedT(fullname=name):
             facts = judge.classes.get(name)
-            if facts is not None and facts.is_service and _first_party(facts, judge):
-                return facts
-            return None
+            if facts is None or not judge.is_service(name):
+                return None
+            return None if concrete and judge.is_interface(name) else facts
         case UnionT(members=members):
-            found = tuple(f for f in (_service(m, judge) for m in members) if f is not None)
+            found = tuple(
+                f for f in (_service(m, judge, concrete=concrete) for m in members) if f is not None
+            )
             return found[0] if found else None
         case (
             TupleT()
@@ -138,7 +143,7 @@ def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) ->
     if not isinstance(callee, TypeObjT):
         return ()
     facts = judge.classes.get(callee.fullname)
-    if facts is None or not facts.is_service or not _first_party(facts, judge):
+    if facts is None or not judge.is_service(callee.fullname):
         return ()
     private_here = facts.module == ctx.module and callee.fullname.rsplit(".", 1)[-1].startswith("_")
     if private_here or _built_from_scoped_resource(node, ctx):
@@ -150,8 +155,7 @@ def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) ->
 def _check_dependencies(node: ast.ClassDef, ctx: FileContext, view: SemanticView) -> Diagnostics:
     judge = view.judge
     fullname = ctx.class_fullname(node)
-    owner = None if fullname is None else judge.classes.get(fullname)
-    if owner is None or not owner.is_service:
+    if fullname is None or not judge.is_service(fullname):
         return ()
     found: list[Diagnostic] = []
     for stmt in node.body:
@@ -162,7 +166,7 @@ def _check_dependencies(node: ast.ClassDef, ctx: FileContext, view: SemanticView
             continue
         args = {arg.arg: arg for arg in parameters(stmt)}
         for param in signature.params[1:]:
-            dependency = _service(param.type, judge)
+            dependency = _service(param.type, judge, concrete=True)
             if dependency is not None:
                 shown = dependency.fullname.rsplit(".", 1)[-1]
                 what = f"`{node.name}` depends on concrete service `{shown}` (`{param.name}`)"
@@ -181,7 +185,9 @@ def _check_core_params(
     found: list[Diagnostic] = []
     params = signature.params[1:] if ctx.is_method(node) else signature.params
     for param in params:
-        service = _service(param.type, judge) or _shell_protocol(param.type, judge, ctx)
+        service = _service(param.type, judge, concrete=False) or _shell_protocol(
+            param.type, judge, ctx
+        )
         if service is not None:
             shown = service.fullname.rsplit(".", 1)[-1]
             what = f"parameter `{param.name}` is the service type `{shown}`"

@@ -81,11 +81,14 @@ class ScopedServiceTest(RuleTestCase):
                 def handed_in(self, connection: Connection) -> Repo:
                     return Repo(connection)  # E: DI001
 
-            class Clock:
+            class Clock(Protocol):
+                def now(self) -> float: ...
+
+            class SystemClock(Clock):
                 def now(self) -> float:
                     return 0.0
 
-            SYSTEM_CLOCK = Clock()  # E: DI001
+            SYSTEM_CLOCK = SystemClock()  # E: DI001
             """,
             zone=Zone.SHELL,
         )
