@@ -74,8 +74,12 @@ MUTATING_METHODS: Final = frozenset(
 
 
 def caller_owned(func: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext) -> frozenset[str]:
-    """Parameters that still refer to the caller's data: never rebound, not the receiver."""
-    names = [param.arg for param in parameters(func)]
+    """Parameters that still refer to the caller's data: never rebound, not the receiver.
+
+    `**kwargs` is a new dict on every call, so it is never the caller's.
+    """
+    fresh = None if func.args.kwarg is None else func.args.kwarg.arg
+    names = [param.arg for param in parameters(func) if param.arg != fresh]
     if ctx.is_method(func) and names:
         names = names[1:]
     rebound = frozenset(

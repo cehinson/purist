@@ -126,7 +126,7 @@ def bump(counter: int) -> int:
 **Zones:** core, kernel · **Level:** T
 **Why:** Callers don't expect their data to change.
 **Includes:** attribute and item assignment or deletion, augmented assignment, and mutating methods (`append`, `extend`, `insert`, `pop`, `remove`, `clear`, `update`, `add`, `discard`, `setdefault`, `sort`, `reverse`, numpy in-place operations).
-**Notes:** A method call counts only when the receiver's checked type is a mutable container. A parameter that the function rebinds (`xs = list(xs)`) is treated as a local copy. The receiver (`self`) is not a parameter here.
+**Notes:** A method call counts only when the receiver's checked type is a mutable container. A parameter that the function rebinds (`xs = list(xs)`) is treated as a local copy. The receiver (`self`) is not a parameter here, and neither is `**kwargs`, which is a new dict on every call.
 
 ```python
 # ❌
