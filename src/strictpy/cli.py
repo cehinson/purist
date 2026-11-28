@@ -175,8 +175,9 @@ def _fixes(
     for diagnostic in shown:
         if diagnostic.autofix is not None:
             by_path.setdefault(diagnostic.span.path, []).append(diagnostic)
+    stdlib = frozenset(sys.stdlib_module_names)
     fixed = (
-        (source, fix_source(source.path, source.text, by_path[source.path]))
+        (source, fix_source(source.path, source.text, by_path[source.path], stdlib))
         for source in sources
         if source.path in by_path
     )
