@@ -1,6 +1,6 @@
 import unittest
 
-from strictpy.config.model import Zone
+from strictpy.config.model import Config, Zone
 from strictpy.syntax.engine import run_syntax_rules
 from strictpy.syntax.rules import lay
 from tests.support import RuleTestCase, make_context
@@ -67,6 +67,17 @@ class Lay003Test(RuleTestCase):
             from datetime import datetime
             import osmosis
             """,
+        )
+
+    def test_lay003_project_named_like_effect_module_not_reported(self) -> None:
+        self.assert_marks(
+            """
+            from ._exceptions import InvalidURL
+            from httpx._models import URL
+            import socket  # E: LAY003
+            """,
+            module="httpx._urlparse",
+            config=Config(core=("httpx",)),
         )
 
     def test_kernel_too(self) -> None:
