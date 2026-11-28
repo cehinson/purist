@@ -97,6 +97,21 @@ class Imm002Test(RuleTestCase):
 class Imm006Test(RuleTestCase):
     rules = imm.RULES
 
+    def test_imm006_ctypes_layout_lists_not_reported(self) -> None:
+        self.assert_marks(
+            """
+            import ctypes
+
+            class Point(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int)]
+                cache = []  # E: IMM006
+
+            class Plain:
+                _fields_ = []  # E: IMM006
+            """,
+            zone=Zone.SHELL,
+        )
+
     def test_mutable_class_attributes(self) -> None:
         self.assert_marks(
             """

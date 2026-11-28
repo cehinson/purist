@@ -21,6 +21,32 @@ CONSTRUCTION_METHODS: Final = frozenset(
     {"__init__", "__new__", "__post_init__", "__attrs_post_init__", "__setstate__"}
 )
 
+FIELD_FACTORIES: Final = frozenset(
+    {
+        "attr.attrib",
+        "attr.field",
+        "attr.ib",
+        "attrs.field",
+        "dataclasses.field",
+        "msgspec.field",
+        "pydantic.Field",
+        "pydantic.PrivateAttr",
+        "sqlalchemy.Column",
+        "sqlalchemy.orm.column_property",
+        "sqlalchemy.orm.mapped_column",
+        "sqlalchemy.orm.relationship",
+        "sqlmodel.Field",
+        "sqlmodel.Relationship",
+    }
+)
+"""Calls whose result, assigned in a class body, declares a field rather than shared state."""
+CTYPES_LAYOUTS: Final = frozenset(
+    f"ctypes.{name}"
+    for name in ("Structure", "Union", "BigEndianStructure", "LittleEndianStructure")
+)
+CTYPES_LAYOUT_ATTRIBUTES: Final = frozenset({"_fields_", "_anonymous_"})
+"""ctypes reads these lists once, when the class is created."""
+
 IMM001: Final = RuleMeta(
     id="IMM001",
     title="Core classes are values",
@@ -71,12 +97,20 @@ def _check_frozen(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
 
 
 def _check_class_attributes(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
+    ctypes_layout = any(ctx.qualified_name(base) in CTYPES_LAYOUTS for base in node.bases)
     return tuple(
         ctx.diagnostic(IMM006, stmt, f"class attribute `{node.name}.{name}` is a mutable value")
         for stmt in node.body
         for name, value in _class_assignments(stmt)
-        if not (name.startswith("__") and name.endswith("__")) and is_fresh_mutable(value, ctx)
+        if not (name.startswith("__") and name.endswith("__"))
+        and not (ctypes_layout and name in CTYPES_LAYOUT_ATTRIBUTES)
+        and is_fresh_mutable(value, ctx)
     )
+
+
+def _declares_field(value: ast.expr, ctx: FileContext) -> bool:
+    """`x = attr.ib()`, `name: str = Field(...)`, `id = Column(...)`: a field declaration."""
+    return isinstance(value, ast.Call) and ctx.qualified_name(value.func) in FIELD_FACTORIES
 
 
 def _class_assignments(stmt: ast.stmt) -> tuple[tuple[str, ast.expr], ...]:
@@ -207,9 +241,14 @@ def _check_typed_class_attributes(
     attributes = {attribute.name: attribute for attribute in facts.class_attributes}
     found: list[Diagnostic] = []
     for stmt in node.body:
-        for name, _ in _class_assignments(stmt):
+        for name, value in _class_assignments(stmt):
             attribute = attributes.get(name)
-            if attribute is None or (facts.is_model and name == "model_config"):
+            if (
+                attribute is None
+                or (facts.is_model and name == "model_config")
+                or _declares_field(value, ctx)
+                or judge.is_descriptor(attribute.type)
+            ):
                 continue
             reason = judge.mutable_reason(attribute.type)
             if reason is not None:
@@ -219,6 +258,7 @@ def _check_typed_class_attributes(
             elif (
                 facts.is_plain
                 and not attribute.is_final
+                and not judge.has_unknown_base(facts)
                 and not _overridden(facts, name, view.judge.classes)
             ):
                 what = f"class attribute `{node.name}.{name}` is not `Final`"

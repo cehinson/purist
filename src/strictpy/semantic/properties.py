@@ -105,6 +105,8 @@ STDLIB_NOT_RESOURCES: Final = frozenset(
 WITH_DOES_NOT_CLOSE: Final = frozenset({"sqlite3.Connection"})
 """`with` on these ends a transaction but leaves the resource open."""
 
+DESCRIPTOR_METHODS: Final = frozenset({"__get__", "__set__"})
+
 STDLIB_FRAMEWORK_GLOBALS: Final = frozenset(
     {"logging.Logger", "contextvars.ContextVar", "_contextvars.ContextVar"}
 )
@@ -247,6 +249,19 @@ class TypeJudge:
             and (facts.is_protocol or facts.is_abstract or facts.ancestors[1:2] == ("abc.ABC",))
         )
 
+    def is_descriptor(self, t: TypeRef) -> bool:
+        """A class-level declaration such as an ORM column: it has `__get__` or `__set__`."""
+        if not isinstance(t, NamedT):
+            return False
+        facts = self.classes.get(t.fullname)
+        return facts is not None and bool(facts.methods & DESCRIPTOR_METHODS)
+
+    def has_unknown_base(self, facts: ClassFacts) -> bool:
+        """The class or one of its bases derives from a class strictpy couldn't resolve."""
+        return any(
+            f.has_unknown_base for a in facts.ancestors if (f := self.classes.get(a)) is not None
+        )
+
     def holds_collaborator(self, t: TypeRef) -> bool:
         """A plain class or protocol (or a union with one): maybe a dependency, not data.
 
@@ -277,9 +292,9 @@ class TypeJudge:
         facts = self.classes.get(name)
         if facts is None or name in seen or not facts.is_plain or not self._is_first_party(facts):
             return False
-        lineage = tuple(f for a in facts.ancestors if (f := self.classes.get(a)) is not None)
-        if any(f.has_unknown_base for f in lineage):
+        if self.has_unknown_base(facts):
             return False
+        lineage = tuple(f for a in facts.ancestors if (f := self.classes.get(a)) is not None)
         if self.is_interface(name) or any(self.is_interface(a) for a in facts.ancestors[1:]):
             return True
         inner = seen | {name}
