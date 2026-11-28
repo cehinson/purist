@@ -5,11 +5,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final, final
 
+from strictpy.config.model import Zone
 from strictpy.model.diagnostics import Diagnostic, Span, sort_key
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.purity import PurityTable
 from strictpy.semantic.view import SemanticView
-from strictpy.syntax.context import FileContext
+from strictpy.syntax.context import FileContext, main_guard_lines
 
 type Check = Callable[[ast.AST, FileContext], tuple[Diagnostic, ...]]
 
@@ -104,16 +105,24 @@ def active_rules(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> tuple[Synta
 
 
 def run_syntax_rules(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> tuple[Diagnostic, ...]:
-    """Walk the tree once, giving each node only to the rules registered for its type."""
+    """Walk the tree once, giving each node only to the rules registered for its type.
+
+    Inside a `__main__` block only rules that also apply to the composition root report.
+    """
     active = active_rules(ctx, rules)
     node_types = frozenset(node_type for rule in active for node_type in rule.node_types)
     by_type = {
         node_type: tuple(rule for rule in active if node_type in rule.node_types)
         for node_type in node_types
     }
+    entry_point = frozenset() if ctx.zone is Zone.ROOT else main_guard_lines(ctx.tree)
     found: list[Diagnostic] = []
     for node in ast.walk(ctx.tree):
         for rule in by_type.get(type(node), ()):
-            found.extend(rule.check(node, ctx))
+            found.extend(
+                d
+                for d in rule.check(node, ctx)
+                if Zone.ROOT in rule.meta.zones or d.span.line not in entry_point
+            )
     unique = {(d.rule_id, d.span.line, d.span.col): d for d in found}
     return tuple(sorted(unique.values(), key=sort_key))

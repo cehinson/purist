@@ -2,7 +2,7 @@ import ast
 import unittest
 from typing import Final
 
-from strictpy.config.model import PURE_ZONES, Config, Zone
+from strictpy.config.model import ALL_ZONES, PURE_ZONES, Config, Zone
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.syntax.context import FileContext
@@ -54,6 +54,47 @@ class EngineTest(RuleTestCase):
                 global x
             """,
             config=Config(core=("app.domain",), disable=frozenset({"TST999"})),
+        )
+
+
+EVERYWHERE: Final = RuleMeta(
+    id="TST998", title="no global", zones=ALL_ZONES, level=Level.SYNTAX, why="why", fix="fix"
+)
+
+
+def _check_everywhere(node: ast.AST, ctx: FileContext) -> tuple[Diagnostic, ...]:
+    return (ctx.diagnostic(EVERYWHERE, node, "global"),)
+
+
+class MainGuardTest(RuleTestCase):
+    rules = (
+        GLOBAL_RULE,
+        SyntaxRule(meta=EVERYWHERE, node_types=(ast.Global,), check=_check_everywhere),
+    )
+
+    def test_main_block_only_reports_rules_for_the_root(self) -> None:
+        self.assert_marks(
+            """
+            global a  # E: TST998, TST999
+            if __name__ == "__main__":
+                global b  # E: TST998
+                if True:
+                    global c  # E: TST998
+            else:
+                global d  # E: TST998, TST999
+            global e  # E: TST998, TST999
+            """,
+            zone=Zone.CORE,
+        )
+
+    def test_nested_main_check_is_not_an_entry_point(self) -> None:
+        self.assert_marks(
+            """
+            def f():
+                if __name__ == "__main__":
+                    global x  # E: TST998, TST999
+            """,
+            zone=Zone.CORE,
         )
 
 

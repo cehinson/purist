@@ -12,7 +12,7 @@ from strictpy.semantic.properties import with_reason
 from strictpy.semantic.purity import Impure, PurityTable
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.callgraph import call_site
-from strictpy.syntax.context import FileContext
+from strictpy.syntax.context import FileContext, is_main_guard
 from strictpy.syntax.effects import EFFECTFUL_CALLS
 from strictpy.syntax.engine import Diagnostics, on, on_graph, on_typed
 from strictpy.syntax.patterns import is_fresh_mutable
@@ -183,8 +183,8 @@ def module_statements(tree: ast.Module) -> tuple[ast.stmt, ...]:
 
 def _flatten(stmt: ast.stmt) -> tuple[ast.stmt, ...]:
     match stmt:
-        case ast.If(test=test) if _is_main_guard(test) or _is_type_checking(test):
-            return ()
+        case ast.If(test=test, orelse=orelse) if is_main_guard(test) or _is_type_checking(test):
+            return tuple(inner for part in orelse for inner in _flatten(part))
         case ast.If(body=body, orelse=orelse):
             return tuple(inner for part in (*body, *orelse) for inner in _flatten(part))
         case ast.Try(body=body, handlers=handlers, orelse=orelse, finalbody=final):
@@ -192,16 +192,6 @@ def _flatten(stmt: ast.stmt) -> tuple[ast.stmt, ...]:
             return tuple(inner for part in parts for inner in _flatten(part))
         case _:
             return (stmt,)
-
-
-def _is_main_guard(test: ast.expr) -> bool:
-    match test:
-        case ast.Compare(
-            left=ast.Name(id="__name__"), ops=[ast.Eq()], comparators=[ast.Constant("__main__")]
-        ):
-            return True
-        case _:
-            return False
 
 
 def _is_type_checking(test: ast.expr) -> bool:

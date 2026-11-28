@@ -31,6 +31,8 @@ class Mod001And002Test(RuleTestCase):
 
             if __name__ == "__main__":
                 args = []
+            else:
+                IMPORTED = []  # E: MOD001, MOD002
 
             def f():
                 local = []
