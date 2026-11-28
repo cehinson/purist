@@ -15,7 +15,15 @@ class AllowlistTest(unittest.TestCase):
 
     def test_load_allowlist_shipped_file_covers_common_stdlib(self) -> None:
         allowlist = load_allowlist(("vendor.money.*",))
-        for name in ("builtins.len", "builtins.str.join", "dataclasses.replace", "ast.walk"):
+        for name in (
+            "builtins.len",
+            "builtins.str.join",
+            "builtins.locals",
+            "dataclasses.replace",
+            "ast.walk",
+            "_io.BytesIO.__init__",
+            "io.StringIO.getvalue",
+        ):
             self.assertTrue(allowlist.allows(name), name)
         for name in ("builtins.print", "builtins.open", "random.random", "pathlib.Path.read_text"):
             self.assertFalse(allowlist.allows(name), name)
