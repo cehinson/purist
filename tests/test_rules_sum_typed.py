@@ -105,6 +105,42 @@ def open_type(value: int) -> str:
     elif value == 2:
         return "two"
     return "many"
+
+class Node:
+    def __init__(self, after: "Node | None") -> None:
+        self.after = after
+
+def position(node: Node, head: Node, tail: Node) -> str:
+    if node == head:
+        return "head"
+    elif node == tail:
+        return "tail"
+    return "middle"
+
+from typing import Literal
+
+FAST: Literal["fast"] = "fast"
+
+def speed(mode: Literal["fast", "slow"]) -> int:
+    if mode == FAST:  # E: SUM002
+        return 1
+    elif mode == "slow":
+        return 2
+    return 0
+
+def same(a: bool | None, b: bool | None) -> str:
+    if a == b:
+        return "same"
+    elif a is None:
+        return "unset"
+    return "different"
+
+def flag(on: bool) -> str:
+    if on == True:  # E: SUM002
+        return "on"
+    elif on == False:
+        return "off"
+    return "?"
 """,
             zone=Zone.SHELL,
         )

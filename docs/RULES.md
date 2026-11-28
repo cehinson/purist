@@ -397,7 +397,7 @@ match status:
 ### SUM002 — Dispatch on a closed type uses `match`
 **Zones:** all · **Level:** T
 **Why:** `if/elif` chains are not checked for exhaustiveness.
-**Rule:** Two or more branches that test the same closed-type variable (`isinstance`, `is`, `==`) must be a `match`.
+**Rule:** Two or more branches that test the same closed-type variable (`isinstance`, `is`, `==`) must be a `match`. A comparison counts only against a variant: a literal, `None`, an enum member, or a `Literal`-typed name. `node == self.head` compares two objects and is not dispatch.
 
 ```python
 if isinstance(shape, Circle): ...

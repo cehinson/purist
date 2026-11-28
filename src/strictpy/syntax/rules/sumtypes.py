@@ -99,24 +99,46 @@ def _check_wildcard(node: ast.Match, ctx: FileContext, view: SemanticView) -> Di
     )
 
 
-def _variant_subject(test: ast.expr, ctx: FileContext) -> ast.expr | None:
-    """`x` in `isinstance(x, C)`, `x is C.A`, or `x == C.A`."""
+def _variant_subject(test: ast.expr, ctx: FileContext, view: SemanticView) -> ast.expr | None:
+    """`x` in `isinstance(x, C)`, `x is C.A`, or `x == "a"`.
+
+    A comparison only tests a variant if the other side is one: a literal, `None`, or an
+    enum member. `node == self.head` compares two objects.
+    """
     match test:
         case ast.Call(func=func, args=[subject, _]) if (
             ctx.qualified_name(func) == "builtins.isinstance"
         ):
             return subject
-        case ast.Compare(left=subject, ops=[ast.Is() | ast.Eq()], comparators=[_]):
+        case ast.Compare(left=subject, ops=[ast.Is() | ast.Eq()], comparators=[variant]) if (
+            _is_variant(variant, view)
+        ):
             return subject
         case _:
             return None
 
 
-def _chain_subjects(node: ast.If, ctx: FileContext) -> tuple[str | None, ...]:
+def _is_variant(expr: ast.expr, view: SemanticView) -> bool:
+    if isinstance(expr, ast.Constant):
+        return True
+    t = view.type_of(expr)
+    match t:
+        case LiteralT() | NoneT():
+            return True
+        case NamedT(fullname=name):
+            facts = view.class_facts(name)
+            return facts is not None and facts.is_enum
+        case (
+            None | TupleT() | UnionT() | CallableT() | TypeObjT() | TypeVarT() | AnyT() | UnknownT()
+        ):
+            return False
+
+
+def _chain_subjects(node: ast.If, ctx: FileContext, view: SemanticView) -> tuple[str | None, ...]:
     subjects: list[str | None] = []
     current: ast.If | None = node
     while current is not None:
-        subject = _variant_subject(current.test, ctx)
+        subject = _variant_subject(current.test, ctx, view)
         subjects.append(None if subject is None else ast.unparse(subject))
         match current.orelse:
             case [ast.If() as nested]:
@@ -131,8 +153,8 @@ def _check_if_dispatch(node: ast.If, ctx: FileContext, view: SemanticView) -> Di
     parent = ctx.parent(node)
     if isinstance(parent, ast.If) and parent.orelse == [node]:
         return ()
-    subjects = _chain_subjects(node, ctx)
-    first = _variant_subject(node.test, ctx)
+    subjects = _chain_subjects(node, ctx, view)
+    first = _variant_subject(node.test, ctx, view)
     if first is None or len(subjects) < 2 or len(set(subjects)) != 1:
         return ()
     subject_type = view.type_of(first)
