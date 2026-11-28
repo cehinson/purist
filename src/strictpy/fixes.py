@@ -17,11 +17,17 @@ class Fixed:
     count: int
 
 
-def fix_source(path: str, text: str, diagnostics: Iterable[Diagnostic]) -> Fixed:
+def fix_source(
+    path: str,
+    text: str,
+    diagnostics: Iterable[Diagnostic],
+    stdlib: frozenset[str],
+) -> Fixed:
     """`text` with the autofixes of `diagnostics` applied.
 
     A fix is all or nothing: one that overlaps a fix already chosen is left for the next
     run. Names the chosen fixes need are imported with one edit for the whole file.
+    `stdlib` names the standard library's top-level modules, to place new imports.
     """
     chosen: list[Edit] = []
     imports: set[str] = set()
@@ -38,7 +44,7 @@ def fix_source(path: str, text: str, diagnostics: Iterable[Diagnostic]) -> Fixed
         count += 1
     if count == 0:
         return Fixed(text, 0)
-    edits = (*chosen, *import_edits(path, ast.parse(text), frozenset(imports)))
+    edits = (*chosen, *import_edits(path, ast.parse(text), frozenset(imports), stdlib))
     return Fixed(apply_edits(text, edits), count)
 
 
@@ -69,20 +75,27 @@ def apply_edits(text: str, edits: Sequence[Edit]) -> str:
     return result
 
 
-def import_edits(path: str, tree: ast.Module, names: frozenset[str]) -> tuple[Edit, ...]:
+def import_edits(
+    path: str,
+    tree: ast.Module,
+    names: frozenset[str],
+    stdlib: frozenset[str],
+) -> tuple[Edit, ...]:
     """Edits importing `names` (`typing.Final`): extend a one-line `from` import of the same
-    module, or add one after the file's leading imports."""
+    module, or add one where isort would put it (see `_new_import_line`)."""
     by_module: dict[str, set[str]] = {}
     for name in names:
         module, _, attr = name.rpartition(".")
         by_module.setdefault(module, set()).add(attr)
     return tuple(
-        _import_edit(path, tree, module, frozenset(attrs))
+        _import_edit(path, tree, module, frozenset(attrs), stdlib)
         for module, attrs in sorted(by_module.items())
     )
 
 
-def _import_edit(path: str, tree: ast.Module, module: str, attrs: frozenset[str]) -> Edit:
+def _import_edit(
+    path: str, tree: ast.Module, module: str, attrs: frozenset[str], stdlib: frozenset[str]
+) -> Edit:
     for stmt in tree.body:
         match stmt:
             case ast.ImportFrom(module=found, level=0, names=aliases) if (
@@ -99,9 +112,78 @@ def _import_edit(path: str, tree: ast.Module, module: str, attrs: frozenset[str]
                 return Edit(span, f"from {module} import {', '.join(sorted(parts, key=_order))}")
             case _:
                 pass
-    line = _after_leading_imports(tree)
     text = f"from {module} import {', '.join(sorted(attrs, key=_order))}\n"
-    return Edit(Span(path, line, 0, line, 0), text)
+    line, own_block = _new_import_line(tree, module, stdlib)
+    return Edit(Span(path, line, 0, line, 0), text + ("\n" if own_block else ""))
+
+
+type Block = tuple[ast.Import | ast.ImportFrom, ...]
+
+
+def _new_import_line(tree: ast.Module, module: str, stdlib: frozenset[str]) -> tuple[int, bool]:
+    """Where to insert `from <module> import ...`, and whether it starts a block of its own.
+
+    Leading imports come in blocks separated by blank lines, as isort writes them. A
+    standard-library import joins the stdlib block, in sorted position (`import x` lines
+    first, then `from x import` lines, each by module). Without a stdlib block it gets its
+    own, before the first block that isn't `__future__`. Without imports, it goes after the
+    docstring.
+    """
+    blocks = _leading_import_blocks(tree)
+    is_stdlib = module.split(".", maxsplit=1)[0] in stdlib
+    key = (1, module.lower())
+    for block in blocks:
+        tops = frozenset(_top(stmt) for stmt in block)
+        if is_stdlib and tops <= stdlib and tops != {"__future__"}:
+            after = tuple(stmt for stmt in block if _sort_key(stmt) > key)
+            if after:
+                return after[0].lineno, False
+            return (block[-1].end_lineno or block[-1].lineno) + 1, False
+    others = tuple(block for block in blocks if any(_top(s) != "__future__" for s in block))
+    if is_stdlib and others:
+        return others[0][0].lineno, True
+    return _after_leading_imports(tree), False
+
+
+def _leading_import_blocks(tree: ast.Module) -> tuple[Block, ...]:
+    """The imports at the top of the module, grouped by blank lines."""
+    blocks: list[list[ast.Import | ast.ImportFrom]] = []
+    body = tree.body[1:] if _has_docstring(tree) else tree.body
+    for stmt in body:
+        if not isinstance(stmt, ast.Import | ast.ImportFrom):
+            break
+        previous = blocks[-1][-1] if blocks else None
+        if previous is not None and stmt.lineno == (previous.end_lineno or previous.lineno) + 1:
+            blocks[-1].append(stmt)
+        else:
+            blocks.append([stmt])
+    return tuple(tuple(block) for block in blocks)
+
+
+def _top(stmt: ast.Import | ast.ImportFrom) -> str:
+    """The top-level module an import statement names; "" for relative imports."""
+    match stmt:
+        case ast.Import(names=aliases):
+            return aliases[0].name.split(".", maxsplit=1)[0]
+        case ast.ImportFrom(module=module, level=level):
+            return "" if level or module is None else module.split(".", maxsplit=1)[0]
+
+
+def _sort_key(stmt: ast.Import | ast.ImportFrom) -> tuple[int, str]:
+    match stmt:
+        case ast.Import(names=aliases):
+            return (0, aliases[0].name.lower())
+        case ast.ImportFrom(module=module):
+            return (1, (module or "").lower())
+
+
+def _has_docstring(tree: ast.Module) -> bool:
+    first = tree.body[0] if tree.body else None
+    return (
+        isinstance(first, ast.Expr)
+        and isinstance(first.value, ast.Constant)
+        and isinstance(first.value.value, str)
+    )
 
 
 def _alias(alias: ast.alias) -> str:

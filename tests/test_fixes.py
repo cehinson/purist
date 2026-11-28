@@ -1,9 +1,11 @@
 """Autofixes: what `strictpy check --fix` writes."""
 
 import ast
+import sys
 import tempfile
 import textwrap
 from pathlib import Path
+from typing import Final
 
 from hypothesis import HealthCheck, assume, given, settings
 
@@ -14,6 +16,8 @@ from strictpy.io.files import write_source
 from strictpy.model.diagnostics import Autofix, Diagnostic, Edit, Span
 from tests.strategies import programs
 
+STDLIB: Final = frozenset(sys.stdlib_module_names)
+
 
 def _found(text: str) -> tuple[Diagnostic, ...]:
     source = Source("app/shell.py", "app.shell", is_package=False, is_core_test=False, text=text)
@@ -22,7 +26,7 @@ def _found(text: str) -> tuple[Diagnostic, ...]:
 
 def fixed(text: str) -> str:
     text = textwrap.dedent(text).lstrip("\n")
-    return fix_source("app/shell.py", text, _found(text)).text
+    return fix_source("app/shell.py", text, _found(text), STDLIB).text
 
 
 def test_fix_adds_final_and_imports_it() -> None:
@@ -33,6 +37,39 @@ def test_fix_import_goes_after_docstring_and_leading_imports() -> None:
     source = '"""Doc."""\n\nimport os\n\nSEP = os.sep\n'
     expected = '"""Doc."""\n\nimport os\nfrom typing import Final\n\nSEP: Final = os.sep\n'
     assert fixed(source) == expected
+
+
+def test_fix_import_joins_the_stdlib_block_in_sorted_position() -> None:
+    source = (
+        '"""Doc."""\n\nimport sys\nfrom dataclasses import dataclass\n'
+        "from zoneinfo import ZoneInfo\n\nfrom app.core import thing\n\nX = 1\n"
+    )
+    assert fixed(source) == (
+        '"""Doc."""\n\nimport sys\nfrom dataclasses import dataclass\nfrom typing import Final\n'
+        "from zoneinfo import ZoneInfo\n\nfrom app.core import thing\n\nX: Final = 1\n"
+    )
+    last = "import os\nfrom collections import deque\n\nfrom . import sibling\n\nX = 1\n"
+    assert fixed(last) == (
+        "import os\nfrom collections import deque\nfrom typing import Final\n\n"
+        "from . import sibling\n\nX: Final = 1\n"
+    )
+
+
+def test_fix_import_without_other_imports_goes_after_docstring_and_future() -> None:
+    assert fixed('"""Doc."""\n\nX = 1\n') == (
+        '"""Doc."""\nfrom typing import Final\n\nX: Final = 1\n'
+    )
+    assert fixed("from __future__ import annotations\n\nX = 1\n") == (
+        "from __future__ import annotations\nfrom typing import Final\n\nX: Final = 1\n"
+    )
+
+
+def test_fix_import_without_a_stdlib_block_gets_its_own() -> None:
+    source = "from __future__ import annotations\n\nimport requests\n\nX = 1\n"
+    assert fixed(source) == (
+        "from __future__ import annotations\n\nfrom typing import Final\n\n"
+        "import requests\n\nX: Final = 1\n"
+    )
 
 
 def test_fix_import_keeps_shebang_and_decorators_below_it_in_place() -> None:
@@ -97,7 +134,7 @@ def test_fix_columns_are_utf8_bytes() -> None:
 
 
 def test_fix_source_without_fixes_is_unchanged() -> None:
-    result = fix_source("app/shell.py", "x = [1]\n", ())
+    result = fix_source("app/shell.py", "x = [1]\n", (), STDLIB)
     assert (result.text, result.count) == ("x = [1]\n", 0)
 
 
@@ -108,7 +145,7 @@ def _diagnostic(line: int, col: int, end: int, text: str) -> Diagnostic:
 
 def test_fix_source_overlapping_fixes_first_wins() -> None:
     first, second = _diagnostic(1, 4, 7, "abc"), _diagnostic(1, 6, 9, "xyz")
-    result = fix_source("f.py", "x = 1234567\n", (second, first))
+    result = fix_source("f.py", "x = 1234567\n", (second, first), STDLIB)
     assert (result.text, result.count) == ("x = abc4567\n", 1)
 
 
@@ -120,7 +157,7 @@ def test_apply_edits_appends_past_the_end_and_keeps_insertion_order() -> None:
 
 
 def test_import_edits_on_an_empty_module_go_first() -> None:
-    (edit,) = import_edits("f.py", ast.parse(""), frozenset({"typing.Final"}))
+    (edit,) = import_edits("f.py", ast.parse(""), frozenset({"typing.Final"}), STDLIB)
     assert edit == Edit(Span("f.py", 1, 0, 1, 0), "from typing import Final\n")
 
 
@@ -145,7 +182,7 @@ def _parses(text: str) -> bool:
 @given(programs())
 def test_fix_any_program_still_parses_and_leaves_nothing_fixable(text: str) -> None:
     assume(_parses(text))  # the generator also makes broken files; those are never fixed
-    result = fix_source("app/shell.py", text, _found(text))
+    result = fix_source("app/shell.py", text, _found(text), STDLIB)
     ast.parse(result.text)
     left = [d for d in _found(result.text) if d.autofix is not None]
     assert left == [], result.text
