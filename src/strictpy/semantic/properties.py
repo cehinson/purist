@@ -153,6 +153,9 @@ class TypeJudge:
     """Context managers with `close()` that need no `with` (`not_resources`)."""
     resources: frozenset[str] = frozenset()
     """Subclasses of `not_resources` that do need `with` (`resources`)."""
+    does_io: MappingProxyType[str, str] = MappingProxyType({})
+    """First-party classes with an instance method that does I/O, from the call graph, and
+    why (`purity.io_functions`)."""
 
     def is_resource(self, t: TypeRef) -> bool:
         """Something with a lifetime: a context manager that also has `close()` or similar.
@@ -238,13 +241,21 @@ class TypeJudge:
         - implements a first-party interface (an abstract class or Protocol);
         - holds a resource, an interface, another service, or a third-party object such as
           a database engine or SDK client; or
-        - has no state but public methods (`SystemClock.now()`): behavior only.
+        - has no state but public methods (`SystemClock.now()`): behavior only; or
+        - has a public method (or `__init__`, `__call__`) that does I/O
+          (`PostgresListener.run()` connects to a database), though it holds only plain
+          values like a URL. A mapped entity (an ORM model: its attributes are descriptors
+          such as `Mapped[int]`) stays data even if a method reads the clock.
 
         A tree `Node`, a `Table` of rows, or a mutable entity is data, so building one
         anywhere is fine. Classes whose bases strictpy can't resolve are never services:
-        what they hold is unknown.
+        what they hold is unknown, and an unresolved base may be an ORM model's.
         """
         return self._is_service(name, frozenset())
+
+    def io_reason(self, name: str) -> str | None:
+        """Why a class does I/O, if one of its instance methods does (see `does_io`)."""
+        return next((self.does_io[a] for a in self._mro(name) if a in self.does_io), None)
 
     def is_interface(self, name: str) -> bool:
         """A first-party Protocol or abstract class: something services depend on."""
@@ -301,9 +312,12 @@ class TypeJudge:
         if self.has_unknown_base(facts):
             return False
         lineage = tuple(f for a in facts.ancestors if (f := self.classes.get(a)) is not None)
+        own = tuple(f for f in lineage if self._is_first_party(f))
+        mapped = any(self.is_descriptor(t) for f in own for t in f.attribute_types)
+        if self.io_reason(name) is not None and not mapped:
+            return True
         if self.is_interface(name) or any(self.is_interface(a) for a in facts.ancestors[1:]):
             return True
-        own = tuple(f for f in lineage if self._is_first_party(f))
         if not any(f.has_state for f in own):
             # Behavior without state (`SystemClock.now()`); a sentinel has no public methods.
             return any(not method.startswith("_") for method in facts.methods)

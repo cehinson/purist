@@ -18,8 +18,10 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, final
 
+from strictpy.config.model import is_within
 from strictpy.model.diagnostics import Span
 from strictpy.semantic.allowlist import Allowlist
+from strictpy.semantic.modules import AMBIENT_MODULES, EFFECT_MODULES
 
 
 @final
@@ -29,6 +31,9 @@ class Effect:
 
     what: str
     span: Span
+    is_io: bool = False
+    """Reaches outside the program: files, the clock, the process (`effects.IO_CALLS`).
+    Mutating an argument, `global`, `await` and `print()` are effects, but not I/O."""
 
 
 @final
@@ -50,6 +55,8 @@ class FunctionNode:
     span: Span
     effects: tuple[Effect, ...]
     calls: tuple[CallSite, ...]
+    is_instance_method: bool = False
+    """A method that runs on an instance: not a staticmethod or classmethod."""
 
 
 @final
@@ -101,6 +108,61 @@ def infer_purity(
                 verdicts[name] = updated
                 changed = True
     return MappingProxyType(verdicts)
+
+
+def io_functions(
+    functions: Iterable[FunctionNode], allowlist: Allowlist, first_party: frozenset[str]
+) -> MappingProxyType[str, str]:
+    """The functions that do I/O, directly or through a callee in the graph, each with why:
+    "`Listener.run` → `Listener._connect`: calls `socket.create_connection`".
+
+    Narrower than `Impure`, which also covers calls nothing is known about. A function does
+    I/O if it has an I/O effect (`open()`, `await`, ...) or calls into a library module that
+    exists for I/O (`EFFECT_MODULES`, except logging). Unknown library calls don't count,
+    and neither do calls within the project: when checking httpx itself, `httpx` is just
+    the project.
+    """
+    nodes = tuple(functions)
+    found: dict[str, tuple[tuple[str, ...], str]] = {}
+    for node in nodes:
+        what = _direct_io(node, allowlist, first_party)
+        if what is not None:
+            found[node.fullname] = ((node.fullname,), what)
+    changed = True
+    while changed:
+        changed = False
+        for node in nodes:
+            via = next((c.callee for c in node.calls if c.callee in found), None)
+            if node.fullname not in found and via is not None:
+                names, what = found[via]
+                found[node.fullname] = ((node.fullname, *names), what)
+                changed = True
+    return MappingProxyType(
+        {
+            name: f"{' → '.join(f'`{_short(n)}`' for n in names)}: {what}"
+            for name, (names, what) in found.items()
+        }
+    )
+
+
+def _direct_io(node: FunctionNode, allowlist: Allowlist, first_party: frozenset[str]) -> str | None:
+    """What `node` itself does that is I/O, if anything."""
+    effect = next((effect for effect in node.effects if effect.is_io), None)
+    if effect is not None:
+        return effect.what
+    io_modules = EFFECT_MODULES - AMBIENT_MODULES
+    call = next(
+        (
+            call.callee
+            for call in node.calls
+            if call.callee is not None
+            and call.callee.split(".", maxsplit=1)[0] not in first_party
+            and not allowlist.allows(call.callee)
+            and any(is_within(call.callee, module) for module in io_modules)
+        ),
+        None,
+    )
+    return None if call is None else f"calls `{call}`"
 
 
 @final

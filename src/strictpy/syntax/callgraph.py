@@ -25,7 +25,7 @@ from strictpy.semantic.facts import (
 from strictpy.semantic.purity import CallSite, Effect, FunctionNode
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.effects import EFFECTFUL_CALLS, caller_owned, parameter_mutation
+from strictpy.syntax.effects import EFFECTFUL_CALLS, IO_CALLS, caller_owned, parameter_mutation
 from strictpy.syntax.patterns import parameters
 
 type Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -170,9 +170,10 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
                 effects.append(Effect(f"uses `{keyword}`", ctx.span(node)))
             case ast.Await():
                 effects.append(Effect("awaits", ctx.span(node)))
-            case ast.Call(func=callee) if ctx.qualified_name(callee) in EFFECTFUL_CALLS:
-                shown = str(ctx.qualified_name(callee)).removeprefix("builtins.")
-                effects.append(Effect(f"calls `{shown}()`", ctx.span(node)))
+            case ast.Call(func=callee) if (name := ctx.qualified_name(callee)) in EFFECTFUL_CALLS:
+                shown = str(name).removeprefix("builtins.")
+                effect = Effect(f"calls `{shown}()`", ctx.span(node), is_io=name in IO_CALLS)
+                effects.append(effect)
             case ast.Call():
                 site = call_site(node, local, ctx, view)
                 if site is not None:
@@ -182,4 +183,9 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
         mutation = parameter_mutation(node, owned, ctx, view) if owned else None
         if mutation is not None:
             effects.append(Effect(f"{mutation}, mutating a parameter", ctx.span(node)))
-    return FunctionNode(fullname, ctx.span(func), tuple(effects), tuple(calls))
+    on_instance = ctx.is_method(func) and not any(
+        ctx.qualified_name(decorator) == "builtins.classmethod" for decorator in func.decorator_list
+    )
+    return FunctionNode(
+        fullname, ctx.span(func), tuple(effects), tuple(calls), is_instance_method=on_instance
+    )

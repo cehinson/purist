@@ -45,6 +45,35 @@ EFFECTFUL_CALLS: Final = frozenset(
 )
 
 
+IO_CALLS: Final = frozenset(
+    {
+        "builtins.exit",
+        "builtins.input",
+        "builtins.open",
+        "builtins.quit",
+        "datetime.date.today",
+        "datetime.datetime.now",
+        "datetime.datetime.today",
+        "datetime.datetime.utcnow",
+        "json.dump",
+        "json.load",
+        "marshal.dump",
+        "marshal.load",
+        "pathlib.Path.cwd",
+        "pathlib.Path.home",
+        "pickle.dump",
+        "pickle.load",
+        "tomllib.load",
+        "uuid.uuid1",
+        "uuid.uuid4",
+    }
+)
+"""The `EFFECTFUL_CALLS` that reach outside the program: files, the console's input, the
+clock, randomness, the process. A class that makes them is a service. `print()`,
+`setattr()`, `warnings.warn()` and the like are effects, but debug output and dynamic
+attributes don't make a tree or a record something to inject."""
+
+
 MUTATING_METHODS: Final = frozenset(
     {
         "add",

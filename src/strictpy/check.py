@@ -13,7 +13,7 @@ from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
 from strictpy.semantic.facts import ClassFacts, TypeFacts
 from strictpy.semantic.properties import TypeJudge
-from strictpy.semantic.purity import PurityTable, infer_purity
+from strictpy.semantic.purity import FunctionNode, PurityTable, infer_purity, io_functions
 from strictpy.semantic.view import SemanticView
 from strictpy.suppress.baseline import Located
 from strictpy.suppress.comments import apply_suppressions, parse_suppressions
@@ -80,11 +80,19 @@ def check_sources(
         first_party=judge.first_party,
         pure_zone_functions=frozenset(node.fullname for zone, node in graph if zone in PURE_ZONES),
     )
+    io = io_functions((node for _, node in graph), allowlist, judge.first_party)
+    methods = sorted(
+        n.fullname for _, n in graph if n.is_instance_method and n.fullname in io and _api(n)
+    )
+    does_io: dict[str, str] = {}
+    for method in methods:
+        does_io.setdefault(method.rpartition(".")[0], io[method])
+    judge = dataclasses.replace(judge, does_io=MappingProxyType(does_io))
     found = tuple(
         diagnostic
         for source, ctx in typed
         for diagnostic in apply_suppressions(
-            run_syntax_rules(_with_purity(ctx, purity), rules),
+            run_syntax_rules(_with_purity(ctx, purity, judge), rules),
             parse_suppressions(source.text, source.path),
             KNOWN_IDS,
         )
@@ -153,10 +161,20 @@ def _model_frozen(
     return False
 
 
-def _with_purity(ctx: FileContext, purity: PurityTable) -> FileContext:
+def _api(node: FunctionNode) -> bool:
+    """A method callers use: public, or `__init__`/`__call__`. Other hooks (`__setstate__`,
+    `_repr_mimebundle_`) and private helpers count only through the methods that call them."""
+    name = node.fullname.rpartition(".")[2]
+    return not name.startswith("_") or name in {"__init__", "__call__"}
+
+
+def _with_purity(ctx: FileContext, purity: PurityTable, judge: TypeJudge) -> FileContext:
+    """The context with the call graph's results: purity verdicts, and the judge that knows
+    which classes do I/O."""
     if ctx.semantic is None:
         return ctx
-    return dataclasses.replace(ctx, semantic=dataclasses.replace(ctx.semantic, purity=purity))
+    semantic = dataclasses.replace(ctx.semantic, purity=purity, judge=judge)
+    return dataclasses.replace(ctx, semantic=semantic)
 
 
 def semantic_view(module: str, facts: TypeFacts | None, judge: TypeJudge) -> SemanticView | None:

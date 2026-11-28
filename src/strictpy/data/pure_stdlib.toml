@@ -52,5 +52,7 @@ pure = [
     "tokenize.generate_tokens", "tokenize.untokenize",
     "tomllib.loads",
     "types.MappingProxyType.*", "types.SimpleNamespace.*",
+    # A request description; `urlopen` is what sends it
+    "urllib.request.Request.*",
     "uuid.UUID.*",
 ]

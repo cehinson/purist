@@ -3,7 +3,7 @@ from typing import Final
 
 from strictpy.config.model import Config, Zone
 from strictpy.syntax.rules import di
-from tests.support import RuleTestCase
+from tests.support import RuleTestCase, run_typed
 
 SERVICES: Final = """
 import sqlite3
@@ -109,6 +109,204 @@ def build(patch: pytest.MonkeyPatch) -> None:
             zone=Zone.SHELL,
         )
 
+    def test_di001_classes_whose_methods_do_io_reported(self) -> None:
+        self.assert_typed_marks(
+            SERVICES
+            + """
+import asyncio
+import socket
+
+class Listener:
+    def __init__(self, host: str) -> None:
+        self.host = host
+
+    def listen(self) -> None:
+        self._connect().close()
+
+    def _connect(self) -> socket.socket:
+        return socket.create_connection((self.host, 80))
+
+class Journal:
+    def __init__(self, path: str) -> None:
+        self.lines = open(path).readlines()
+
+class Poller:
+    def __init__(self, delay: float) -> None:
+        self.delay = delay
+
+    async def wait(self) -> None:
+        await asyncio.sleep(self.delay)
+
+def fetch(path: str) -> str:
+    with open(path) as file:
+        return file.read()
+
+class Page:
+    def __init__(self, path: str) -> None:
+        self.path = path
+
+    def text(self) -> str:
+        return fetch(self.path)
+
+class LocalListener(Listener):
+    pass
+
+def build() -> None:
+    print(Listener("db"), Journal("log"), Poller(1.0))  # E: DI001, DI001, DI001
+    print(Page("a"), LocalListener("b"))  # E: DI001, DI001
+
+class Watcher:
+    def __init__(self, listener: Listener) -> None:  # E: DI002
+        self.listener = listener
+""",
+            zone=Zone.SHELL,
+        )
+
+    def test_di001_message_says_how_the_class_does_io(self) -> None:
+        source = """
+import socket
+
+class Listener:
+    def __init__(self, host: str) -> None:
+        self.host = host
+
+    def listen(self) -> socket.socket:
+        return self._connect()
+
+    def _connect(self) -> socket.socket:
+        return socket.create_connection((self.host, 80))
+
+def build() -> Listener:
+    return Listener("db")
+"""
+        (found,) = run_typed(source, self.rules, zone=Zone.SHELL)
+        self.assertEqual(
+            found.what,
+            "builds service `Listener` outside the composition root; it does I/O: "
+            "`Listener.listen` → `Listener._connect`: calls `socket.create_connection`",
+        )
+
+    def test_di001_classes_with_effects_that_are_not_io_not_reported(self) -> None:
+        self.assert_typed_marks(
+            SERVICES
+            + """
+import io
+import json
+import logging
+import time
+import warnings
+from collections.abc import AsyncIterator
+
+logger = logging.getLogger(__name__)
+
+class Settings:
+    def __init__(self, values: dict[str, str]) -> None:
+        self.values = values
+
+    @classmethod
+    def load(cls, path: str) -> "Settings":
+        with open(path) as file:
+            return cls(json.load(file))
+
+    @staticmethod
+    def default_path() -> str:
+        return input("path: ")
+
+    def describe(self) -> str:
+        logger.info("described")
+        warnings.warn("old", DeprecationWarning, stacklevel=2)
+        return str(self.values)
+
+    def fill(self, target: dict[str, str]) -> None:
+        target.update(self.values)
+
+    def render(self) -> str:
+        out = io.StringIO()
+        out.write(str(self.values))
+        return out.getvalue()
+
+    def show(self) -> None:
+        print(self.values)
+
+    def __setstate__(self, state: dict[str, str]) -> None:
+        setattr(self, "values", state)
+
+    def _repr_html_(self) -> str:
+        with open("template.html") as file:
+            return file.read()
+
+    async def each(self) -> AsyncIterator[str]:
+        for value in self.values:
+            yield value
+
+COUNT = 0
+
+class Counter:
+    def __init__(self) -> None:
+        self.seen = 0
+
+    def bump(self) -> None:
+        global COUNT
+        COUNT += 1
+
+class Column:
+    def __get__(self, instance: object, owner: type) -> int:
+        return 0
+
+class Account:
+    id = Column()
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def stamp(self) -> float:
+        return time.time()
+
+def build() -> None:
+    print(Settings({"a": "b"}), Counter(), Account("a"))
+""",
+            zone=Zone.SHELL,
+        )
+
+    def test_di001_checking_an_io_library_itself_its_calls_are_not_io(self) -> None:
+        self.assert_typed_marks(
+            """
+def default_port(scheme: str) -> int:
+    return 443 if scheme == "https" else 80
+
+class URL:
+    def __init__(self, scheme: str) -> None:
+        self.scheme = scheme
+
+    def port(self) -> int:
+        return default_port(self.scheme)
+
+def build() -> URL:
+    return URL("https")
+""",
+            zone=Zone.SHELL,
+            module="httpx._urls",
+        )
+
+    def test_di001_calls_listed_as_pure_are_not_io(self) -> None:
+        self.assert_typed_marks(
+            """
+import time
+
+class Moment:
+    def __init__(self, value: time.struct_time) -> None:
+        self.value = value
+
+    def year(self) -> str:
+        return time.strftime("%Y", self.value)
+
+def build(value: time.struct_time) -> Moment:
+    return Moment(value)
+""",
+            zone=Zone.SHELL,
+            config=Config(pure_functions=("time.strftime",)),
+        )
+
     def test_di001_data_classes_with_methods_not_reported(self) -> None:
         self.assert_typed_marks(
             SERVICES
@@ -149,6 +347,10 @@ from not_installed import Form  # type: ignore[import-not-found]
 class LoginForm(Form):
     def __init__(self, repo: OrderRepo) -> None:
         self.repo = repo
+
+    def template(self) -> str:
+        with open("login.html") as file:
+            return file.read()
 
 def login(repo: OrderRepo) -> LoginForm:
     return LoginForm(repo)
