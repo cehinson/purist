@@ -28,7 +28,19 @@ baseline         = ".strictpy-baseline.json"
 Everything not listed is shell. Common libraries (FastAPI, SQLAlchemy, pydantic, Flask, Typer,
 Click, Celery, Hypothesis) work without configuration: routers, apps and tables may be declared at
 module level in the shell, and pydantic validation counts as pure. Exclude generated code such as
-migrations with `exclude = ["src/myapp/migrations/versions"]`. Then:
+migrations with `exclude = ["src/myapp/migrations/versions"]`.
+
+For a library, set `kind = "library"`. A library has no composition root, because its users'
+code is the root, so it may build its own objects anywhere outside core (DI001). It may also
+reject bad arguments with `ValueError` and `TypeError` in core (ERR002). Either setting can be
+set on its own:
+
+```toml
+raise_policy   = "preconditions"            # or "values", the default for applications
+allowed_raises = ["mylib.errors.InvalidArgument"]   # extra exceptions core may raise
+```
+
+Then:
 
 ```sh
 strictpy check                  # all files in the project

@@ -14,6 +14,27 @@ class Zone(Enum):
     ROOT = "root"
 
 
+class ProjectKind(Enum):
+    """What the project is. A preset: it sets the defaults of other settings."""
+
+    APPLICATION = "application"
+    """Has a composition root that builds the services."""
+    LIBRARY = "library"
+    """Its users' code is the composition root: building its own objects is its job, and
+    it checks its arguments the Python way. DI001 runs only in core and kernel, and
+    `raise_policy` defaults to `preconditions`."""
+
+
+class RaisePolicy(Enum):
+    """What core and kernel may raise (ERR002), besides programmer errors."""
+
+    VALUES = "values"
+    """Nothing else: every failure a caller can meet is in the return type."""
+    PRECONDITIONS = "preconditions"
+    """Also built-in `ValueError` and `TypeError`, for arguments a function doesn't accept.
+    Custom exception classes are still domain failures."""
+
+
 ALL_ZONES: Final = frozenset(Zone)
 PURE_ZONES: Final = frozenset({Zone.CORE, Zone.KERNEL})
 NOT_ROOT: Final = frozenset({Zone.CORE, Zone.KERNEL, Zone.SHELL})
@@ -47,6 +68,12 @@ class Config:
     suppression_budget: int = 0
     """Suppressions a change may add before `--diff` reports SUP004."""
     disable: frozenset[str] = frozenset()
+    kind: ProjectKind = ProjectKind.APPLICATION
+    raise_policy: RaisePolicy = RaisePolicy.VALUES
+    """Resolved when loading: absent, it follows `kind`."""
+    allowed_raises: frozenset[str] = frozenset()
+    """Exceptions core and kernel may raise under any policy, by full name
+    (`builtins.LookupError`, `mylib.errors.InvalidArgument`)."""
 
     @property
     def first_party(self) -> frozenset[str]:

@@ -3,13 +3,15 @@
 import ast
 from typing import Final
 
-from strictpy.config.model import NOT_ROOT, PURE_ZONES, Zone
+from strictpy.config.model import NOT_ROOT, PURE_ZONES, RaisePolicy, Zone
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.engine import Diagnostics, on
 
 BROAD_EXCEPTIONS: Final = frozenset({"builtins.Exception", "builtins.BaseException"})
 PROGRAMMER_ERRORS: Final = frozenset({"builtins.AssertionError", "builtins.NotImplementedError"})
+PRECONDITIONS: Final = frozenset({"builtins.ValueError", "builtins.TypeError"})
+"""Python's errors for an argument a function doesn't accept (`raise_policy`)."""
 IMPORT_ERRORS: Final = frozenset({"builtins.ImportError", "builtins.ModuleNotFoundError"})
 VALIDATORS: Final = frozenset({"field_validator", "model_validator", "validator", "root_validator"})
 """pydantic decorators whose functions may raise `ValueError`, like `__post_init__`."""
@@ -28,7 +30,9 @@ ERR002: Final = RuleMeta(
     zones=PURE_ZONES,
     level=Level.SYNTAX,
     why="domain failures are part of a function's result and belong in its return type.",
-    fix="return a union of outcomes, e.g. `-> Withdrawn | Insufficient`.",
+    fix="return a union of outcomes, e.g. `-> Withdrawn | Insufficient`. If this rejects an "
+    "argument the function doesn't accept, take a validated type instead, or set "
+    '`raise_policy = "preconditions"` to allow `ValueError` and `TypeError`.',
 )
 ERR003: Final = RuleMeta(
     id="ERR003",
@@ -117,7 +121,9 @@ def _check_raise(node: ast.Raise, ctx: FileContext) -> Diagnostics:
     if exc is None:
         return ()  # a bare re-raise
     name = _raised_name(exc, ctx)
-    if name in PROGRAMMER_ERRORS:
+    config = ctx.config
+    preconditions = config.raise_policy is RaisePolicy.PRECONDITIONS and name in PRECONDITIONS
+    if name in PROGRAMMER_ERRORS or name in config.allowed_raises or preconditions:
         return ()
     function = ctx.enclosing_function(node)
     if name == "builtins.ValueError" and function is not None and _validates(function, ctx):

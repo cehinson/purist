@@ -1,7 +1,7 @@
 import unittest
 from typing import Final
 
-from strictpy.config.model import Config, Zone
+from strictpy.config.model import Config, ProjectKind, Zone
 from strictpy.syntax.rules import di
 from tests.support import RuleTestCase, run_typed
 
@@ -357,6 +357,20 @@ def login(repo: OrderRepo) -> LoginForm:
 """,
             zone=Zone.SHELL,
         )
+
+    def test_di001_library_builds_its_own_objects_outside_core(self) -> None:
+        library = Config(core=("app.domain",), kernel=("app.numerics",), kind=ProjectKind.LIBRARY)
+        source = SERVICES + "\nclock = SystemClock()  # {mark}\n"
+        self.assert_typed_marks(source.format(mark="ok"), zone=Zone.SHELL, config=library)
+        self.assert_typed_marks(source.format(mark="E: DI001"), zone=Zone.CORE, config=library)
+
+    def test_di001_without_a_composition_root_suggests_library_kind(self) -> None:
+        source = SERVICES + "\nclock = SystemClock()\n"
+        (configured,) = run_typed(source, self.rules, zone=Zone.SHELL)
+        self.assertNotIn("library", configured.fix)
+        no_root = Config(core=("app.domain",), kernel=("app.numerics",))
+        (unconfigured,) = run_typed(source, self.rules, zone=Zone.SHELL, config=no_root)
+        self.assertEqual(unconfigured.fix, di.DI001.fix + di.LIBRARY_HINT)
 
     def test_di001_root_and_tests_may_build_services(self) -> None:
         source = SERVICES + "\nclock = SystemClock()\n"
