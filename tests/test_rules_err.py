@@ -167,6 +167,11 @@ class Err003Test(RuleTestCase):
                 value = compute()
             except ImportError:
                 value = None
+
+            try:
+                import yaml
+            except ImportError as error:
+                raise ImportError("install the `yaml` extra") from error
             """,
             zone=Zone.SHELL,
         )
