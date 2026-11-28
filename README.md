@@ -8,6 +8,10 @@ pure, immutable, exhaustively typed domain logic, with all I/O and wiring at the
 
 `strictpy` has no runtime dependencies. It uses only the Python standard library.
 
+It runs on Python 3.12 and newer, and checks code written for the Python it runs on: it
+parses with that Python's own `ast`. Code using newer syntax, such as 3.15's `lazy import`,
+needs strictpy run on 3.15; an older Python reports those files as E999 syntax errors.
+
 ## Usage
 
 Configure zones in `pyproject.toml`:
@@ -66,5 +70,8 @@ See [docs/RULES.md](docs/RULES.md).
 make install   # uv sync: ruff and mypy into .venv
 make format    # ruff format + safe fixes
 make check     # lint (ruff, mypy) + tests (100% line and branch coverage) + strictpy on itself and its tests
+make versions  # the tests on every supported Python, 3.12 to 3.15
 make help      # all targets
 ```
+
+Development uses Python 3.15 (`.python-version`). mypy checks strictpy's own code against 3.12, the oldest supported version.

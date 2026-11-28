@@ -86,8 +86,10 @@ def parse_source(source: str, path: str) -> ast.Module | Diagnostic:
             rule_id=PARSE_ERROR_ID,
             span=Span(path=path, line=line, col=col, end_line=line, end_col=col),
             what=f"syntax error: {error.msg}",
-            why="strictpy can only check files that parse.",
-            fix="fix the syntax error.",
+            why="strictpy can only check files that parse, and it parses with the Python it "
+            "runs on.",
+            fix="fix the syntax error; if the file uses syntax from a newer Python, run "
+            "strictpy on that Python.",
         )
 
 
