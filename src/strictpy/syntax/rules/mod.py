@@ -332,15 +332,32 @@ def _typing_name(name: str, ctx: FileContext) -> tuple[str, frozenset[str]] | No
     return name, frozenset({f"typing.{name}"})
 
 
+def _declared_for_type_checking(tree: ast.Module) -> frozenset[str]:
+    """Names bound in a top-level `if TYPE_CHECKING:` body.
+
+    `if TYPE_CHECKING: import x` / `else: x = load()` gives the checker a type for a value
+    built at runtime; `Final` on the runtime binding would clash with the import.
+    """
+    return frozenset(
+        name
+        for stmt in tree.body
+        if isinstance(stmt, ast.If) and _is_type_checking(stmt.test)
+        for inner in stmt.body
+        for node in (inner, *_module_scope(inner))
+        for name in _bound_by(node)
+    )
+
+
 def _check_final(node: ast.Module, ctx: FileContext) -> Diagnostics:
     rebound = _rebound_names(node)
+    declared = _declared_for_type_checking(node)
     found: list[Diagnostic] = []
     for stmt in module_statements(node):
         if not isinstance(stmt, ast.Assign | ast.AnnAssign) or _is_exempt_binding(stmt, ctx):
             continue
         targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
         match targets:
-            case [ast.Name(id=name)] if _is_dunder(name):
+            case [ast.Name(id=name)] if _is_dunder(name) or name in declared:
                 pass
             case [ast.Name(id=name)] if stmt.value is not None and _is_type_expression(
                 stmt.value, ctx

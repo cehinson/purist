@@ -34,6 +34,12 @@ class Mod001And002Test(RuleTestCase):
             else:
                 IMPORTED = []  # E: MOD001, MOD002
 
+            if TYPE_CHECKING:
+                import chardet
+            else:
+                chardet = detect()
+                OTHER = detect()  # E: MOD002
+
             def f():
                 local = []
                 return local
