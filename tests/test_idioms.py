@@ -124,6 +124,7 @@ class FrameworkGlobalsTest(RuleTestCase):
     SOURCE: Final = """
         import contextvars
         import logging
+        from dataclasses import dataclass
         from typing import Final
 
         class Router:
@@ -144,6 +145,17 @@ class FrameworkGlobalsTest(RuleTestCase):
         request_id: Final[contextvars.ContextVar[str]] = contextvars.ContextVar("request_id")
         registry: Final = {"main": router}  # E: MOD001
         noisy: Final = (router, _build())  # E: MOD003
+        router.add("/health")
+
+        @dataclass(frozen=True)
+        class Cache:
+            size: int
+
+            def warm(self) -> None:
+                print("warming")
+
+        cache: Final = Cache(3)
+        cache.warm()  # E: MOD003
         """
 
     def test_shell_may_declare_framework_objects_at_module_level(self) -> None:

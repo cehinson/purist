@@ -304,10 +304,10 @@ CurrentUser: TypeAlias = Annotated[User, Depends(current_user)]  # ✅ (or `type
 ```
 
 ### MOD003 — No side effects at import time
-**Zones:** all but root · **Level:** S (denylist) / G (purity of initializers)
+**Zones:** all but root · **Level:** S (denylist) / T (configuring objects) / G (purity of initializers)
 **Why:** Import-time effects run in tests, tools, and every importer. They also hide dependencies.
 **Rule:** Module-level expressions may only be literals, value-class constructors, and pure function calls.
-**Shell exception:** building a framework global (see MOD001), e.g. `router = APIRouter(...)`, `users = Table(...)`, `logger = logging.getLogger(__name__)`.
+**Shell exception:** building and configuring a framework global (see MOD001), e.g. `router = APIRouter(...)` followed by `router.include_router(...)`, `users = Table(...)`, `logger = logging.getLogger(__name__)`. A method call on an object the module built is judged by its type: allowed on a framework global, reported on anything else, and not reported when the type is unknown.
 **Graph part:** a module-level initializer that calls an impure function is reported with the reason chain, e.g. `` `load(...)` runs at import time and is impure: load: calls `open()` ``.
 
 ```python

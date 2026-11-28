@@ -57,6 +57,7 @@ class Mod003Test(RuleTestCase):
             load_dotenv()  # E: MOD003, MOD004
             logging.basicConfig()  # E: MOD003
             client: Final = httpx.Client()  # E: MOD003
+            client.headers.update({"a": "b"})  # left to the typed check
             DATA: Final = Path("data.txt").read_text()  # E: MOD003
             logger: Final = logging.getLogger(__name__)
             HERE: Final = Path(__file__).parent
