@@ -39,6 +39,12 @@ class Eff004Test(RuleTestCase):
                 local: list[int] = []
                 local.append(n)
                 return tuple(local)
+
+            def options(base: dict[str, int], **overrides: int) -> int:
+                overrides.setdefault("retries", 3)
+                overrides.pop("debug", None)
+                base.update(overrides)  # E: EFF004
+                return len(overrides)
             """,
         )
 
