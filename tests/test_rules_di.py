@@ -74,10 +74,57 @@ def handler(connection: sqlite3.Connection) -> OrderService:
             zone=Zone.SHELL,
         )
 
+    def test_di001_stateless_and_library_holding_services_reported(self) -> None:
+        self.assert_typed_marks(
+            SERVICES
+            + """
+import asyncio
+import io
+import pytest
+
+class Hasher:
+    def digest(self, text: str) -> str:
+        return text
+
+class Patcher:
+    def __init__(self, patch: pytest.MonkeyPatch) -> None:
+        self.patch = patch
+
+class Missing:
+    def __repr__(self) -> str:
+        return "MISSING"
+
+class Hub:
+    def __init__(self) -> None:
+        self.signal = asyncio.Event()
+
+class Buffer:
+    def __init__(self) -> None:
+        self.out = io.StringIO()
+
+def build(patch: pytest.MonkeyPatch) -> None:
+    print(Hasher(), Patcher(patch), Missing())  # E: DI001, DI001
+    print(Hub(), Buffer())  # E: DI001
+""",
+            zone=Zone.SHELL,
+        )
+
     def test_di001_data_classes_with_methods_not_reported(self) -> None:
         self.assert_typed_marks(
             SERVICES
             + """
+from http.cookiejar import CookieJar
+
+class Cookies:
+    def __init__(self) -> None:
+        self.jar = CookieJar()
+
+    def names(self) -> list[str]:
+        return [cookie.name for cookie in self.jar]
+
+def jar() -> Cookies:
+    return Cookies()
+
 class Table:
     def __init__(self) -> None:
         self.rows: list[Node] = []

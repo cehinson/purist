@@ -161,6 +161,10 @@ class ClassFacts:
     """Types of every variable the class itself defines, including `self.x = ...`."""
     has_unknown_base: bool = False
     """A base class could not be resolved (a missing library), so the class is half-known."""
+    has_state: bool = True
+    """The class itself defines variables (typed or not), in its body or via `self.x = ...`."""
+    is_stdlib: bool = False
+    """Defined in the standard library."""
 
     @property
     def is_value(self) -> bool:
