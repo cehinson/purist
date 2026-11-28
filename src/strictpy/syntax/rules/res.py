@@ -49,14 +49,16 @@ ENTERING_METHODS: Final = frozenset(
 CLOSING_WRAPPERS: Final = frozenset({"contextlib.closing", "contextlib.aclosing"})
 CLASS_CLOSE_METHODS: Final = frozenset({"close", "aclose", "shutdown"})
 ENTER_METHODS: Final = frozenset({"__enter__", "__aenter__"})
+LOOKUP_PREFIXES: Final = ("get", "current", "find", "lookup")
+"""Functions named like this return an existing resource; they don't open a new one."""
 
 
 # --- RES001 -----------------------------------------------------------------------------
 
 
 def _check_resource(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
-    if isinstance(node.func, ast.Attribute) and node.func.attr in ENTERING_METHODS:
-        return ()  # `stack.enter_context(x)` returns x, which the stack now closes
+    if _looks_up(node, ctx):
+        return ()
     expr: ast.expr = node
     parent = ctx.parent(node)
     if isinstance(parent, ast.Await):
@@ -73,7 +75,7 @@ def _check_resource(node: ast.Call, ctx: FileContext, view: SemanticView) -> Dia
         case (
             ast.Assign(targets=[ast.Name(id=name)], value=value)
             | ast.AnnAssign(target=ast.Name(id=name), value=value)
-        ) if value is expr:
+        ) if value is expr and not _expected_to_raise(parent, ctx):
             return _check_local(name, parent, ctx)
         case ast.Attribute(value=value, attr=attr) if value is expr:
             if attr in RELEASE_METHODS or _chain_continues(parent, ctx, view):
@@ -87,6 +89,34 @@ def _check_resource(node: ast.Call, ctx: FileContext, view: SemanticView) -> Dia
             return ()  # entered, returned, passed on, or stored: someone else closes it
 
 
+def _looks_up(node: ast.Call, ctx: FileContext) -> bool:
+    """A call that returns a resource someone else owns, rather than opening a new one.
+
+    - `stack.enter_context(x)` returns x, which the stack now closes;
+    - `inner.__enter__()` is a context manager delegating to the one it wraps;
+    - `get_client()`, `current_session()`, `find_pool()`: lookups, by name;
+    - `self._transport_for(url)`: an object's methods hand out what the object owns.
+    """
+    match node.func:
+        case ast.Attribute(attr=attr) if attr in ENTERING_METHODS | ENTER_METHODS:
+            return True
+        case ast.Attribute(value=ast.Name(id=receiver)) if receiver == _receiver(node, ctx):
+            return True
+        case ast.Attribute(attr=name) | ast.Name(id=name):
+            return name.lstrip("_").startswith(LOOKUP_PREFIXES)
+        case _:
+            return False
+
+
+def _receiver(node: ast.AST, ctx: FileContext) -> str | None:
+    """`self` (or whatever the first parameter is called) in the method around `node`."""
+    function = ctx.enclosing_function(node)
+    if function is None or not ctx.is_method(function):
+        return None
+    positional = (*function.args.posonlyargs, *function.args.args)
+    return positional[0].arg if positional else None
+
+
 def _chain_continues(attribute: ast.Attribute, ctx: FileContext, view: SemanticView) -> bool:
     """`make().options(...)` returns a resource too; that outer call is checked instead."""
     call = ctx.parent(attribute)
@@ -94,7 +124,7 @@ def _chain_continues(attribute: ast.Attribute, ctx: FileContext, view: SemanticV
     return t is not None and view.judge.is_resource(t)
 
 
-def _expected_to_raise(stmt: ast.Expr, ctx: FileContext) -> bool:
+def _expected_to_raise(stmt: ast.stmt, ctx: FileContext) -> bool:
     """Inside `with pytest.raises(...)` or `with self.assertRaises(...)`."""
     return any(
         ctx.qualified_name(item.context_expr.func) == "pytest.raises"
@@ -184,13 +214,18 @@ def _closed_in_finally(name: str, function: FunctionNode) -> bool:
 
 
 def _release(stmt: ast.stmt) -> tuple[str | None, str]:
-    """(name, method) for `name.close()` or `await name.aclose()` statements."""
+    """(name, method) for `name.close()` or `await name.aclose()` statements.
+
+    Calls with positional arguments, like `os.close(fd)`, are module functions, not methods.
+    """
     match stmt:
-        case ast.Expr(value=ast.Call(func=ast.Attribute(value=ast.Name(id=name), attr=method))):
+        case ast.Expr(
+            value=ast.Call(func=ast.Attribute(value=ast.Name(id=name), attr=method), args=[])
+        ):
             pass
         case ast.Expr(
             value=ast.Await(
-                value=ast.Call(func=ast.Attribute(value=ast.Name(id=name), attr=method))
+                value=ast.Call(func=ast.Attribute(value=ast.Name(id=name), attr=method), args=[])
             )
         ):
             pass

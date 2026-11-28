@@ -528,7 +528,16 @@ Objects that have `close()` but release themselves are not resources either: HTT
 **Zones:** all · **Level:** T
 **Why:** A resource closed by hand, or by the garbage collector, leaks when an exception skips the close.
 **Rule:** A resource a function creates must be entered (`with`, `async with`, `ExitStack.enter_context`, `contextlib.closing`) or handed off: returned, yielded, stored, or passed to another call. Temporaries are reported: `open(p).read()`, `for line in open(p)`, a dropped `open(p)`. In the composition root, passing a resource to a service doesn't count as handing it off: services borrow what the root owns.
-**Not reported:** `make().close()`; a fluent call that returns the same resource into a `with` (`with engine.connect().execution_options(...) as c:`); calls inside `pytest.raises` or `assertRaises`; module-level resources.
+**Creating vs. looking up:** only calls that open a resource count. These return one that someone else owns:
+- lookups named `get…`, `current…`, `find…` or `lookup…` (leading underscores ignored), such as `click.get_current_context()`;
+- a method's calls on its own receiver (`self._transport_for(url)`), since an object's helpers hand out what the object owns;
+- `inner.__enter__()`, which delegates to a wrapped context manager.
+
+**Not reported:**
+- `make().close()`;
+- a fluent call that returns the same resource into a `with` (`with engine.connect().execution_options(...) as c:`);
+- calls and assignments inside `pytest.raises` or `assertRaises`;
+- module-level resources.
 **Also:** `with sqlite3.connect(...)` commits but does not close. Use `with contextlib.closing(sqlite3.connect(...)) as db:`.
 
 ```python
@@ -547,7 +556,7 @@ def connect(url: str) -> Connection:
 ### RES002 — No manual close or release
 **Zones:** all · **Level:** S
 **Why:** `with` closes on every path, including exceptions, in one line.
-**Rule:** Reports `name.close()` (or `aclose`, `release`, `shutdown`, `cleanup`, `terminate`, `unlock`) in a `finally`, and a bare `lock.acquire()` statement.
+**Rule:** Reports `name.close()` (or `aclose`, `release`, `shutdown`, `cleanup`, `terminate`, `unlock`) in a `finally`, and a bare `lock.acquire()` statement. Calls with positional arguments, like `os.close(fd)`, are module functions and are not reported.
 
 ```python
 lock.acquire()                      # ❌
