@@ -42,6 +42,18 @@ def stamp() -> datetime:
 def build() -> Ledger:
     Order(total=1)
     return Ledger()
+
+def logged(fn: Callable[[], int]) -> Callable[[], int]:
+    def wrapper() -> int:
+        print("calling")
+        return fn()
+    return wrapper
+
+def runs_helper() -> int:
+    def helper() -> int:
+        print("now")
+        return 1
+    return helper()
 """
 
 
@@ -77,7 +89,15 @@ class FunctionNodesTest(unittest.TestCase):
                 "app.mod.apply",
                 "app.mod.stamp",
                 "app.mod.build",
+                "app.mod.logged",
+                "app.mod.runs_helper",
             },
+        )
+
+    def test_function_nodes_returned_closure_not_folded_into_factory(self) -> None:
+        self.assertEqual(self.nodes["app.mod.logged"].effects, ())
+        self.assertEqual(
+            [e.what for e in self.nodes["app.mod.runs_helper"].effects], ["calls `print()`"]
         )
 
     def test_function_nodes_direct_effects(self) -> None:

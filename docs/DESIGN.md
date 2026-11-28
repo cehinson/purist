@@ -581,7 +581,7 @@ flowchart LR
 - **direct effects:** known effectful calls (`print`, `open`, `datetime.now`, ...), `global`/`nonlocal`, `await`/`async def`, and parameter mutation (shared with EFF004);
 - **call edges:** each call's target, from the backend's definition facts (`repo.get` → `app.Repo.get`, `text.join` → `builtins.str.join`). Building a value class is pure and is not an edge. Other constructors are edges to `Class.__init__`.
 
-Nested functions and lambdas fold into the function that defines them. Calls to parameters, local functions, and `Callable`-typed values are higher-order and are not edges: the caller decides what runs.
+Nested functions and lambdas fold into the function that defines them. The exception is a nested function that is only defined and returned, or never referred to (a factory's product, a decorator's wrapper, a handler a decorator registers). It doesn't run when the outer function does, so its body is left out, though its decorators and defaults still count. Calls to parameters, local functions, and `Callable`-typed values are higher-order and are not edges: the caller decides what runs.
 
 **Verdicts.** Every node gets one of three:
 

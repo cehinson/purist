@@ -2,7 +2,9 @@
 
 Each module-level function and method becomes a `FunctionNode`. Nested functions and
 lambdas are folded into the function that defines them: their effects and calls count
-as the outer function's, and calls to them are not edges.
+as the outer function's, and calls to them are not edges. A nested function that is only
+defined and returned (a factory or a decorator's wrapper) is not folded: it doesn't run
+when the outer function does.
 """
 
 import ast
@@ -116,6 +118,44 @@ def local_names(func: Function) -> frozenset[str]:
     return frozenset(names)
 
 
+def _executed_nodes(func: Function) -> tuple[ast.AST, ...]:
+    """The nodes of `func` whose effects count as its own.
+
+    A nested function that `func` only defines and returns, or never refers to (a factory,
+    a decorator's wrapper, a handler registered by a decorator), doesn't run when `func`
+    runs, so its body is left out; its decorators and defaults still run. A nested function
+    that is called, passed on, or stored might run, so its body counts.
+    """
+    deferred = _deferred_functions(func)
+    found: list[ast.AST] = [func]
+    for node in found:  # breadth first, in `ast.walk` order; `found` grows as it goes
+        if node in deferred and isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            found.extend((*node.decorator_list, node.args))
+        else:
+            found.extend(ast.iter_child_nodes(node))
+    return tuple(found)
+
+
+def _deferred_functions(func: Function) -> frozenset[ast.AST]:
+    """Nested `def`s inside `func` whose name is used only as `return name`, if at all."""
+    nested = tuple(
+        node
+        for node in ast.walk(func)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node is not func
+    )
+    returned = frozenset(
+        node.value
+        for node in ast.walk(func)
+        if isinstance(node, ast.Return) and isinstance(node.value, ast.Name)
+    )
+    used = frozenset(
+        node.id
+        for node in ast.walk(func)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node not in returned
+    )
+    return frozenset(def_ for def_ in nested if def_.name not in used)
+
+
 def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -> FunctionNode:
     local = local_names(func)
     owned = caller_owned(func, ctx)
@@ -123,7 +163,7 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
     calls: list[CallSite] = []
     if isinstance(func, ast.AsyncFunctionDef):
         effects.append(Effect("is `async`", ctx.span(func)))
-    for node in ast.walk(func):
+    for node in _executed_nodes(func):
         match node:
             case ast.Global() | ast.Nonlocal():
                 keyword = "global" if isinstance(node, ast.Global) else "nonlocal"
