@@ -118,7 +118,7 @@ flowchart LR
 | Term | Meaning |
 |---|---|
 | **Value class** | Frozen dataclass, `NamedTuple`, `Enum`, frozen attrs or pydantic model, or exception class. |
-| **Service class** | A first-party plain class with collaborators. It implements a first-party interface (a `Protocol` or abstract class), or it holds a resource, an interface, another service, a third-party object, or an object from an effect module. A stateless class with public methods is also a service. Other plain classes are data with methods. Classification is structural. There is no marker. |
+| **Service class** | A first-party plain class with collaborators. It implements a first-party interface (a `Protocol` or abstract class), or it holds a resource, an interface, another service, a third-party object, or an object from an effect module. A stateless class with public methods is also a service, and so is a class whose public methods do I/O (found from the call graph; ORM entities excepted). Other plain classes are data with methods. Classification is structural. There is no marker. |
 | **Interface** | A first-party `Protocol` or abstract class. Services depend on these. |
 | **Closed type** | `Enum`, `Literal[...]`, `bool`, a `@final` class, or a union of closed types. |
 | **Deeply immutable** | Cannot change at any depth: `int`, `str`, `bytes`, `None`, `Enum`, `frozenset[T]`, `tuple[T, ...]`, `MappingProxyType`, or a frozen value class whose fields are all deeply immutable. Unknown third-party types are **mutable** unless listed in config. |

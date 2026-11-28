@@ -151,7 +151,11 @@ def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) ->
     if private_here or entered or _built_from_scoped_resource(node, ctx):
         return ()
     name = callee.fullname.rsplit(".", 1)[-1]
-    return (ctx.diagnostic(DI001, node, f"builds service `{name}` outside the composition root"),)
+    message = f"builds service `{name}` outside the composition root"
+    io = judge.io_reason(callee.fullname)
+    if io is not None:
+        message += f"; it does I/O: {io}"
+    return (ctx.diagnostic(DI001, node, message),)
 
 
 def _check_dependencies(node: ast.ClassDef, ctx: FileContext, view: SemanticView) -> Diagnostics:

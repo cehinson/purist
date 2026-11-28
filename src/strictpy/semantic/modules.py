@@ -61,6 +61,8 @@ EFFECT_MODULES: Final = frozenset(
 )
 """Modules that exist to do I/O, read the system, or coordinate threads.
 
-Core may not import them (LAY003), and a class holding an object from one of them is a
-service (`TypeJudge.is_service`).
+Core may not import them (LAY003), and a class holding an object from one of them, or
+whose methods call into one, is a service (`TypeJudge.is_service`).
 """
+AMBIENT_MODULES: Final = frozenset({"logging"})
+"""Effect modules any code may use without becoming a service: logging is ambient."""
