@@ -176,6 +176,69 @@ class Res001Test(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_res001_lookups_and_delegation_not_reported(self) -> None:
+        self.assert_typed_marks(
+            """
+            import pytest
+            from pathlib import Path
+            from typing import IO, Self
+
+            class Conn:
+                def close(self) -> None:
+                    pass
+
+                def ping(self) -> None:
+                    pass
+
+                def __enter__(self) -> Self:
+                    return self
+
+                def __exit__(self, *args: object) -> None:
+                    self.close()
+
+            def get_conn() -> Conn:
+                return Conn()
+
+            def _current_conn() -> Conn:
+                return Conn()
+
+            def open_conn() -> Conn:
+                return Conn()
+
+            class Pool:
+                def __init__(self) -> None:
+                    self._conn = Conn()
+
+                def _conn_for(self, key: str) -> Conn:
+                    return self._conn
+
+                def query(self, key: str) -> None:
+                    conn = self._conn_for(key)
+                    conn.ping()
+
+            class Wrapper:
+                def __init__(self, path: Path) -> None:
+                    self._file = open(path)
+
+                def __enter__(self) -> Self:
+                    self._file.__enter__()
+                    return self
+
+            def lookups() -> None:
+                conn = get_conn()
+                conn.ping()
+                _current_conn().ping()
+                opened = open_conn()  # E: RES001
+                opened.ping()
+                [open_conn][0]().ping()  # E: RES001
+
+            def test_rejects(path: Path) -> None:
+                with pytest.raises(OSError):
+                    f = open(path)
+            """,
+            zone=Zone.SHELL,
+        )
+
     def test_res001_root_owns_what_it_opens(self) -> None:
         self.assert_typed_marks(
             """
@@ -210,6 +273,7 @@ class Res002Test(RuleTestCase):
     def test_res002_manual_close_and_acquire(self) -> None:
         self.assert_marks(
             """
+            import os
             import threading
 
             lock = threading.Lock()
@@ -239,12 +303,13 @@ class Res002Test(RuleTestCase):
                 finally:
                     conn.close()  # E: RES002
 
-            def unrelated(log, self_obj):
+            def unrelated(log, self_obj, fd):
                 try:
                     pass
                 finally:
                     log.flush()
                     self_obj.conn.close()
+                    os.close(fd)
                     print("done")
                 ready = lock.acquire(timeout=1)
             """,
