@@ -49,7 +49,7 @@ from myapp.main import container   # ❌ anywhere
 ### LAY003 — No effect-only modules in core and kernel
 **Zones:** core, kernel · **Level:** S
 **Why:** These modules exist to do I/O, read the system, or coordinate threads.
-**Denylist:** `os`, `sys`, `subprocess`, `socket`, `io`, `shutil`, `logging`, `random`, `time`, `threading`, `multiprocessing`, `asyncio`, `sqlite3`, `requests`, `httpx`, `urllib.request`, and similar packages.
+**Denylist:** `os`, `sys`, `subprocess`, `socket`, `io`, `shutil`, `logging`, `random`, `time`, `threading`, `multiprocessing`, `asyncio`, `sqlite3`, `requests`, `httpx`, `urllib.request`, and similar packages. The project's own modules never count, even if the project is one of these (httpx's own core); LAY001 handles first-party layering.
 
 ```python
 import logging            # ❌

@@ -145,9 +145,12 @@ def _check_root_import(node: ImportNode, ctx: FileContext) -> Diagnostics:
 
 
 def _check_effect_module(node: ImportNode, ctx: FileContext) -> Diagnostics:
+    # The project's own modules are layered by LAY001, even when their name is on the list
+    # (httpx's own `from ._exceptions import ...`).
     hits = tuple(
         effect
         for target in import_targets(node, ctx)
+        if not _is_first_party(target, ctx)
         for effect in sorted(EFFECT_MODULES)
         if is_within(target, effect)
     )
