@@ -164,6 +164,32 @@ class FileContext:
         return Edit(Span(self.path, span.line, span.col, span.line, span.col), text)
 
 
+def is_main_guard(test: ast.expr) -> bool:
+    """`__name__ == "__main__"`, the test of a script's entry-point block."""
+    match test:
+        case ast.Compare(
+            left=ast.Name(id="__name__"), ops=[ast.Eq()], comparators=[ast.Constant("__main__")]
+        ):
+            return True
+        case _:
+            return False
+
+
+def main_guard_lines(tree: ast.Module) -> frozenset[int]:
+    """Lines of the module's top-level `if __name__ == "__main__":` blocks.
+
+    Such a block is the script's own entry point: it runs only when the file is executed,
+    never on import, so it is composition-root code whatever the file's zone. Its `else`
+    branch runs on import, so it is not included.
+    """
+    return frozenset(
+        line
+        for stmt in tree.body
+        if isinstance(stmt, ast.If) and is_main_guard(stmt.test)
+        for line in range(stmt.lineno, (stmt.body[-1].end_lineno or stmt.lineno) + 1)
+    )
+
+
 def build_context(  # noqa: PLR0913
     tree: ast.Module,
     *,
