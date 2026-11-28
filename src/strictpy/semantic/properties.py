@@ -227,9 +227,30 @@ class TypeJudge:
             ):
                 return False
 
-    def holds_collaborator(self, t: TypeRef) -> bool:
-        """A service or protocol (or a union with one): a dependency, not data.
+    def is_service(self, name: str) -> bool:
+        """A first-party class with collaborators, as opposed to data with methods.
 
+        A plain class (see `ClassFacts.is_plain`) is a service if it implements a
+        first-party interface (an abstract class or Protocol), or holds a resource, an
+        interface, or another service. A tree `Node`, a `Table` of rows, or a mutable
+        entity is data, so building one anywhere is fine. Classes whose bases strictpy can't
+        resolve are never services: what they hold is unknown.
+        """
+        return self._is_service(name, frozenset())
+
+    def is_interface(self, name: str) -> bool:
+        """A first-party Protocol or abstract class: something services depend on."""
+        facts = self.classes.get(name)
+        return (
+            facts is not None
+            and self._is_first_party(facts)
+            and (facts.is_protocol or facts.is_abstract or facts.ancestors[1:2] == ("abc.ABC",))
+        )
+
+    def holds_collaborator(self, t: TypeRef) -> bool:
+        """A plain class or protocol (or a union with one): maybe a dependency, not data.
+
+        Broader than `is_service`: a frozen record may hold any object it doesn't own.
         Containers like `list` and `dict` are data even though they are plain classes.
         """
         match t:
@@ -237,9 +258,48 @@ class TypeJudge:
                 facts = self.classes.get(name)
                 if facts is None or self.is_mutable_container(t):
                     return False
-                return facts.is_service or facts.is_protocol
+                return facts.is_plain or facts.is_protocol
             case UnionT(members=members):
                 return any(self.holds_collaborator(member) for member in members)
+            case (
+                TupleT()
+                | LiteralT()
+                | CallableT()
+                | TypeObjT()
+                | NoneT()
+                | TypeVarT()
+                | AnyT()
+                | UnknownT()
+            ):
+                return False
+
+    def _is_service(self, name: str, seen: frozenset[str]) -> bool:
+        facts = self.classes.get(name)
+        if facts is None or name in seen or not facts.is_plain or not self._is_first_party(facts):
+            return False
+        lineage = tuple(f for a in facts.ancestors if (f := self.classes.get(a)) is not None)
+        if any(f.has_unknown_base for f in lineage):
+            return False
+        if self.is_interface(name) or any(self.is_interface(a) for a in facts.ancestors[1:]):
+            return True
+        inner = seen | {name}
+        return any(
+            self._holds_collaborator(t, inner)
+            for f in lineage
+            if self._is_first_party(f)
+            for t in f.attribute_types
+        )
+
+    def _holds_collaborator(self, t: TypeRef, seen: frozenset[str]) -> bool:
+        match t:
+            case NamedT(fullname=name):
+                if self.is_mutable_container(t):
+                    return False
+                return (
+                    self.is_resource(t) or self.is_interface(name) or self._is_service(name, seen)
+                )
+            case UnionT(members=members):
+                return any(self._holds_collaborator(member, seen) for member in members)
             case (
                 TupleT()
                 | LiteralT()

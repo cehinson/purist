@@ -157,6 +157,10 @@ class ClassFacts:
     """Names of the class's methods, including inherited ones."""
     is_typed_dict: bool = False
     """A `TypedDict`: a plain `dict` at runtime."""
+    attribute_types: tuple[TypeRef, ...] = ()
+    """Types of every variable the class itself defines, including `self.x = ...`."""
+    has_unknown_base: bool = False
+    """A base class could not be resolved (a missing library), so the class is half-known."""
 
     @property
     def is_value(self) -> bool:
@@ -166,14 +170,19 @@ class ClassFacts:
         )
 
     @property
-    def is_service(self) -> bool:
-        """Anything with behavior and identity: not a value, record, model, protocol, newtype."""
+    def is_plain(self) -> bool:
+        """A plain class: not a value, record, model, protocol, newtype, or TypedDict.
+
+        Whether a plain class is a service depends on what it holds; see
+        `TypeJudge.is_service`.
+        """
         return not (
             self.is_value
             or self.frozen_record is False
             or self.is_model
             or self.is_protocol
             or self.is_newtype
+            or self.is_typed_dict
         )
 
 

@@ -86,7 +86,7 @@ class ResolveModelsTest(unittest.TestCase):
         self.assertIs(resolved["app.models.Plain"].frozen_record, False)
         self.assertIsNone(resolved["app.models.Theirs"].frozen_record)
         self.assertIs(resolved["app.models.Literal"].frozen_record, True)
-        self.assertFalse(resolved["app.models.Base"].is_service)
+        self.assertFalse(resolved["app.models.Base"].is_plain)
 
 
 if __name__ == "__main__":

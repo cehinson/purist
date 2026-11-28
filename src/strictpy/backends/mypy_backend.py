@@ -331,6 +331,8 @@ class _Lowering:
             is_model=pydantic is not None,
             config_ref=config_ref,
             is_typed_dict=info.typeddict_type is not None,
+            attribute_types=tuple(self.type(var_type) for _, _, var_type in variables),
+            has_unknown_base=info.fallback_to_any,
             methods=frozenset(
                 key
                 for base in info.mro
