@@ -8,6 +8,7 @@ from typing import Final
 from strictpy.config.model import ALL_ZONES, NOT_ROOT, PURE_ZONES
 from strictpy.model.diagnostics import Autofix, Diagnostic
 from strictpy.model.rules import Level, RuleMeta
+from strictpy.semantic.facts import TypeRef
 from strictpy.semantic.properties import with_reason
 from strictpy.semantic.purity import Impure, PurityTable
 from strictpy.semantic.view import SemanticView
@@ -390,10 +391,33 @@ def _effect_name(node: ast.AST, ctx: FileContext) -> str | None:
             return None
 
 
+def _built_here(tree: ast.Module) -> frozenset[str]:
+    """Module-level names this module assigns from a call: `router = APIRouter()`."""
+    return frozenset(
+        name
+        for stmt in module_statements(tree)
+        for name, value in _assigned_values(stmt)
+        if isinstance(value, ast.Call)
+    )
+
+
+def _configured_object(call: ast.Call, built: frozenset[str]) -> ast.Name | None:
+    """`router` in `router.include_router(...)`, when this module built `router`."""
+    target = call.func
+    while isinstance(target, ast.Attribute):
+        target = target.value
+    if call.func is target or not isinstance(target, ast.Name) or target.id not in built:
+        return None
+    return target
+
+
 def _check_import_time(node: ast.Module, ctx: FileContext) -> Diagnostics:
+    built = _built_here(node)
     found: list[Diagnostic] = []
     for stmt in module_statements(node):
         match stmt:
+            case ast.Expr(value=ast.Call() as call) if _configured_object(call, built) is not None:
+                pass  # configuring an object built here: the typed check decides
             case ast.Expr(value=ast.Call() as call):
                 what = f"module-level call `{ast.unparse(call.func)}(...)` runs at import time"
                 found.append(ctx.diagnostic(MOD003, stmt, what))
@@ -441,13 +465,37 @@ def _check_typed_module_values(
     return tuple(found)
 
 
+MOD003_TYPED: Final = dataclasses.replace(MOD003, level=Level.TYPED)
+
+
+def _check_configuration(node: ast.Module, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    """`router.include_router(...)` on a router built here is wiring; on anything else it is
+    an import-time effect. Without types it is not reported: Unknown is never an error."""
+    built = _built_here(node)
+    found: list[Diagnostic] = []
+    for stmt in module_statements(node):
+        if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
+            continue
+        receiver = _configured_object(stmt.value, built)
+        t = None if receiver is None else view.type_of(receiver)
+        if t is None or _builds_framework_global_type(t, ctx, view):
+            continue
+        what = f"module-level call `{ast.unparse(stmt.value.func)}(...)` runs at import time"
+        found.append(ctx.diagnostic(MOD003_TYPED, stmt, what))
+    return tuple(found)
+
+
+def _builds_framework_global_type(t: TypeRef, ctx: FileContext, view: SemanticView) -> bool:
+    return ctx.zone not in PURE_ZONES and view.judge.is_framework_global(t)
+
+
 MOD003_GRAPH: Final = dataclasses.replace(MOD003, level=Level.GRAPH)
 
 
 def _builds_framework_global(value: ast.expr, ctx: FileContext, view: SemanticView) -> bool:
     """`router = APIRouter(...)`, `users = Table(...)`: a declaration the framework expects."""
     t = view.type_of(value)
-    return ctx.zone not in PURE_ZONES and t is not None and view.judge.is_framework_global(t)
+    return t is not None and _builds_framework_global_type(t, ctx, view)
 
 
 def _check_impure_initializers(
@@ -478,6 +526,7 @@ RULES: Final = (
     on_typed(MOD001_TYPED, ast.Module, _check_typed_module_values),
     on(MOD002, ast.Module, _check_final),
     on(MOD003, ast.Module, _check_import_time),
+    on_typed(MOD003_TYPED, ast.Module, _check_configuration),
     on_graph(MOD003_GRAPH, ast.Module, _check_impure_initializers),
     on(MOD004, ast.Name, _check_environment),
     on(MOD004, ast.Attribute, _check_environment),
