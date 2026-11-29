@@ -105,9 +105,9 @@ def _aliased_method_of_mutable(call: ast.Call, callee: str, view: SemanticView) 
 
 
 def _called_for_what_it_does(callee: str, purity: PurityTable) -> bool:
-    """The project's function raises or changes outside state (`FunctionNode.acts`), or a
-    library function changes what it is given."""
-    if callee in purity.acting or callee in ADVANCES or callee in LIBRARY_MUTATORS:
+    """The project's function is a check (it raises: `PurityTable.checking`), or a library
+    function changes what it is given."""
+    if callee in purity.checking or callee in ADVANCES or callee in LIBRARY_MUTATORS:
         return True
     library = callee.split(".", maxsplit=1)[0] not in purity.first_party
     return library and callee.rsplit(".", 1)[-1] in MUTATING_METHODS

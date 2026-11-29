@@ -244,7 +244,7 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
         tuple(calls),
         is_instance_method=on_instance,
         is_async=isinstance(func, ast.AsyncFunctionDef),
-        acts=_acts(executed, _own_names(func)),
+        raises=_raises(executed),
         changes_self=changes_self,
     )
 
@@ -331,22 +331,6 @@ def _own_names(func: Function) -> frozenset[str]:
     return frozenset(found)
 
 
-def _acts(nodes: tuple[ast.AST, ...], own: frozenset[str]) -> bool:
-    """Raises or asserts, or changes a value it didn't make (`self.n = 1`, `xs.append(1)` on
-    a parameter, `REGISTRY[k] = v` on a module global). See `FunctionNode.acts`."""
-    for node in nodes:
-        match node:
-            case ast.Raise() | ast.Assert():  # `global` is an effect: the function is impure
-                return True
-            case (
-                ast.Attribute(value=value, ctx=ast.Store() | ast.Del())
-                | ast.Subscript(value=value, ctx=ast.Store() | ast.Del())
-            ) if not root_names(value) <= own:
-                return True
-            case ast.Call(func=ast.Attribute(value=value, attr=method)) if (
-                method in MUTATING_METHODS and not root_names(value) <= own
-            ):
-                return True
-            case _:
-                pass
-    return False
+def _raises(nodes: tuple[ast.AST, ...]) -> bool:
+    """Raises or asserts: a check (`FunctionNode.raises`)."""
+    return any(isinstance(node, ast.Raise | ast.Assert) for node in nodes)
