@@ -4,6 +4,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final, final
 
+NEVER_PURE: Final = ("typing.BinaryIO.", "typing.IO.", "typing.TextIO.")
+"""Under a pure pattern (`typing.*`), but streams: `file.write(...)` through a `TextIO`
+annotation writes to a file."""
+
 
 @final
 @dataclass(frozen=True, slots=True)
@@ -14,11 +18,13 @@ class Allowlist:
     prefixes: tuple[str, ...]
 
     def allows(self, fullname: str) -> bool:
-        """True if `fullname` is listed or under a listed prefix.
+        """True if `fullname` is listed or under a listed prefix, and not `NEVER_PURE`.
 
         A listed class also covers its own constructor: `builtins.zip` allows
         `builtins.zip.__init__`.
         """
+        if fullname.startswith(NEVER_PURE):
+            return False
         names = (fullname, *_constructed_class(fullname))
         return any(
             name in self.exact or any(name.startswith(p) for p in self.prefixes) for name in names

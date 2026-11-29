@@ -92,6 +92,18 @@ def _inputs_may_change(call: ast.Call, view: SemanticView) -> bool:
     ) or any(t is None or judge.mutable_reason(t) is not None for t in argument_types)
 
 
+def _aliased_method_of_mutable(call: ast.Call, callee: str, view: SemanticView) -> bool:
+    """`write = self.file.write; write(text)`: a bound method saved under a local name,
+    whose receiver is out of sight. Its class tells whether that receiver can change."""
+    owner, _, method = callee.rpartition(".")
+    return (
+        isinstance(call.func, ast.Name)
+        and method not in {"__init__", "__new__"}  # `map(...)` builds a value
+        and owner in view.judge.classes
+        and view.judge.mutable_reason(NamedT(owner)) is not None
+    )
+
+
 def _called_for_what_it_does(callee: str, purity: PurityTable) -> bool:
     """The project's function raises or changes outside state (`FunctionNode.acts`), or a
     library function changes what it is given."""
@@ -124,6 +136,8 @@ def _check_dropped_pure(
     local = frozenset() if function is None else local_names(function)
     site = call_site(call, local, ctx, view)
     if site is None or site.callee is None or _called_for_what_it_does(site.callee, purity):
+        return ()
+    if _aliased_method_of_mutable(call, site.callee, view):
         return ()
     if not isinstance(purity.of_call(site), Pure):
         return ()

@@ -354,6 +354,10 @@ def _checks_or_changes_something(node: ast.FunctionDef) -> bool:
         match inner:
             case ast.Raise() | ast.Assert() | ast.Yield() | ast.YieldFrom():
                 return True
+            case ast.Return(value=value) if value is not None and not (
+                isinstance(value, ast.Constant) and value.value is None
+            ):
+                return True  # `-> None` on a function that returns a value: an accessor
             case ast.Global() | ast.Nonlocal():
                 return True
             case (
