@@ -13,6 +13,12 @@ class AllowlistTest(unittest.TestCase):
         self.assertFalse(allowlist.allows("mathx.sqrt"))
         self.assertFalse(allowlist.allows("math"))
 
+    def test_allows_never_streams_under_a_pure_pattern(self) -> None:
+        allowlist = load_allowlist(())
+        self.assertTrue(allowlist.allows("typing.cast"))
+        for name in ("typing.IO.write", "typing.TextIO.read", "typing.BinaryIO.flush"):
+            self.assertFalse(allowlist.allows(name), name)
+
     def test_load_allowlist_shipped_file_covers_common_stdlib(self) -> None:
         allowlist = load_allowlist(("vendor.money.*",))
         for name in (

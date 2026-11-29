@@ -246,6 +246,9 @@ class Eff008Test(RuleTestCase):
             def apply(step: Callable[[int], int]) -> None:
                 step(1)
 
+            def passthrough(nothing: None) -> None:
+                return nothing
+
             @dataclass(frozen=True)
             class Totals:
                 count: int

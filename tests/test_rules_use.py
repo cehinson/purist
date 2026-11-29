@@ -162,6 +162,9 @@ class Use001Test(RuleTestCase):
                 def relabel(self) -> None:
                     self.name = "x"
 
+                def shown(self) -> str:
+                    return self.name
+
             def touch(tree: Tree) -> Tree:
                 tree.relabel()
                 return tree
@@ -191,6 +194,8 @@ class Use001Test(RuleTestCase):
                 Node(1)
                 Marker()
                 touch(tree)
+                show = tree.shown
+                show()
                 ensure("x")
                 counted()
                 built(1)  # E: USE001
