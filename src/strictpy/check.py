@@ -108,6 +108,24 @@ def check_sources(
     return tuple(sorted((*failures, *type_errors, *found), key=sort_key))
 
 
+def imported_tops(sources: tuple[Source, ...]) -> frozenset[str]:
+    """The top-level packages the files import by absolute name."""
+    found: set[str] = set()
+    for source in sources:
+        tree = parse_source(source.text, source.path)
+        if isinstance(tree, Diagnostic):
+            continue
+        for node in ast.walk(tree):
+            match node:
+                case ast.Import(names=aliases):
+                    found.update(alias.name.split(".", maxsplit=1)[0] for alias in aliases)
+                case ast.ImportFrom(module=str(module), level=0):
+                    found.add(module.split(".", maxsplit=1)[0])
+                case _:
+                    pass
+    return frozenset(found)
+
+
 def with_line_text(
     diagnostics: tuple[Diagnostic, ...], sources: tuple[Source, ...]
 ) -> tuple[Located, ...]:

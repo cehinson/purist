@@ -1,6 +1,7 @@
 """Command line interface. Composition root: reads config and files, wires, prints."""
 
 import argparse
+import dataclasses
 import difflib
 import importlib.metadata
 import importlib.util
@@ -12,7 +13,7 @@ from typing import Final
 
 from strictpy.backends.support import is_supported, mypy_requirement
 from strictpy.catalog import RULES_BY_ID, rule_meta
-from strictpy.check import Source, check_sources, source_zone, with_line_text
+from strictpy.check import Source, check_sources, imported_tops, source_zone, with_line_text
 from strictpy.config.load import find_pyproject, load_config
 from strictpy.config.model import Config, ConfigError
 from strictpy.fixes import Fixed, fix_source
@@ -20,6 +21,7 @@ from strictpy.io.allowlist_file import allowlist_patterns, load_allowlist, with_
 from strictpy.io.baseline_file import BaselineError, read_baseline, write_baseline
 from strictpy.io.files import discover, load_sources, write_source
 from strictpy.io.git import GitError, changed_lines
+from strictpy.io.packages import read_library_imports
 from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.output.formats import (
     Format,
@@ -33,6 +35,7 @@ from strictpy.output.formats import (
 from strictpy.semantic.allowlist import Allowlist
 from strictpy.semantic.backend import TypeBackend
 from strictpy.semantic.facts import TypeFacts
+from strictpy.semantic.io_inference import infer_io_modules
 from strictpy.suppress.baseline import fingerprints, new_violations, shrink
 from strictpy.suppress.comments import parse_suppressions
 from strictpy.suppress.diff import new_suppressions, only_changed
@@ -90,10 +93,12 @@ def _run(args: argparse.Namespace) -> int:
         case "baseline":
             facts = _type_facts(files, root, config, fast=args.fast)
             _warn_unresolved(facts, sources, config)
+            config = _with_inferred_io(config, sources, fast=facts is None)
             return _baseline(root, config, sources, facts, dry_run=args.dry_run)
         case _:
             facts = _type_facts(files, root, config, fast=args.fast)
             _warn_unresolved(facts, sources, config)
+            config = _with_inferred_io(config, sources, fast=facts is None)
             return _check(
                 root, config, sources=sources, read_errors=read_errors, facts=facts, args=args
             )
@@ -124,6 +129,18 @@ def _type_facts(
             f"({type(error).__name__}: {error}); running syntax rules only\n"
         )
         return None
+
+
+def _with_inferred_io(config: Config, sources: tuple[Source, ...], *, fast: bool) -> Config:
+    """Add the library modules found to do I/O by their imports to `io_modules`. Reading
+    the libraries takes a moment, so only the full (typed) check does it."""
+    if fast:
+        return config
+    project = config.first_party | frozenset(s.module.split(".", maxsplit=1)[0] for s in sources)
+    graph = read_library_imports(imported_tops(sources), project)
+    return dataclasses.replace(
+        config, io_modules=config.io_modules | infer_io_modules(graph).keys()
+    )
 
 
 def _warn_unresolved(facts: TypeFacts | None, sources: tuple[Source, ...], config: Config) -> None:
