@@ -34,6 +34,25 @@ class Mod001TypedTest(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_mod001_tests_report_only_shared_containers(self) -> None:
+        self.assert_typed_marks(
+            """
+            from typing import Final
+
+            def load() -> dict[str, int]:
+                return {}
+
+            class Runner:
+                pass
+
+            runner: Final = Runner()
+            SETTINGS: Final = load()  # E: MOD001
+            NAMES: Final = ["a"]  # E: MOD001
+            """,
+            zone=Zone.SHELL,
+            is_test=True,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

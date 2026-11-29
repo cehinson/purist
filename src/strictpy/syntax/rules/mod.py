@@ -481,7 +481,8 @@ def _check_typed_module_values(
             # is wider than what is stored.
             t = view.type_of(value) or variable.type
             reason = view.judge.mutable_reason(t, framework_ok=ctx.zone not in PURE_ZONES)
-            if reason is None:
+            # A test module's `runner = CliRunner()` is a tool; a shared list leaks between tests.
+            if reason is None or (ctx.is_test and not view.judge.is_mutable_container(t)):
                 continue
             what = f"module-level `{name}` has mutable type `{view.judge.describe(t)}`"
             found.append(ctx.diagnostic(MOD001_TYPED, stmt, with_reason(what, reason)))
