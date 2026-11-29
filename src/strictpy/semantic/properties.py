@@ -4,6 +4,7 @@ These are strictpy's own rules about types. Backends only describe types; they n
 decide whether one is immutable.
 """
 
+import dataclasses
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, final
@@ -167,6 +168,28 @@ class TypeJudge:
     does_io: MappingProxyType[str, str] = MappingProxyType({})
     """First-party classes with an instance method that does I/O, from the call graph, and
     why (`purity.io_functions`)."""
+    service_interfaces: frozenset[str] = frozenset()
+    """First-party interfaces that a service implements (`with_service_interfaces`)."""
+
+    def with_service_interfaces(self) -> "TypeJudge":
+        """This judge, knowing which interfaces are service interfaces.
+
+        An interface is one if a class implementing it is a service. That class may be a
+        service because it holds another service interface, so this grows to a fixpoint.
+        """
+        found: frozenset[str] = frozenset()
+        while True:
+            judge = dataclasses.replace(self, service_interfaces=found)
+            grown = found | frozenset(
+                ancestor
+                for name, facts in self.classes.items()
+                if judge.is_service(name)
+                for ancestor in facts.ancestors
+                if judge.is_interface(ancestor)
+            )
+            if grown == found:
+                return judge
+            found = grown
 
     def is_resource(self, t: TypeRef) -> bool:
         """Something with a lifetime: a context manager that also has `close()` or similar.
@@ -248,19 +271,24 @@ class TypeJudge:
     def is_service(self, name: str) -> bool:
         """A first-party class with collaborators, as opposed to data with methods.
 
-        A plain class (see `ClassFacts.is_plain`) is a service if it:
-        - implements a first-party interface (an abstract class or Protocol);
-        - holds a resource, an interface, another service, or a third-party object such as
-          a database engine or SDK client; or
-        - has no state but public methods (`SystemClock.now()`): behavior only; or
-        - has a public method (or `__init__`, `__call__`) that does I/O
-          (`PostgresListener.run()` connects to a database), though it holds only plain
-          values like a URL. A mapped entity (an ORM model: its attributes are descriptors
-          such as `Mapped[int]`) stays data even if a method reads the clock.
+        Only evidence makes a plain class (see `ClassFacts.is_plain`) a service:
+        - a public method (or `__init__`, `__call__`) does I/O (`PostgresListener.run()`
+          connects to a database), though it holds only plain values like a URL; or
+        - it holds, in an attribute that is never `None`, a resource, a third-party object
+          such as a database engine or SDK client, a first-party Protocol (how injected
+          dependencies are typed), another service, or a service interface.
+
+        And from that evidence: an abstract class that a service implements is a service
+        interface, and every class implementing it is a service too (`FakeClock`, because
+        `SystemClock` reads the clock). Implementing or holding a value interface
+        (`BaseSpecifier`, a Specification) is not evidence, and neither is an optional
+        back-reference (`environment: Env | None` on a syntax tree node).
 
         A tree `Node`, a `Table` of rows, or a mutable entity is data, so building one
-        anywhere is fine. Classes whose bases strictpy can't resolve are never services:
-        what they hold is unknown, and an unresolved base may be an ORM model's.
+        anywhere is fine. So is a mapped entity (an ORM model, whose attributes are
+        descriptors such as `Mapped[int]`), even if a method reads the clock. Classes whose
+        bases strictpy can't resolve are never services: what they hold is unknown, and an
+        unresolved base may be an ORM model's.
         """
         return self._is_service(name, frozenset())
 
@@ -327,11 +355,8 @@ class TypeJudge:
         mapped = any(self.is_descriptor(t) for f in own for t in f.attribute_types)
         if self.io_reason(name) is not None and not mapped:
             return True
-        if self.is_interface(name) or any(self.is_interface(a) for a in facts.ancestors[1:]):
+        if any(a in self.service_interfaces for a in facts.ancestors):
             return True
-        if not any(f.has_state for f in own):
-            # Behavior without state (`SystemClock.now()`); a sentinel has no public methods.
-            return any(not method.startswith("_") for method in facts.methods)
         inner = seen | {name}
         return any(self._holds_collaborator(t, inner) for f in own for t in f.attribute_types)
 
@@ -342,11 +367,15 @@ class TypeJudge:
                     return False
                 return (
                     self.is_resource(t)
-                    or self.is_interface(name)
-                    or self._is_service(name, seen)
+                    or self._is_dependency_protocol(name)
+                    or self._is_service(name, seen)  # a service interface counts here too
                     or self._is_library_object(name)
                 )
             case UnionT(members=members):
+                # `X | None` is an optional or back-reference, set later if at all: a real
+                # optional dependency shows itself when used, as I/O.
+                if any(isinstance(member, NoneT) for member in members):
+                    return False
                 return any(self._holds_collaborator(member, seen) for member in members)
             case (
                 TupleT()
@@ -359,6 +388,12 @@ class TypeJudge:
                 | UnknownT()
             ):
                 return False
+
+    def _is_dependency_protocol(self, name: str) -> bool:
+        """A first-party Protocol: what an injected dependency is typed as (DI002). Its
+        implementations are structural, often in a library, so they can't be the evidence."""
+        facts = self.classes.get(name)
+        return facts is not None and facts.is_protocol and self._is_first_party(facts)
 
     def _is_library_object(self, name: str) -> bool:
         """An object with behavior from outside the project.
