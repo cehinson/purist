@@ -8,7 +8,7 @@ from typing import Final
 from strictpy.config.model import ALL_ZONES, NOT_ROOT, PURE_ZONES
 from strictpy.model.diagnostics import Autofix, Diagnostic
 from strictpy.model.rules import Level, RuleMeta
-from strictpy.semantic.facts import TypeRef
+from strictpy.semantic.facts import NamedT, TypeRef
 from strictpy.semantic.properties import with_reason
 from strictpy.semantic.purity import Impure, PurityTable
 from strictpy.semantic.view import SemanticView
@@ -498,8 +498,20 @@ def _check_configuration(node: ast.Module, ctx: FileContext, view: SemanticView)
         if t is None or _builds_framework_global_type(t, ctx, view):
             continue
         what = f"module-level call `{ast.unparse(stmt.value.func)}(...)` runs at import time"
-        found.append(ctx.diagnostic(MOD003_TYPED, stmt, what))
+        found.append(ctx.diagnostic(MOD003_TYPED, stmt, what, fix=_declaration_hint(t, ctx)))
     return tuple(found)
+
+
+def _declaration_hint(t: TypeRef, ctx: FileContext) -> str | None:
+    """The fix, plus how to declare the receiver's class a framework global, in the shell:
+    a CLI spec or registry filled at import time may be a declaration that does no I/O."""
+    if not isinstance(t, NamedT) or ctx.zone in PURE_ZONES:
+        return None
+    short = t.fullname.rsplit(".", 1)[-1]
+    return (
+        f"{MOD003.fix} If `{short}` only records declarations, like a router or a parser "
+        f'spec, list it: `framework_globals = ["{t.fullname}"]`.'
+    )
 
 
 def _builds_framework_global_type(t: TypeRef, ctx: FileContext, view: SemanticView) -> bool:

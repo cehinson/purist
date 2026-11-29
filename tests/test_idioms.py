@@ -179,6 +179,41 @@ class FrameworkGlobalsTest(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_mod003_configuring_an_object_suggests_declaring_its_class(self) -> None:
+        source = """
+            from typing import Final
+
+            class Spec:
+                def __init__(self) -> None:
+                    self.flags: list[str] = []
+
+                def add(self, flag: str) -> None:
+                    self.flags.append(flag)
+
+            spec: Final = Spec()
+            spec.add("--verbose")
+            pair: Final = divmod(7, 2)
+            pair.count(1)
+            """
+
+        def fixes(zone: Zone) -> dict[str, str]:
+            found = run_typed(source, self.rules, zone=zone)
+            return {d.what: d.fix for d in found if d.rule_id == "MOD003"}
+
+        shell = fixes(Zone.SHELL)
+        self.assertEqual(
+            shell["module-level call `spec.add(...)` runs at import time"],
+            f"{mod.MOD003.fix} If `Spec` only records declarations, like a router or a parser "
+            'spec, list it: `framework_globals = ["app.adapters.mod.Spec"]`.',
+        )
+        self.assertEqual(
+            shell["module-level call `pair.count(...)` runs at import time"], mod.MOD003.fix
+        )
+        core = fixes(Zone.CORE)
+        self.assertEqual(
+            core["module-level call `spec.add(...)` runs at import time"], mod.MOD003.fix
+        )
+
     def test_core_may_not(self) -> None:
         found = run_typed(self.SOURCE, self.rules, zone=Zone.CORE, config=FRAMEWORK_CONFIG)
         messages = {d.what for d in found if d.rule_id == "MOD001"}
