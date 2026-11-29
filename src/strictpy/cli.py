@@ -89,9 +89,11 @@ def _run(args: argparse.Namespace) -> int:
             return EXIT_CLEAN
         case "baseline":
             facts = _type_facts(files, root, config, fast=args.fast)
+            _warn_unresolved(facts, sources, config)
             return _baseline(root, config, sources, facts, dry_run=args.dry_run)
         case _:
             facts = _type_facts(files, root, config, fast=args.fast)
+            _warn_unresolved(facts, sources, config)
             return _check(
                 root, config, sources=sources, read_errors=read_errors, facts=facts, args=args
             )
@@ -122,6 +124,33 @@ def _type_facts(
             f"({type(error).__name__}: {error}); running syntax rules only\n"
         )
         return None
+
+
+def _warn_unresolved(facts: TypeFacts | None, sources: tuple[Source, ...], config: Config) -> None:
+    """Say which imported packages mypy could not see: rules that need types are blind to
+    them, so their absence must not look like a clean result."""
+    if facts is None:
+        return
+    project = config.first_party | frozenset(s.module.split(".", maxsplit=1)[0] for s in sources)
+    unresolved = sorted(facts.unresolved - project)
+    if not unresolved:
+        return
+    installed = tuple(name for name in unresolved if importlib.util.find_spec(name) is not None)
+    absent = tuple(name for name in unresolved if name not in installed)
+    sys.stderr.write(unresolved_warning(absent, installed))
+
+
+def unresolved_warning(absent: Sequence[str], untyped: Sequence[str]) -> str:
+    """The warning for packages mypy could not see, split by why."""
+    parts = (
+        *((f"not installed: {', '.join(absent)}",) if absent else ()),
+        *((f"installed without type information: {', '.join(untyped)}",) if untyped else ()),
+    )
+    return (
+        f"strictpy: mypy can't see some imported packages ({'; '.join(parts)}). Rules that "
+        "need types say nothing about code that uses them. Install them where strictpy "
+        "runs, or add their stubs (`types-...`).\n"
+    )
 
 
 def _analyze(files: tuple[Path, ...], root: Path, config: Config) -> TypeFacts:

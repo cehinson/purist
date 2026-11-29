@@ -18,6 +18,7 @@ from strictpy.semantic.purity import (
     FunctionNode,
     IoPath,
     PurityTable,
+    blocking_functions,
     infer_purity,
     io_functions,
 )
@@ -88,6 +89,8 @@ def check_sources(
     purity = dataclasses.replace(purity, ambient=_purity(graph, ambient, judge.first_party))
     io_modules = EFFECT_MODULES | config.io_modules
     io = io_functions((node for _, node in graph), allowlist, judge.first_party, io_modules)
+    blocking = blocking_functions((node for _, node in graph), judge.first_party)
+    purity = dataclasses.replace(purity, io=io, blocking=blocking)
     judge = dataclasses.replace(
         judge, does_io=_classes_doing_io(graph, io)
     ).with_service_interfaces()

@@ -207,5 +207,45 @@ def fine(shape: Shape) -> str:
         )
 
 
+class Sum005Test(RuleTestCase):
+    rules = tuple(rule for rule in sumtypes.RULES if rule.meta.id == "SUM005")
+
+    def test_sum005_closed_match_missing_a_variant_reported(self) -> None:
+        self.assert_typed_marks(
+            """
+            from dataclasses import dataclass
+            from enum import Enum
+
+            class Status(Enum):
+                ACTIVE = 1
+                SUSPENDED = 2
+
+            @dataclass(frozen=True)
+            class Ok:
+                value: int
+
+            @dataclass(frozen=True)
+            class Failed:
+                reason: str
+
+            def label(status: Status, result: Ok | Failed, text: str) -> str:
+                match text:
+                    case "a":
+                        return "a"
+                match status:  # E: SUM005
+                    case Status.ACTIVE:
+                        return "on"
+                match result:  # E: SUM005
+                    case Ok():
+                        return "ok"
+                match result:
+                    case Ok():
+                        return "ok"
+                    case Failed():
+                        return "failed"
+            """,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

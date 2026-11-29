@@ -52,6 +52,15 @@ SUM003: Final = RuleMeta(
     why="a match on an open first-party Protocol or ABC can never be exhaustive.",
     fix="type the subject as a union of the concrete classes: `type Shape = Circle | Square`.",
 )
+SUM005: Final = RuleMeta(
+    id="SUM005",
+    title="A match on a closed type handles every variant",
+    zones=ALL_ZONES,
+    level=Level.TYPED,
+    why="a variant with no case falls through the match silently: a new outcome, or one "
+    "forgotten, is never handled.",
+    fix="add a `case` for each missing variant (mypy's message names them).",
+)
 SUM004: Final = RuleMeta(
     id="SUM004",
     title="No open class hierarchies",
@@ -97,6 +106,18 @@ def _check_wildcard(node: ast.Match, ctx: FileContext, view: SemanticView) -> Di
         and _is_irrefutable(case.pattern)
         and not _is_assert_never(case.body, ctx)
     )
+
+
+def _check_exhaustive(node: ast.Match, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    # An open subject can't be matched exhaustively; mypy's check is only ours on closed ones.
+    if node.lineno not in view.types.inexhaustive_matches:
+        return ()
+    judge = view.judge
+    subject = view.type_of(node.subject)
+    if subject is None or not judge.is_closed(subject):
+        return ()
+    what = f"match on closed type `{judge.describe(subject)}` misses a variant"
+    return (ctx.diagnostic(SUM005, node, what),)
 
 
 def _variant_subject(test: ast.expr, ctx: FileContext, view: SemanticView) -> ast.expr | None:
@@ -233,4 +254,5 @@ RULES: Final = (
     on_typed(SUM002, ast.If, _check_if_dispatch),
     on_typed(SUM003, ast.Match, _check_open_subject),
     on(SUM004, ast.ClassDef, _check_subclass),
+    on_typed(SUM005, ast.Match, _check_exhaustive),
 )
