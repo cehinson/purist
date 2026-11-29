@@ -165,11 +165,23 @@ def _deferred_functions(func: Function) -> frozenset[ast.AST]:
     return frozenset(def_ for def_ in nested if def_.name not in used)
 
 
-def receiver_of(call: ast.Call, func: Function, ctx: FileContext) -> Receiver | None:
-    """Whose object a method call in `func` runs on (`CallSite.receiver`)."""
+def receiver_of(
+    call: ast.Call, func: Function, ctx: FileContext, view: SemanticView
+) -> Receiver | None:
+    """Whose object a method call in `func` runs on (`CallSite.receiver`). Through the
+    class (`Base.__init__(self, message)`), it is the first argument's."""
+    return _receiver(call, _owners(func, ctx), view)
+
+
+def _receiver(call: ast.Call, whose: "_Owners", view: SemanticView) -> Receiver | None:
     if not isinstance(call.func, ast.Attribute):
         return None
-    return _owners(func, ctx).receiver(call.func.value)
+    target = call.func.value
+    if isinstance(view.type_of(target), TypeObjT):
+        if not call.args:
+            return None  # a class or static method: it gets no object to change
+        target = call.args[0]
+    return whose.receiver(target)
 
 
 def _on_instance(func: Function, ctx: FileContext) -> bool:
@@ -216,12 +228,10 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
                     blocks=name in BLOCKING_CALLS,
                 )
                 effects.append(effect)
-            case ast.Call(func=callee):
+            case ast.Call():
                 site = call_site(node, local, ctx, view)
-                if site is not None and isinstance(callee, ast.Attribute):
-                    site = dataclasses.replace(site, receiver=whose.receiver(callee.value))
                 if site is not None:
-                    calls.append(site)
+                    calls.append(dataclasses.replace(site, receiver=_receiver(node, whose, view)))
             case _:
                 pass
         mutation = parameter_mutation(node, owned, ctx, view) if owned else None
@@ -274,11 +284,19 @@ class _Owners:
     def of(func: Function, *, on_instance: bool, is_method: bool) -> "_Owners":
         params = tuple(p.arg for p in parameters(func))
         first = params[0] if is_method and params else None
+        # A nested function's body counts as its outer function's, so its parameters are
+        # objects given to the function too.
+        nested = (
+            p.arg
+            for node in ast.walk(func)
+            if isinstance(node, _SCOPES) and node is not func
+            for p in parameters(node)
+        )
         return _Owners(
             own=_own_names(func),
             self_name=first if on_instance else None,
             cls_name=None if on_instance else first,
-            parameters=frozenset(params),
+            parameters=frozenset((*params, *nested)),
         )
 
     def receiver(self, expr: ast.expr) -> Receiver | None:
@@ -296,13 +314,21 @@ class _Owners:
 
 
 def _own_names(func: Function) -> frozenset[str]:
-    """Names that hold values the function made itself: those assigned in it. A parameter
-    is one of them only once rebound (`xs = list(xs)`)."""
-    return frozenset(
-        node.id
-        for node in ast.walk(func)
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
-    )
+    """Names that hold values the function made itself: those assigned in it, including
+    `except E as name` and names a `match` pattern binds. A parameter is one of them only
+    once rebound (`xs = list(xs)`)."""
+    found: set[str] = set()
+    for node in ast.walk(func):
+        match node:
+            case ast.Name(id=name, ctx=ast.Store()):
+                found.add(name)
+            case ast.ExceptHandler(name=str(name)) | ast.MatchAs(name=str(name)):
+                found.add(name)
+            case ast.MatchStar(name=str(name)) | ast.MatchMapping(rest=str(name)):
+                found.add(name)
+            case _:
+                pass
+    return frozenset(found)
 
 
 def _acts(nodes: tuple[ast.AST, ...], own: frozenset[str]) -> bool:

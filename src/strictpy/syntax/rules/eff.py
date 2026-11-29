@@ -228,7 +228,7 @@ def _check_impure_calls(
     site = call_site(node, local_names(outermost), ctx, view)
     if site is None:
         return ()
-    receiver = receiver_of(node, outermost, ctx)
+    receiver = receiver_of(node, outermost, ctx, view)
     if site.callee in purity.changing and receiver in {Receiver.PARAMETER, Receiver.SHARED}:
         # Changing `self` is no effect inside the method, so the call is where it shows.
         whose = "an object it was given" if receiver is Receiver.PARAMETER else "shared state"
