@@ -8,13 +8,28 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = []
+keywords = ["linter", "static-analysis", "functional-core", "immutability", "mypy"]
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: 3.15",
+    "Topic :: Software Development :: Quality Assurance",
+    "Typing :: Typed",
 ]
+
+[project.optional-dependencies]
+# The type tier. The backend uses mypy's internals, so the range is the one tested.
+types = ["mypy>=2.4.1,<2.5"]
+
+[project.urls]
+Repository = "https://github.com/cehinson/strictpy"
+Documentation = "https://github.com/cehinson/strictpy/blob/main/docs/RULES.md"
 
 [project.scripts]
 strictpy = "strictpy.cli:main"
@@ -130,7 +145,7 @@ partial_also = [
 [dependency-groups]
 dev = [
     "hypothesis>=6.170.17",
-    "mypy>=2.4.1",
+    "mypy>=2.4.1,<2.5",  # same range as the `types` extra
     "pydantic>=2.14.4",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
