@@ -77,9 +77,9 @@ class FunctionNode:
     is_instance_method: bool = False
     """A method that runs on an instance: not a staticmethod or classmethod."""
     is_async: bool = False
-    acts: bool = False
-    """Raises or asserts, or changes something outside its own locals (`self.x = ...`,
-    `REGISTRY[name] = cls`): it may be called for that rather than for its result."""
+    raises: bool = False
+    """Raises or asserts: it may be called to check something rather than for its result.
+    (What it changes is an effect, or `changes_self`.)"""
     changes_self: bool = False
     """A method that changes its own object (`self.n += 1`, `self.items.append(x)`). Not an
     effect by itself: it is one for a caller whose object that is not its own."""
@@ -111,10 +111,6 @@ def with_receiver_effects(
     module global. On `self` it makes the caller a changing method instead; on an object
     the function made itself it is no effect."""
     return tuple(_with_changes(node, changing) for node in functions)
-
-
-CONSTRUCTORS: Final = (".__init__", ".__post_init__", ".__new__")
-"""What a constructor changes is the object it is building."""
 
 
 def _with_changes(node: FunctionNode, changing: frozenset[str]) -> FunctionNode:
@@ -311,8 +307,9 @@ class PurityTable:
     """The project's functions that do I/O (`io_functions`)."""
     blocking: MappingProxyType[str, IoPath] = MappingProxyType({})
     """The project's plain functions that wait on I/O (`blocking_functions`)."""
-    acting: frozenset[str] = frozenset()
-    """The project's functions that raise or change outside state (`FunctionNode.acts`)."""
+    checking: frozenset[str] = frozenset()
+    """The project's functions that raise or assert, themselves or through a callee: called
+    for the check, perhaps, rather than for their result."""
     changing: frozenset[str] = frozenset()
     """The project's methods that change their own object (`methods_changing_self`)."""
 

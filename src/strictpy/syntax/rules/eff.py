@@ -13,7 +13,6 @@ from strictpy.syntax.callgraph import call_site, function_fullname, local_names,
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.effects import (
     EFFECTFUL_CALLS,
-    MUTATING_METHODS,
     caller_owned,
     parameter_mutation,
 )
@@ -345,7 +344,7 @@ def _does_nothing(
     ):
         return False
     return not any(
-        isinstance(call, ast.Call) and view.definition_of(call.func) in purity.acting
+        isinstance(call, ast.Call) and view.definition_of(call.func) in purity.checking
         for call in ast.walk(node)
     )
 
@@ -377,8 +376,6 @@ def _checks_or_changes_something(node: ast.FunctionDef) -> bool:
                 ast.Attribute(ctx=ast.Store() | ast.Del())
                 | ast.Subscript(ctx=ast.Store() | ast.Del())
             ):
-                return True
-            case ast.Call(func=ast.Attribute(attr=method)) if method in MUTATING_METHODS:
                 return True
             case _:
                 pass

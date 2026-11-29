@@ -15,7 +15,6 @@ from strictpy.semantic.facts import ClassFacts, TypeFacts
 from strictpy.semantic.modules import AMBIENT_MODULES, EFFECT_MODULES
 from strictpy.semantic.properties import TypeJudge
 from strictpy.semantic.purity import (
-    CONSTRUCTORS,
     FunctionNode,
     IoPath,
     PurityTable,
@@ -96,8 +95,10 @@ def check_sources(
     io_modules = EFFECT_MODULES | config.io_modules
     io = io_functions((node for _, node in graph), allowlist, judge.first_party, io_modules)
     blocking = blocking_functions((node for _, node in graph), allowlist, judge.first_party)
-    acting = _acting(node for _, node in graph)
-    purity = dataclasses.replace(purity, io=io, blocking=blocking, acting=acting, changing=changing)
+    checking = _checking(node for _, node in graph)
+    purity = dataclasses.replace(
+        purity, io=io, blocking=blocking, checking=checking, changing=changing
+    )
     judge = dataclasses.replace(
         judge, does_io=_classes_doing_io(graph, io)
     ).with_service_interfaces()
@@ -204,16 +205,11 @@ def _purity(
     )
 
 
-def _acting(nodes: Iterable[FunctionNode]) -> frozenset[str]:
-    """The functions that raise or change outside state (`FunctionNode.acts`), themselves
-    or through a callee: a check that calls the helper that raises is a check too. What a
-    constructor changes is the object it builds, so calling one doesn't spread."""
+def _checking(nodes: Iterable[FunctionNode]) -> frozenset[str]:
+    """The functions that raise or assert, themselves or through a callee: a function that
+    calls the helper that raises is a check too (`PurityTable.checking`)."""
     functions = tuple(nodes)
-    found = {
-        node.fullname
-        for node in functions
-        if node.acts and not node.fullname.endswith(CONSTRUCTORS)
-    }
+    found = {node.fullname for node in functions if node.raises}
     grown = True
     while grown:
         before = len(found)
