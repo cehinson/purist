@@ -53,6 +53,7 @@ class ScopedServiceTest(RuleTestCase):
     def test_di001_service_built_from_a_resource_the_function_opens(self) -> None:
         self.assert_typed_marks(
             """
+            import time
             from contextlib import AbstractContextManager
             from typing import Protocol
 
@@ -86,7 +87,7 @@ class ScopedServiceTest(RuleTestCase):
 
             class SystemClock(Clock):
                 def now(self) -> float:
-                    return 0.0
+                    return time.time()
 
             SYSTEM_CLOCK = SystemClock()  # E: DI001
             """,

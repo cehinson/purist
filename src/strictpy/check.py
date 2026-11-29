@@ -89,7 +89,9 @@ def check_sources(
     )
     io_modules = EFFECT_MODULES | config.io_modules
     io = io_functions((node for _, node in graph), allowlist, judge.first_party, io_modules)
-    judge = dataclasses.replace(judge, does_io=_classes_doing_io(graph, io))
+    judge = dataclasses.replace(
+        judge, does_io=_classes_doing_io(graph, io)
+    ).with_service_interfaces()
     found = tuple(
         diagnostic
         for source, ctx in typed

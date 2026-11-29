@@ -8,6 +8,7 @@ from tests.support import DEFAULT_CONFIG, RuleTestCase, run_typed
 
 SERVICES: Final = """
 import sqlite3
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Protocol
@@ -34,7 +35,7 @@ class Clock(ABC):
 
 class SystemClock(Clock):
     def now(self) -> float:
-        return 0.0
+        return time.time()
 
 class Node:
     def __init__(self, value: int, after: "Node | None" = None) -> None:
@@ -75,7 +76,101 @@ def handler(connection: sqlite3.Connection) -> OrderService:
             zone=Zone.SHELL,
         )
 
-    def test_di001_stateless_and_library_holding_services_reported(self) -> None:
+    def test_di001_value_classes_are_not_services(self) -> None:
+        self.assert_typed_marks(
+            """
+import abc
+from collections.abc import Iterable
+from typing import Protocol
+
+class BaseSpecifier(abc.ABC):
+    @abc.abstractmethod
+    def contains(self, version: str) -> bool: ...
+
+class SpecifierSet(BaseSpecifier):
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def contains(self, version: str) -> bool:
+        return version in self.text
+
+class Specification:
+    def is_satisfied_by(self, candidate: str) -> bool:
+        raise NotImplementedError
+
+class AndSpecification(Specification):
+    def __init__(self, one: Specification, other: Specification) -> None:
+        self.one = one
+        self.other = other
+
+    def is_satisfied_by(self, candidate: str) -> bool:
+        return self.one.is_satisfied_by(candidate) and self.other.is_satisfied_by(candidate)
+
+class Loader(Protocol):
+    def load(self, name: str) -> str: ...
+
+class Environment:
+    def __init__(self, loader: Loader) -> None:
+        self.loader = loader
+
+class Node:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.environment: Environment | None = None
+
+class Bag:
+    def __init__(self, items: Iterable[str]) -> None:
+        self.items = items
+
+def parse(text: str, loader: Loader) -> tuple[object, ...]:
+    either = AndSpecification(Specification(), Specification())
+    return (SpecifierSet(text), either, Node(text), Bag(()), Environment(loader))  # E: DI001
+""",
+            zone=Zone.SHELL,
+        )
+
+    def test_di001_implementers_of_a_service_interface_are_services(self) -> None:
+        self.assert_typed_marks(
+            SERVICES
+            + """
+class FrozenClock(Clock):
+    def __init__(self, at: float) -> None:
+        self.at = at
+
+    def now(self) -> float:
+        return self.at
+
+class Ticker:
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+
+class Scheduler(ABC):
+    @abstractmethod
+    def due(self) -> bool: ...
+
+class ClockScheduler(Scheduler):
+    def __init__(self, clock: Clock) -> None:
+        self.clock = clock
+
+    def due(self) -> bool:
+        return self.clock.now() > 0
+
+class NeverScheduler(Scheduler):
+    def due(self) -> bool:
+        return False
+
+class Source:
+    def __init__(self, source: SystemClock | float) -> None:  # E: DI002
+        self.source = source
+
+def build() -> tuple[FrozenClock, Ticker, NeverScheduler, Source]:
+    clock = FrozenClock(1.0)  # E: DI001
+    return clock, Ticker(clock), NeverScheduler(), Source(1.0)  # E: DI001, DI001, DI001
+""",
+            zone=Zone.SHELL,
+        )
+
+    def test_di001_library_holding_services_reported_stateless_classes_not(self) -> None:
         self.assert_typed_marks(
             SERVICES
             + """
@@ -104,7 +199,7 @@ class Buffer:
         self.out = io.StringIO()
 
 def build(patch: pytest.MonkeyPatch) -> None:
-    print(Hasher(), Patcher(patch), Missing())  # E: DI001, DI001
+    print(Hasher(), Patcher(patch), Missing())  # E: DI001
     print(Hub(), Buffer())  # E: DI001
 """,
             zone=Zone.SHELL,
