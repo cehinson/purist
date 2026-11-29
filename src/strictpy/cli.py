@@ -10,6 +10,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
+from strictpy.backends.support import is_supported, mypy_requirement
 from strictpy.catalog import RULES_BY_ID, rule_meta
 from strictpy.check import Source, check_sources, source_zone, with_line_text
 from strictpy.config.load import find_pyproject, load_config
@@ -105,6 +106,25 @@ def _type_facts(
     if importlib.util.find_spec("mypy") is None:
         sys.stderr.write("strictpy: mypy is not installed; running syntax rules only\n")
         return None
+    version = importlib.metadata.version("mypy")
+    if is_supported(version):
+        return _analyze(files, root, config)
+    sys.stderr.write(
+        f"strictpy: mypy {version} is untested; strictpy supports mypy{mypy_requirement()}. "
+        "Trying it anyway.\n"
+    )
+    try:
+        return _analyze(files, root, config)
+    # The root's crash handler: a mypy whose internals changed must not stop the syntax tier.
+    except Exception as error:  # noqa: BLE001
+        sys.stderr.write(
+            f"strictpy: the type tier failed with mypy {version} "
+            f"({type(error).__name__}: {error}); running syntax rules only\n"
+        )
+        return None
+
+
+def _analyze(files: tuple[Path, ...], root: Path, config: Config) -> TypeFacts:
     from strictpy.backends.mypy_backend import MypyBackend  # noqa: PLC0415 (mypy is optional)
 
     backend: TypeBackend = MypyBackend()

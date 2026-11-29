@@ -26,6 +26,10 @@ your code against the packages installed in the environment strictpy runs in, so
 belongs in the project's own environment: a global install (`uv tool install`) can't see
 the project's dependencies. Without the extra, strictpy runs the syntax tier only.
 
+strictpy's type tier uses mypy's internals, so the extra pins the mypy versions it is tested
+with (currently `>=2.4.1,<2.5`). With another mypy installed, strictpy warns and tries it;
+if the type tier fails, it says why and runs the syntax rules alone.
+
 ## Usage
 
 Configure zones in `pyproject.toml`:
@@ -105,6 +109,7 @@ make install   # uv sync: ruff and mypy into .venv
 make format    # ruff format + safe fixes
 make check     # lint (ruff, mypy) + tests (100% line and branch coverage) + strictpy on itself and its tests
 make versions  # the tests on every supported Python, 3.12 to 3.15
+make mypy-latest  # the tests against the newest mypy, before widening the supported range
 make help      # all targets
 ```
 
