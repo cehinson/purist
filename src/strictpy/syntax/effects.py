@@ -74,6 +74,23 @@ clock, randomness, the process. A class that makes them is a service. `print()`,
 attributes don't make a tree or a record something to inject."""
 
 
+BLOCKING_CALLS: Final = frozenset(
+    {
+        "builtins.input",
+        "builtins.open",
+        "json.dump",
+        "json.load",
+        "marshal.dump",
+        "marshal.load",
+        "pickle.dump",
+        "pickle.load",
+        "tomllib.load",
+    }
+)
+"""The `EFFECTFUL_CALLS` that wait on files or the console. Reading the clock or making a
+UUID is I/O, but returns at once."""
+
+
 MUTATING_METHODS: Final = frozenset(
     {
         "add",

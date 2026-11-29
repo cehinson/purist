@@ -80,5 +80,45 @@ their own with `io_modules`.
 Core may not import them (LAY003), and a class holding an object from one of them, or
 whose methods call into one, is a service (`TypeJudge.is_service`).
 """
+BLOCKING_MODULES: Final = frozenset(
+    {
+        "boto3",
+        "botocore",
+        "confluent_kafka",
+        "ftplib",
+        "http.client",
+        "imaplib",
+        "kafka",
+        "os.popen",
+        "os.system",
+        "os.wait",
+        "os.waitpid",
+        "paramiko",
+        "pathlib.Path.open",
+        "pathlib.Path.read_bytes",
+        "pathlib.Path.read_text",
+        "pathlib.Path.write_bytes",
+        "pathlib.Path.write_text",
+        "pika",
+        "poplib",
+        "psycopg2",
+        "pymongo",
+        "pymysql",
+        "redis",
+        "requests",
+        "shutil",
+        "smtplib",
+        "socket",
+        "sqlite3",
+        "subprocess",
+        "time.sleep",
+        "urllib.request",
+        "urllib3",
+    }
+)
+"""Modules and functions that wait on I/O: in an `async def`, they stall the event loop.
+Prefixes, like `EFFECT_MODULES`."""
+ASYNC_SUBMODULES: Final = frozenset({"redis.asyncio"})
+"""Parts of `BLOCKING_MODULES` that are made for event loops."""
 AMBIENT_MODULES: Final = frozenset({"logging"})
 """Effect modules any code may use without becoming a service: logging is ambient."""

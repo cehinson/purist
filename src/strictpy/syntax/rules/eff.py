@@ -1,15 +1,21 @@
 """EFF: effects. Core and kernel code is deterministic and does not leak mutable state. Core."""
 
 import ast
+from collections.abc import Sequence
 from typing import Final
 
-from strictpy.config.model import PURE_ZONES, Zone
+from strictpy.config.model import ALL_ZONES, PURE_ZONES, Zone
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.purity import Impure, PurityTable
 from strictpy.semantic.view import SemanticView
-from strictpy.syntax.callgraph import call_site, local_names
+from strictpy.syntax.callgraph import call_site, function_fullname, local_names
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.effects import EFFECTFUL_CALLS, caller_owned, parameter_mutation
+from strictpy.syntax.effects import (
+    EFFECTFUL_CALLS,
+    MUTATING_METHODS,
+    caller_owned,
+    parameter_mutation,
+)
 from strictpy.syntax.engine import Diagnostics, on, on_graph, on_typed
 from strictpy.syntax.flow import Finding, State, Tracker, analyze
 from strictpy.syntax.patterns import (
@@ -235,8 +241,108 @@ def _outermost_function(func: Function, ctx: FileContext) -> Function:
     return outer
 
 
+CACHES: Final = frozenset({"functools.cache", "functools.lru_cache"})
+
+EFF007: Final = RuleMeta(
+    id="EFF007",
+    title="Cached functions don't do I/O",
+    in_tests=False,
+    zones=ALL_ZONES,
+    level=Level.GRAPH,
+    why="a cache keyed by the arguments keeps the first answer forever: a cached database "
+    "read or clock read serves stale data, and the I/O silently stops happening.",
+    fix="cache only pure functions; for I/O, read once in the composition root and pass the "
+    "value in, or use a cache with expiry in the shell.",
+)
+EFF008: Final = RuleMeta(
+    id="EFF008",
+    title="Core functions return a value",
+    in_tests=False,
+    zones=frozenset({Zone.CORE}),
+    level=Level.SYNTAX,
+    why="a pure function's result is all it does, so one that returns None does nothing: "
+    "it is dead code, or it has an effect strictpy didn't catch.",
+    fix="return the result, or move the function to the shell if it exists for an effect. "
+    "A check that only raises (a validator) is fine.",
+)
+
+
+def _cache_decorator(func: Function, ctx: FileContext) -> str | None:
+    for decorator in func.decorator_list:
+        target = decorator.func if isinstance(decorator, ast.Call) else decorator
+        name = ctx.qualified_name(target)
+        if name in CACHES:
+            return name.rsplit(".", 1)[-1]
+    return None
+
+
+def _check_cached_io(
+    node: Function, ctx: FileContext, view: SemanticView, purity: PurityTable
+) -> Diagnostics:
+    cache = _cache_decorator(node, ctx)
+    fullname = function_fullname(node, ctx)
+    path = None if fullname is None else purity.io.get(fullname)
+    arguments = parameters(node)[1:] if ctx.is_method(node) else parameters(node)
+    # Without arguments, a cached function is a lazily built singleton: other rules cover it.
+    if cache is None or path is None or not arguments:
+        return ()
+    return (
+        ctx.diagnostic(
+            EFF007, node, f"`@{cache}` on `{node.name}`, which does I/O: {path.shown()}"
+        ),
+    )
+
+
+def _check_returns_none(node: ast.FunctionDef, ctx: FileContext) -> Diagnostics:
+    returns = node.returns
+    if not (isinstance(returns, ast.Constant) and returns.value is None):
+        return ()
+    if node.name.startswith("__") or ctx.enclosing_function(node) is not None:
+        return ()  # a dunder hook, or a local helper that may fill a local value
+    decorators = (ctx.qualified_name(d) for d in node.decorator_list)
+    if any(d not in {"builtins.staticmethod", "builtins.classmethod"} for d in decorators):
+        return ()  # registered, abstract, overloaded, ...: called for what it is, not does
+    if _is_stub(node.body) or _checks_or_changes_something(node):
+        return ()
+    return (ctx.diagnostic(EFF008, node, f"`{node.name}` returns None in core code"),)
+
+
+def _is_stub(body: Sequence[ast.stmt]) -> bool:
+    """Only a docstring, `pass` or `...`: an interface or a placeholder."""
+    return all(
+        isinstance(stmt, ast.Pass)
+        or (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant))
+        for stmt in body
+    )
+
+
+def _checks_or_changes_something(node: ast.FunctionDef) -> bool:
+    """Raises, asserts or yields (a validator or generator), or visibly changes something:
+    an attribute, an item, or a container (`self.n += 1`, `xs.append(1)`). Those effects
+    are other rules' to report (EFF004, IMM001); this rule is for the ones nothing sees."""
+    for inner in ast.walk(node):
+        match inner:
+            case ast.Raise() | ast.Assert() | ast.Yield() | ast.YieldFrom():
+                return True
+            case ast.Global() | ast.Nonlocal():
+                return True
+            case (
+                ast.Attribute(ctx=ast.Store() | ast.Del())
+                | ast.Subscript(ctx=ast.Store() | ast.Del())
+            ):
+                return True
+            case ast.Call(func=ast.Attribute(attr=method)) if method in MUTATING_METHODS:
+                return True
+            case _:
+                pass
+    return False
+
+
 RULES: Final = (
     on_graph(EFF002, ast.Call, _check_impure_calls),
+    on_graph(EFF007, ast.FunctionDef, _check_cached_io),
+    on_graph(EFF007, ast.AsyncFunctionDef, _check_cached_io),
+    on(EFF008, ast.FunctionDef, _check_returns_none),
     on(EFF001, ast.Call, _check_effectful_call),
     on(EFF003, ast.Global, _check_global),
     on(EFF003, ast.Nonlocal, _check_global),

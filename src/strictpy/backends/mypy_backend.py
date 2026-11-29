@@ -15,10 +15,11 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final, final
 
-from mypy import build
+from mypy import build, errorcodes
 from mypy.errors import CompileError
 from mypy.lookup import lookup_fully_qualified
 from mypy.main import process_options
+from mypy.modulefinder import BuildSource
 from mypy.nodes import (
     AssignmentStmt,
     Block,
@@ -90,6 +91,7 @@ from strictpy.semantic.facts import (
 )
 
 MYPY_RULE_ID: Final = "MYPY"
+EXHAUSTIVE: Final = "exhaustive-match"
 ERROR_LINE: Final = re.compile(
     r"^(?P<path>.+?):(?P<line>\d+):(?P<col>\d+): error: "
     r"(?P<message>.*?)(?:  \[(?P<code>[\w-]+)\])?$"
@@ -111,6 +113,12 @@ class MypyBackend:
         """Type-check `files` and lower mypy's results into facts."""
         args = ["--show-column-numbers", "--no-error-summary", *_config_args(root)]
         sources, options = process_options([*args, *(str(f) for f in files)])
+        # SUM005 needs mypy's exhaustiveness check. Unless the project turned it on itself,
+        # its errors are strictpy's to report, not the project's type errors.
+        # The config's codes are still names here; mypy resolves them when the build starts.
+        ours = EXHAUSTIVE not in options.enable_error_code
+        options.enabled_error_codes.add(errorcodes.EXHAUSTIVE_MATCH)
+        options.disabled_error_codes.discard(errorcodes.EXHAUSTIVE_MATCH)
         for source in sources:
             assert source.path is not None  # files given by path always have one
             source.text = Path(source.path).read_text(encoding="utf-8")
@@ -128,17 +136,60 @@ class MypyBackend:
             )
         lowering = _Lowering()
         texts = {source.module: source.text or "" for source in sources}
+        errors = _errors(result.errors, root)
+        inexhaustive = _inexhaustive_matches(errors, sources, root)
         modules = {
-            name: lowering.module(tree, result.types, texts[name].splitlines())
+            name: dataclasses.replace(
+                lowering.module(tree, result.types, texts[name].splitlines()),
+                inexhaustive_matches=inexhaustive.get(name, frozenset()),
+            )
             for name, tree in result.files.items()
             if name in texts
         }
         return TypeFacts(
             modules=MappingProxyType(modules),
             classes=MappingProxyType(dict(lowering.classes)),
-            type_errors=tuple(e for e in _errors(result.errors, root) if e.span.path in checked),
+            type_errors=tuple(
+                e for e in errors if e.span.path in checked and not (ours and _is_inexhaustive(e))
+            ),
             canonical_names=MappingProxyType(_canonical_names(names, result.files)),
+            unresolved=_unresolved(result, frozenset(texts)),
         )
+
+
+def _is_inexhaustive(error: Diagnostic) -> bool:
+    return error.what.endswith(f"[{EXHAUSTIVE}]")
+
+
+def _inexhaustive_matches(
+    errors: tuple[Diagnostic, ...], sources: list[BuildSource], root: Path
+) -> dict[str, frozenset[int]]:
+    """For each checked module, the lines of the `match` statements that miss a case."""
+    modules = {
+        relative_display(Path(s.path).resolve(), root): s.module
+        for s in sources
+        if s.path is not None
+    }
+    found: dict[str, set[int]] = {}
+    for error in errors:
+        module = modules.get(error.span.path)
+        if module is not None and _is_inexhaustive(error):
+            found.setdefault(module, set()).add(error.span.line)
+    return {module: frozenset(lines) for module, lines in found.items()}
+
+
+def _unresolved(result: build.BuildResult, checked: frozenset[str]) -> frozenset[str]:
+    """Top-level packages the checked modules import that mypy could not find: not
+    installed, or installed without type information."""
+    missing = result.manager.missing_modules
+    return frozenset(
+        top
+        for module in checked
+        if module in result.graph
+        for dep in result.graph[module].suppressed
+        if missing.get(dep) == build.SuppressionReason.NOT_FOUND
+        and (top := dep.split(".", maxsplit=1)[0]) not in result.graph
+    )
 
 
 def _canonical_names(names: tuple[str, ...], files: dict[str, MypyFile]) -> dict[str, str]:

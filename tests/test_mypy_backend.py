@@ -163,6 +163,30 @@ class MypyBackendTest(unittest.TestCase):
         self.assertEqual(error.span.path, "tests/test_core.py")
         self.assertIn("[assignment]", error.what)
 
+    def test_analyze_inexhaustive_matches_recorded_and_not_project_errors(self) -> None:
+        source = "def f(text: str) -> None:\n    match text:\n        case 'a':\n            pass\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "m.py").write_text(source, encoding="utf-8")
+            (root / "pyproject.toml").write_text("[tool.mypy]\n", encoding="utf-8")
+            ours = MypyBackend().analyze((root / "m.py",), root)
+            (root / "pyproject.toml").write_text(
+                '[tool.mypy]\nenable_error_code = ["exhaustive-match"]\n', encoding="utf-8"
+            )
+            theirs = MypyBackend().analyze((root / "m.py",), root)
+        self.assertEqual(ours.modules["m"].inexhaustive_matches, frozenset({2}))
+        self.assertEqual(ours.type_errors, ())
+        self.assertEqual(theirs.modules["m"].inexhaustive_matches, frozenset({2}))
+        self.assertIn("[exhaustive-match]", theirs.type_errors[0].what)
+
+    def test_analyze_unresolved_imports_by_top_level_package(self) -> None:
+        source = "import json\nimport no_such_pkg_q.sub\nfrom no_such_pkg_r import x\n"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "m.py").write_text(source, encoding="utf-8")
+            facts = MypyBackend().analyze((root / "m.py",), root)
+        self.assertEqual(facts.unresolved, frozenset({"no_such_pkg_q", "no_such_pkg_r"}))
+
     def test_analyze_not_implemented_classes_are_abstract(self) -> None:
         source = textwrap.dedent(
             '''

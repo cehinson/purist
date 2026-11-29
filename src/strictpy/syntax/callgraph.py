@@ -25,7 +25,13 @@ from strictpy.semantic.facts import (
 from strictpy.semantic.purity import CallSite, Effect, FunctionNode
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.effects import EFFECTFUL_CALLS, IO_CALLS, caller_owned, parameter_mutation
+from strictpy.syntax.effects import (
+    BLOCKING_CALLS,
+    EFFECTFUL_CALLS,
+    IO_CALLS,
+    caller_owned,
+    parameter_mutation,
+)
 from strictpy.syntax.patterns import parameters
 
 type Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -172,7 +178,12 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
                 effects.append(Effect("awaits", ctx.span(node)))
             case ast.Call(func=callee) if (name := ctx.qualified_name(callee)) in EFFECTFUL_CALLS:
                 shown = str(name).removeprefix("builtins.")
-                effect = Effect(f"calls `{shown}()`", ctx.span(node), is_io=name in IO_CALLS)
+                effect = Effect(
+                    f"calls `{shown}()`",
+                    ctx.span(node),
+                    is_io=name in IO_CALLS,
+                    blocks=name in BLOCKING_CALLS,
+                )
                 effects.append(effect)
             case ast.Call():
                 site = call_site(node, local, ctx, view)
@@ -187,5 +198,10 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
         ctx.qualified_name(decorator) == "builtins.classmethod" for decorator in func.decorator_list
     )
     return FunctionNode(
-        fullname, ctx.span(func), tuple(effects), tuple(calls), is_instance_method=on_instance
+        fullname,
+        ctx.span(func),
+        tuple(effects),
+        tuple(calls),
+        is_instance_method=on_instance,
+        is_async=isinstance(func, ast.AsyncFunctionDef),
     )

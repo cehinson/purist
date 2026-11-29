@@ -203,6 +203,8 @@ class ModuleTypes:
     """Module-level variables defined in this module."""
     definitions: MappingProxyType[SpanKey, str] = MappingProxyType({})
     """For expressions that refer to a function or method: its full name."""
+    inexhaustive_matches: frozenset[int] = frozenset()
+    """Lines of `match` statements the checker found to miss a case."""
 
 
 @final
@@ -218,3 +220,6 @@ class TypeFacts:
     """Requested names that are defined elsewhere than where they were named, and where:
     `socket.htons` is `_socket.htons`, `sqlalchemy.select.*` is
     `sqlalchemy.sql._selectable_constructors.select.*`. Call graphs use the latter."""
+    unresolved: frozenset[str] = frozenset()
+    """Top-level packages the checked files import that the backend could not find. Their
+    classes and functions have no types, so rules that need types say nothing about them."""

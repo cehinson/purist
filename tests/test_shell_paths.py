@@ -239,3 +239,31 @@ def test_changed_lines_git_missing_or_failing(
 
     monkeypatch.setattr(git, "_git", ls_files_fails)
     assert changed_lines(tmp_path, "--cached") == GitError("boom")
+
+
+def test_check_unresolved_imports_warned_by_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = make_project(tmp_path)
+    (root / "src" / "app" / "store.py").write_text(
+        "import json\nimport no_such_package_xyz.client\nimport sortedcontainers\n"
+        "from app import calc\n",
+        encoding="utf-8",
+    )
+    _, _, err = run_cli(root, monkeypatch, capsys, "check")
+    assert (
+        "mypy can't see some imported packages (not installed: no_such_package_xyz; "
+        "installed without type information: sortedcontainers)" in err
+    )
+    for command in ("baseline", "check"):
+        (root / "src" / "app" / "store.py").write_text("import json\n", encoding="utf-8")
+        _, _, err = run_cli(root, monkeypatch, capsys, command)
+        assert "can't see" not in err
+    _, _, err = run_cli(root, monkeypatch, capsys, "check", "--fast")
+    assert "can't see" not in err
+
+
+def test_unresolved_warning_names_only_the_reasons_present() -> None:
+    assert "not installed: a, b)" in cli.unresolved_warning(("a", "b"), ())
+    only_untyped = cli.unresolved_warning((), ("c",))
+    assert "(installed without type information: c)" in only_untyped

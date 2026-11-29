@@ -13,7 +13,7 @@ Verdicts spread from callees to callers until nothing changes. This handles recu
 without a separate strongly-connected-components pass.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, final
@@ -21,7 +21,7 @@ from typing import Final, final
 from strictpy.config.model import is_within
 from strictpy.model.diagnostics import Span
 from strictpy.semantic.allowlist import Allowlist
-from strictpy.semantic.modules import AMBIENT_MODULES
+from strictpy.semantic.modules import AMBIENT_MODULES, ASYNC_SUBMODULES, BLOCKING_MODULES
 
 
 @final
@@ -34,6 +34,9 @@ class Effect:
     is_io: bool = False
     """Reaches outside the program: files, the clock, the process (`effects.IO_CALLS`).
     Mutating an argument, `global`, `await` and `print()` are effects, but not I/O."""
+    blocks: bool = False
+    """Waits on the outside world, so it stalls an event loop (`effects.BLOCKING_CALLS`):
+    `open()` does, reading the clock doesn't."""
 
 
 @final
@@ -57,6 +60,7 @@ class FunctionNode:
     calls: tuple[CallSite, ...]
     is_instance_method: bool = False
     """A method that runs on an instance: not a staticmethod or classmethod."""
+    is_async: bool = False
 
 
 @final
@@ -139,11 +143,44 @@ def io_functions(
     for I/O (`io_modules`, except logging). Unknown library calls don't count, and neither
     do calls within the project: when checking httpx itself, `httpx` is just the project.
     """
-    nodes = tuple(functions)
     modules = io_modules - AMBIENT_MODULES
+
+    def into_io(callee: str) -> bool:
+        return not allowlist.allows(callee) and any(is_within(callee, m) for m in modules)
+
+    return _effect_paths(
+        tuple(functions),
+        lambda node: _direct_io(node, first_party, lambda e: e.is_io, into_io),
+    )
+
+
+def blocking_functions(
+    functions: Iterable[FunctionNode], first_party: frozenset[str]
+) -> MappingProxyType[str, IoPath]:
+    """The plain (not `async`) functions that wait on I/O, directly or through plain
+    callees: what an `async def` must not call without handing it to a thread. Calling an
+    `async def` only makes a coroutine, so async callees don't count."""
+    plain = tuple(node for node in functions if not node.is_async)
+    return _effect_paths(
+        plain, lambda node: _direct_io(node, first_party, lambda e: e.blocks, is_blocking_call)
+    )
+
+
+def is_blocking_call(callee: str) -> bool:
+    """A library call that waits on I/O: into `BLOCKING_MODULES`, but not their async APIs."""
+    return any(is_within(callee, m) for m in BLOCKING_MODULES) and not any(
+        is_within(callee, m) for m in ASYNC_SUBMODULES
+    )
+
+
+def _effect_paths(
+    nodes: tuple[FunctionNode, ...], direct: Callable[[FunctionNode], str | None]
+) -> MappingProxyType[str, IoPath]:
+    """Each function with a `direct` effect, or a callee in `nodes` with one, and the
+    shortest call chain to it."""
     found: dict[str, IoPath] = {}
     for node in nodes:
-        what = _direct_io(node, allowlist, first_party, modules)
+        what = direct(node)
         if what is not None:
             found[node.fullname] = IoPath((node.fullname,), what)
     added = True
@@ -160,12 +197,13 @@ def io_functions(
 
 def _direct_io(
     node: FunctionNode,
-    allowlist: Allowlist,
     first_party: frozenset[str],
-    io_modules: frozenset[str],
+    counts: Callable[[Effect], bool],
+    into_io: Callable[[str], bool],
 ) -> str | None:
-    """What `node` itself does that is I/O, if anything."""
-    effect = next((effect for effect in node.effects if effect.is_io), None)
+    """What `node` itself does that is I/O, if anything: an effect that `counts`, or a call
+    to a library function `into_io` accepts."""
+    effect = next((effect for effect in node.effects if counts(effect)), None)
     if effect is not None:
         return effect.what
     call = next(
@@ -174,8 +212,7 @@ def _direct_io(
             for call in node.calls
             if call.callee is not None
             and call.callee.split(".", maxsplit=1)[0] not in first_party
-            and not allowlist.allows(call.callee)
-            and any(is_within(call.callee, module) for module in io_modules)
+            and into_io(call.callee)
         ),
         None,
     )
@@ -195,6 +232,10 @@ class PurityTable:
     ambient: "PurityTable | None" = None
     """The same project with ambient modules (logging) counted as pure: for judging work
     sent to threads, which may log. None means this table already is that."""
+    io: MappingProxyType[str, IoPath] = MappingProxyType({})
+    """The project's functions that do I/O (`io_functions`)."""
+    blocking: MappingProxyType[str, IoPath] = MappingProxyType({})
+    """The project's plain functions that wait on I/O (`blocking_functions`)."""
 
     @property
     def with_ambient(self) -> "PurityTable":
