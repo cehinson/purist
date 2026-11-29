@@ -102,6 +102,7 @@ def active_rules(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> tuple[Synta
         if ctx.zone in rule.meta.zones
         and (rule.meta.in_tests or not ctx.is_test)
         and rule.meta.id not in ctx.config.disable
+        and (not rule.meta.opt_in or rule.meta.id in ctx.config.enable)
         and (has_types or rule.meta.level is Level.SYNTAX)
     )
 

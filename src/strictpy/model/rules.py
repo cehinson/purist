@@ -30,3 +30,6 @@ class RuleMeta:
     """False for rules about object design that test code legitimately breaks: test doubles
     keep state and subclass real classes, tests wire concrete objects, and concurrency
     tests run effects on threads on purpose."""
+    opt_in: bool = False
+    """Off unless the project lists it in `enable`: rules that are right but report more
+    than most projects will act on."""

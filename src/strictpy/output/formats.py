@@ -114,8 +114,10 @@ def render_rule(meta: RuleMeta) -> str:
     zones = ", ".join(sorted(zone.value for zone in meta.zones)) + (
         "" if meta.in_tests else " (not in tests)"
     )
+    opt_in = f'  off by default: turn on with `enable = ["{meta.id}"]`\n' if meta.opt_in else ""
     return (
         f"{meta.id}  {meta.title}\n"
+        f"{opt_in}"
         f"  zones: {zones}\n"
         f"  level: {meta.level.value}\n"
         f"  why:   {meta.why}\n"

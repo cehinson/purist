@@ -68,6 +68,8 @@ class Config:
     suppression_budget: int = 0
     """Suppressions a change may add before `--diff` reports SUP004."""
     disable: frozenset[str] = frozenset()
+    enable: frozenset[str] = frozenset()
+    """Opt-in rules to run (`RuleMeta.opt_in`)."""
     kind: ProjectKind = ProjectKind.APPLICATION
     raise_policy: RaisePolicy = RaisePolicy.VALUES
     """Resolved when loading: absent, it follows `kind`."""

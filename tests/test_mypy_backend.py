@@ -180,7 +180,10 @@ class MypyBackendTest(unittest.TestCase):
         self.assertIn("[exhaustive-match]", theirs.type_errors[0].what)
 
     def test_analyze_unresolved_imports_by_top_level_package(self) -> None:
-        source = "import json\nimport no_such_pkg_q.sub\nfrom no_such_pkg_r import x\n"
+        source = (
+            "import json\nimport json.no_such_sub_q\nimport no_such_pkg_q.sub\n"
+            "from no_such_pkg_r import x\n"
+        )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "m.py").write_text(source, encoding="utf-8")

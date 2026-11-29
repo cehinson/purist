@@ -31,6 +31,9 @@ class Aio001Test(RuleTestCase):
             async def later() -> None:
                 await asyncio.sleep(0)
 
+            async def fetch() -> dict[str, object]:
+                return load_config("remote.json")  # E: AIO001
+
             async def handler(path: Path) -> None:
                 settings()  # E: AIO001
                 time.sleep(1)  # E: AIO001
@@ -40,6 +43,7 @@ class Aio001Test(RuleTestCase):
                 stamp()
                 await later()
                 await asyncio.to_thread(settings)
+                asyncio.create_task(fetch())
                 asyncio.get_running_loop().run_in_executor(None, lambda: settings())
 
             def plain() -> None:
@@ -189,8 +193,18 @@ class Eff008Test(RuleTestCase):
                 def visit(x: int) -> None:
                     found.append(x)
 
+                count = 0
+
+                def tally() -> None:
+                    nonlocal count
+                    count += 1
+
+                def unused(x: int) -> None:  # E: EFF008
+                    x + 1
+
                 for x in xs:
                     visit(x)
+                    tally()
                 return tuple(found)
 
             @dataclass(frozen=True)
@@ -198,7 +212,7 @@ class Eff008Test(RuleTestCase):
                 count: int
 
                 def __post_init__(self) -> None:
-                    pass
+                    self.count + 1
 
                 @staticmethod
                 def noop(n: int) -> None:  # E: EFF008
@@ -206,7 +220,7 @@ class Eff008Test(RuleTestCase):
 
                 @abstractmethod
                 def hook(self) -> None:
-                    pass
+                    return None
 
             class Counter:
                 def __init__(self) -> None:

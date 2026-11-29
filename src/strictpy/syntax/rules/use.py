@@ -24,7 +24,6 @@ from strictpy.semantic.purity import Pure, PurityTable
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.callgraph import call_site, local_names
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.effects import MUTATING_METHODS
 from strictpy.syntax.engine import Diagnostics, on_graph, on_typed
 
 ADVANCES: Final = frozenset({"builtins.next", "builtins.iter"})
@@ -71,15 +70,13 @@ def _may_have_effects(call: ast.Call) -> bool:
 
 
 def _receiver_may_change(call: ast.Call, view: SemanticView) -> bool:
-    """A method on a mutable object may change the object, which purity doesn't count."""
+    """A method on a mutable object may change the object, which purity doesn't count. On
+    an immutable one (`money.add(other)`), it can only return a new value. A module or a
+    class (`Money.zero()`) has no type here, or an immutable one."""
     match call.func:
-        case ast.Attribute(value=receiver, attr=method):
-            if method in MUTATING_METHODS:
-                return True
+        case ast.Attribute(value=receiver):
             t = view.type_of(receiver)
-            if t is None or isinstance(t, TypeObjT):
-                return False  # a module's function, or a class's static or class method
-            return view.judge.mutable_reason(t) is not None or isinstance(t, AnyT)
+            return t is not None and view.judge.mutable_reason(t) is not None
         case _:
             return False
 
