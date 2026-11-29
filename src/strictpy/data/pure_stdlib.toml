@@ -25,7 +25,8 @@ pure = [
     "builtins.object.*",
     # Builtin containers: building and changing a local container is pure
     "builtins.list.*", "builtins.dict.*", "builtins.set.*", "builtins.bytearray.*",
-    "builtins.BaseException.*",
+    "builtins.BaseException.*", "builtins.BaseExceptionGroup.*", "builtins.ExceptionGroup.*",
+    "sys.intern",
 
     # Pure modules (and their C implementations)
     "_hashlib.*", "_operator.*", "_collections.*", "_functools.*",

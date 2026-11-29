@@ -103,6 +103,20 @@ class Mod003GraphTest(RuleTestCase):
             (10,),
         )
 
+    def test_mod003_tests_may_skip_on_a_missing_dependency(self) -> None:
+        source = """
+            import sys
+            from typing import Final
+
+            import pytest
+
+            pytest.importorskip("tomllib")  # {mark}
+            tomllib: Final = pytest.importorskip("tomllib")  # {mark}
+            NAMES: Final = sys.intern("a")
+            """
+        self.assert_typed_marks(source.format(mark="E: MOD003"), zone=Zone.SHELL)
+        self.assert_typed_marks(source.format(mark="ok"), zone=Zone.SHELL, is_test=True)
+
     def _lines(self, source: str) -> tuple[int, ...]:
         return tuple(d.span.line for d in run_typed(source, self.rules, zone=Zone.SHELL))
 

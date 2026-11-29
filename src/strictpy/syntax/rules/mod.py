@@ -18,6 +18,8 @@ from strictpy.syntax.effects import EFFECTFUL_CALLS
 from strictpy.syntax.engine import Diagnostics, on, on_graph, on_typed
 from strictpy.syntax.patterns import is_fresh_mutable
 
+TEST_SETUP_CALLS: Final = frozenset({"pytest.importorskip", "_pytest.outcomes.importorskip"})
+"""Calls a test module makes at import time by design: skip it if a dependency is absent."""
 IMPORT_TIME_EFFECTS: Final = EFFECTFUL_CALLS | frozenset(
     {
         "asyncio.get_event_loop",
@@ -435,6 +437,10 @@ def _check_import_time(node: ast.Module, ctx: FileContext) -> Diagnostics:
         match stmt:
             case ast.Expr(value=ast.Call() as call) if _configured_object(call, built) is not None:
                 pass  # configuring an object built here: the typed check decides
+            case ast.Expr(value=ast.Call(func=func)) if (
+                ctx.is_test and ctx.qualified_name(func) in TEST_SETUP_CALLS
+            ):
+                pass
             case ast.Expr(value=ast.Call() as call):
                 what = f"module-level call `{ast.unparse(call.func)}(...)` runs at import time"
                 found.append(ctx.diagnostic(MOD003, stmt, what))
@@ -548,6 +554,8 @@ def _check_impure_initializers(
                 calls = ()
         for call in calls:
             site = call_site(call, frozenset(), ctx, view)
+            if site is not None and ctx.is_test and site.callee in TEST_SETUP_CALLS:
+                continue
             if site is not None and isinstance(purity.of_call(site), Impure):
                 what = f"`{site.shown}(...)` runs at import time and is impure: "
                 found.append(ctx.diagnostic(MOD003_GRAPH, stmt, what + purity.explain(site)))
