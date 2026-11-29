@@ -5,8 +5,10 @@ from typing import Final
 
 from strictpy.config.model import NOT_ROOT, PURE_ZONES, ProjectKind, RaisePolicy, Zone
 from strictpy.model.rules import Level, RuleMeta
+from strictpy.semantic.facts import NamedT, TupleT, TypeRef
+from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.engine import Diagnostics, on
+from strictpy.syntax.engine import Diagnostics, on, on_typed
 
 BROAD_EXCEPTIONS: Final = frozenset({"builtins.Exception", "builtins.BaseException"})
 PROGRAMMER_ERRORS: Final = frozenset({"builtins.AssertionError", "builtins.NotImplementedError"})
@@ -164,8 +166,85 @@ def _check_import_fallback(node: ast.Try, ctx: FileContext) -> Diagnostics:
     return (ctx.diagnostic(ERR003, node, "import wrapped in `except ImportError`"),)
 
 
+ERR005: Final = RuleMeta(
+    id="ERR005",
+    title="No hidden raises in core",
+    in_tests=False,
+    opt_in=True,
+    zones=frozenset({Zone.CORE}),
+    level=Level.TYPED,
+    why="`table[key]`, `next(items)` and `int(text)` raise when the input isn't what was "
+    "hoped: a failure ERR002 would want in the return type, hidden in an expression.",
+    fix="use the total form and handle the missing case: `table.get(key)`, "
+    "`next(items, None)`, or parse `text` in the shell and pass the number in.",
+)
+LOOKUP_RAISES: Final = frozenset(
+    {
+        "builtins.dict",
+        "collections.OrderedDict",
+        "collections.abc.Mapping",
+        "collections.abc.MutableMapping",
+        "types.MappingProxyType",
+        "typing.Mapping",
+        "typing.MutableMapping",
+    }
+)
+"""Mappings whose `[key]` raises `KeyError` (not `defaultdict` or `Counter`)."""
+INDEX_RAISES: Final = frozenset({"builtins.str", "builtins.bytes", "builtins.list"})
+PARSES: Final = frozenset({"builtins.int", "builtins.float"})
+
+
+def _named(t: TypeRef | None) -> str | None:
+    return t.fullname if isinstance(t, NamedT) else None
+
+
+def _guarded(node: ast.Subscript, ctx: FileContext) -> bool:
+    """Inside `if key in table:` (or its `x if key in table else y`)."""
+    shown = (ast.unparse(node.slice), ast.unparse(node.value))
+    for ancestor in ctx.ancestors(node):
+        if isinstance(ancestor, ast.If | ast.IfExp):
+            for test in ast.walk(ancestor.test):
+                if (
+                    isinstance(test, ast.Compare)
+                    and isinstance(test.ops[0], ast.In)
+                    and (ast.unparse(test.left), ast.unparse(test.comparators[0])) == shown
+                ):
+                    return True
+    return False
+
+
+def _check_hidden_lookup(node: ast.Subscript, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    if not isinstance(node.ctx, ast.Load) or _guarded(node, ctx):
+        return ()
+    if _named(view.type_of(node.value)) not in LOOKUP_RAISES:
+        return ()
+    what = f"`{ast.unparse(node)}` raises `KeyError` when the key is missing"
+    return (ctx.diagnostic(ERR005, node, what),)
+
+
+def _check_hidden_raise_call(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    name = ctx.qualified_name(node.func)
+    what = None
+    match node.func:
+        case _ if name == "builtins.next" and len(node.args) == 1:
+            what = "`next()` without a default raises `StopIteration` when nothing is left"
+        case _ if name in PARSES and len(node.args) == 1:
+            if _named(view.type_of(node.args[0])) == "builtins.str":
+                shown = name.removeprefix("builtins.")
+                what = f"`{shown}()` of a string raises `ValueError` when it isn't a number"
+        case ast.Attribute(value=receiver, attr="index"):
+            receiver_type = view.type_of(receiver)
+            if isinstance(receiver_type, TupleT) or _named(receiver_type) in INDEX_RAISES:
+                what = "`.index()` raises `ValueError` when the item isn't there"
+        case _:
+            pass
+    return () if what is None else (ctx.diagnostic(ERR005, node, what),)
+
+
 RULES: Final = (
     on(ERR001, ast.ExceptHandler, _check_broad_pure),
+    on_typed(ERR005, ast.Subscript, _check_hidden_lookup),
+    on_typed(ERR005, ast.Call, _check_hidden_raise_call),
     on(ERR002, ast.Raise, _check_raise),
     on(ERR003, ast.Try, _check_import_fallback),
     on(ERR004, ast.ExceptHandler, _check_broad_shell),

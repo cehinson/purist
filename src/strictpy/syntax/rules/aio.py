@@ -5,25 +5,12 @@ from typing import Final
 
 from strictpy.config.model import Zone
 from strictpy.model.rules import Level, RuleMeta
-from strictpy.semantic.facts import NamedT, TypeRef
 from strictpy.semantic.purity import PurityTable, is_blocking_call
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.callgraph import call_site, local_names
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.effects import BLOCKING_CALLS
 from strictpy.syntax.engine import Diagnostics, on_graph
-
-AWAITABLE: Final = frozenset(
-    {
-        "typing.Awaitable",
-        "typing.Coroutine",
-        "collections.abc.Awaitable",
-        "collections.abc.Coroutine",
-        "asyncio.futures.Future",
-        "asyncio.tasks.Task",
-    }
-)
-ASYNC_PROTOCOL: Final = frozenset({"__await__", "__aenter__", "__aiter__"})
 
 AIO001: Final = RuleMeta(
     id="AIO001",
@@ -36,16 +23,6 @@ AIO001: Final = RuleMeta(
     fix="use the library's async API, or run it on a thread: "
     "`await asyncio.to_thread(func, *args)`.",
 )
-
-
-def _is_awaitable(t: TypeRef | None, view: SemanticView) -> bool:
-    """A coroutine, task, or async context manager: made for the event loop."""
-    if not isinstance(t, NamedT):
-        return False
-    facts = view.class_facts(t.fullname)
-    ancestors = (t.fullname,) if facts is None else facts.ancestors
-    methods = frozenset() if facts is None else facts.methods
-    return any(a in AWAITABLE for a in ancestors) or bool(methods & ASYNC_PROTOCOL)
 
 
 def _blocking_reason(
@@ -61,10 +38,8 @@ def _blocking_reason(
     path = purity.blocking.get(site.callee)
     if path is not None:
         return path.shown()
-    library = site.callee.split(".", maxsplit=1)[0] not in purity.first_party
-    if library and is_blocking_call(site.callee) and not _is_awaitable(view.type_of(call), view):
-        return f"calls `{site.callee}`"
-    return None
+    # The project's own functions are judged by `blocking`, library calls by their module.
+    return f"calls `{site.callee}`" if is_blocking_call(site.callee) else None
 
 
 def _check_blocking(

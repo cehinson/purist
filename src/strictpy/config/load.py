@@ -27,6 +27,7 @@ _LIST_KEYS: Final = frozenset(
         "source_roots",
         "exclude",
         "disable",
+        "enable",
         "allowed_raises",
         "io_modules",
     }
@@ -98,6 +99,7 @@ def parse_config(raw: Mapping[str, object]) -> ConfigResult:
         baseline=baseline,
         suppression_budget=budget,
         disable=frozenset(lists["disable"]),
+        enable=frozenset(lists["enable"]),
         kind=kind,
         raise_policy=policy,
         io_modules=frozenset(lists["io_modules"]),

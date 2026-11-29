@@ -82,6 +82,43 @@ class Use001Test(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_use001_values_class_methods_and_unknowns(self) -> None:
+        self.assert_typed_marks(
+            """
+            from dataclasses import dataclass
+            from typing import Any
+
+            @dataclass(frozen=True)
+            class Money:
+                cents: int
+
+                def add(self, other: "Money") -> "Money":
+                    return Money(self.cents + other.cents)
+
+                @classmethod
+                def zero(cls) -> "Money":
+                    return cls(0)
+
+            @dataclass(frozen=True)
+            class Ok:
+                value: int
+
+            @dataclass(frozen=True)
+            class Failed:
+                reason: str
+
+            def parse(text: str) -> Ok | Failed:
+                return Failed(text)
+
+            def run(money: Money, anything: Any) -> None:
+                money.add(money)  # E: USE001
+                Money.zero()  # E: USE001
+                anything.strip()
+                parse("1")
+            """,
+            zone=Zone.SHELL,
+        )
+
     def test_use001_tests_not_checked(self) -> None:
         self.assert_typed_marks("name: str = 'x'\nname.strip()\n", zone=Zone.SHELL, is_test=True)
 

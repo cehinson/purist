@@ -263,6 +263,16 @@ def test_check_unresolved_imports_warned_by_why(
     assert "can't see" not in err
 
 
+def test_check_unresolved_project_packages_not_warned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # `ghost` belongs to the project by its zones; that mypy can't find it is not news.
+    root = make_project(tmp_path, 'core = ["app", "ghost.domain"]\n')
+    (root / "src" / "app" / "uses.py").write_text("import ghost.domain\n", encoding="utf-8")
+    _, _, err = run_cli(root, monkeypatch, capsys, "check")
+    assert "can't see" not in err
+
+
 def test_unresolved_warning_names_only_the_reasons_present() -> None:
     assert "not installed: a, b)" in cli.unresolved_warning(("a", "b"), ())
     only_untyped = cli.unresolved_warning((), ("c",))

@@ -6,6 +6,7 @@ from typing import Final
 
 from strictpy.config.model import ALL_ZONES, PURE_ZONES, Zone
 from strictpy.model.rules import Level, RuleMeta
+from strictpy.semantic.facts import AnyT, NamedT
 from strictpy.semantic.purity import Impure, PurityTable
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.callgraph import call_site, function_fullname, local_names
@@ -297,8 +298,8 @@ def _check_returns_none(node: ast.FunctionDef, ctx: FileContext) -> Diagnostics:
     returns = node.returns
     if not (isinstance(returns, ast.Constant) and returns.value is None):
         return ()
-    if node.name.startswith("__") or ctx.enclosing_function(node) is not None:
-        return ()  # a dunder hook, or a local helper that may fill a local value
+    if node.name.startswith("__"):
+        return ()  # a hook Python calls: `__init__`, `__post_init__`, `__exit__`, ...
     decorators = (ctx.qualified_name(d) for d in node.decorator_list)
     if any(d not in {"builtins.staticmethod", "builtins.classmethod"} for d in decorators):
         return ()  # registered, abstract, overloaded, ...: called for what it is, not does
@@ -338,7 +339,73 @@ def _checks_or_changes_something(node: ast.FunctionDef) -> bool:
     return False
 
 
+EFF009: Final = RuleMeta(
+    id="EFF009",
+    title="Core output doesn't depend on set order",
+    in_tests=False,
+    opt_in=True,
+    zones=frozenset({Zone.CORE}),
+    level=Level.TYPED,
+    why="a set of strings (or of objects) iterates in a different order in each process, "
+    "because their hashes are randomized: a tuple or text built from it changes from run to "
+    "run, which shows up as flaky tests and unstable output.",
+    fix="sort it first (`tuple(sorted(names))`), or keep the items in a tuple or a dict.",
+)
+SETS: Final = frozenset(
+    {
+        "builtins.frozenset",
+        "builtins.set",
+        "collections.abc.Set",
+        "collections.abc.MutableSet",
+        "typing.AbstractSet",
+        "typing.MutableSet",
+    }
+)
+STABLE_HASHES: Final = frozenset({"builtins.bool", "builtins.float", "builtins.int"})
+"""Element types whose hash, and so set order, is the same in every process."""
+ORDERED_RESULTS: Final = frozenset({"builtins.list", "builtins.tuple", "builtins.enumerate"})
+
+
+def _unstable_set(expr: ast.expr, view: SemanticView) -> str | None:
+    """`expr` if it is a set whose iteration order changes between processes."""
+    t = view.type_of(expr)
+    if not (isinstance(t, NamedT) and t.fullname in SETS and t.args):
+        return None
+    item = t.args[0]
+    stable = isinstance(item, NamedT) and item.fullname in STABLE_HASHES
+    return None if stable or isinstance(item, AnyT) else ast.unparse(expr)
+
+
+def _set_order_source(node: ast.expr, ctx: FileContext, view: SemanticView) -> str | None:
+    """The set whose order this expression turns into an ordered result."""
+    match node:
+        case ast.ListComp(generators=[first, *_]):
+            return _unstable_set(first.iter, view)
+        case ast.Call(func=func, args=[argument]) if ctx.qualified_name(
+            func
+        ) in ORDERED_RESULTS or (isinstance(func, ast.Attribute) and func.attr == "join"):
+            if isinstance(argument, ast.GeneratorExp | ast.ListComp):
+                return _unstable_set(argument.generators[0].iter, view)
+            return _unstable_set(argument, view)
+        case _:
+            return None
+
+
+def _check_set_order(
+    node: ast.ListComp | ast.Call, ctx: FileContext, view: SemanticView
+) -> Diagnostics:
+    if isinstance(node, ast.ListComp) and isinstance(ctx.parent(node), ast.Call):
+        return ()  # the call it is passed to decides: `sorted([...])` is fine
+    source = _set_order_source(node, ctx, view)
+    if source is None:
+        return ()
+    what = f"ordered result built from set `{source}`, whose order varies between runs"
+    return (ctx.diagnostic(EFF009, node, what),)
+
+
 RULES: Final = (
+    on_typed(EFF009, ast.ListComp, _check_set_order),
+    on_typed(EFF009, ast.Call, _check_set_order),
     on_graph(EFF002, ast.Call, _check_impure_calls),
     on_graph(EFF007, ast.FunctionDef, _check_cached_io),
     on_graph(EFF007, ast.AsyncFunctionDef, _check_cached_io),
