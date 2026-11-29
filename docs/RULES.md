@@ -435,7 +435,7 @@ def area(shape: Shape) -> float: ...
 ### SUM004 — No open class hierarchies
 **Zones:** all, not in tests (test doubles) · **Level:** S
 **Why:** Inheritance for reuse spreads behavior across files and makes types open. Use composition and unions.
-**Rule:** Only `Protocol`, `Exception`, `Enum`, and ABCs where every member is abstract may be subclassed. Everything else is final.
+**Rule:** Only `Protocol`, `Exception`, `Enum`, ABCs where every member is abstract, and classes whose public methods all just `raise NotImplementedError` (the interface Python wrote before `abc`) may be subclassed. Everything else is final.
 **Libraries:** off with `kind = "library"`: users extend a library by subclassing its classes (`click.Command`, `rich`'s `ProgressColumn`). For the same reason, only `@final` classes, enums and literals count as closed there when SUM001/SUM002 judge exhaustiveness.
 
 ```python

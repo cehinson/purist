@@ -22,9 +22,11 @@ from mypy.main import process_options
 from mypy.nodes import (
     AssignmentStmt,
     Block,
+    CallExpr,
     ClassDef,
     Decorator,
     Expression,
+    ExpressionStmt,
     FakeInfo,
     ForStmt,
     FuncDef,
@@ -34,7 +36,9 @@ from mypy.nodes import (
     MypyFile,
     NameExpr,
     OverloadedFuncDef,
+    RaiseStmt,
     Statement,
+    StrExpr,
     TryStmt,
     TypeInfo,
     Var,
@@ -163,6 +167,30 @@ def _defined_as(name: str, files: dict[str, MypyFile]) -> str | None:
         if inherited is not None and inherited.node is not None:
             return inherited.node.fullname
     return None
+
+
+def _not_implemented_interface(info: TypeInfo) -> bool:
+    """A class whose public methods all just `raise NotImplementedError`: an interface."""
+    public = tuple(
+        symbol.node.func if isinstance(symbol.node, Decorator) else symbol.node
+        for key, symbol in info.names.items()
+        if not key.startswith("_") and isinstance(symbol.node, FuncDef | Decorator)
+    )
+    return bool(public) and all(_raises_not_implemented(func) for func in public)
+
+
+def _raises_not_implemented(func: FuncDef) -> bool:
+    body = func.body.body
+    match body:
+        case [ExpressionStmt(expr=StrExpr()), *rest]:
+            statements = rest
+        case _:
+            statements = body
+    match statements:
+        case [RaiseStmt(expr=CallExpr(callee=NameExpr() as raised) | (NameExpr() as raised))]:
+            return raised.fullname == "builtins.NotImplementedError"
+        case _:
+            return False
 
 
 def _config_args(root: Path) -> tuple[str, ...]:
@@ -363,7 +391,7 @@ class _Lowering:
             is_protocol=info.is_protocol,
             is_enum=info.is_enum,
             is_final=info.is_final,
-            is_abstract=info.is_abstract,
+            is_abstract=info.is_abstract or _not_implemented_interface(info),
             is_exception=info.has_base("builtins.BaseException"),
             is_named_tuple=is_named_tuple,
             is_newtype=info.is_newtype,

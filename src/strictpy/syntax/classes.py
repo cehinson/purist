@@ -2,6 +2,7 @@
 
 import ast
 import builtins
+from collections.abc import Sequence
 from typing import Final
 
 from strictpy.syntax.context import FileContext
@@ -169,18 +170,38 @@ def local_exception_names(tree: ast.Module, ctx: FileContext) -> frozenset[str]:
 
 
 def is_interface(cls: ast.ClassDef, ctx: FileContext) -> bool:
-    """True for an ABC whose methods are all abstract."""
+    """An ABC whose methods are all abstract, or a class whose public methods all just
+    `raise NotImplementedError`: the interface Python wrote before `abc`."""
+    methods = tuple(s for s in cls.body if isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef))
+    public = tuple(method for method in methods if not method.name.startswith("_"))
+    if public and all(only_raises_not_implemented(method.body, ctx) for method in public):
+        return True
     markers = (
         *(base_name(base, ctx) for base in cls.bases),
         *(ctx.qualified_name(k.value) for k in cls.keywords if k.arg == "metaclass"),
     )
     if not any(name in ABC_MARKERS for name in markers):
         return False
-    methods = tuple(s for s in cls.body if isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef))
     return bool(methods) and all(
         any(ctx.qualified_name(d) in ABSTRACT_DECORATORS for d in method.decorator_list)
         for method in methods
     )
+
+
+def only_raises_not_implemented(body: Sequence[ast.stmt], ctx: FileContext) -> bool:
+    """`raise NotImplementedError` or `raise NotImplementedError(...)`, after an optional
+    docstring, and nothing else."""
+    statements: Sequence[ast.stmt]
+    match body:
+        case [ast.Expr(value=ast.Constant(value=str())), *rest]:
+            statements = rest
+        case _:
+            statements = body
+    match statements:
+        case [ast.Raise(exc=ast.Call(func=raised) | raised)] if raised is not None:
+            return ctx.qualified_name(raised) == "builtins.NotImplementedError"
+        case _:
+            return False
 
 
 def class_entries(ctx: FileContext) -> tuple[ClassEntry, ...]:
