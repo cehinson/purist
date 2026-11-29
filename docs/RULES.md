@@ -222,12 +222,13 @@ class Report:
 ### IMM004 — Core returns deeply immutable values
 **Zones:** core · **Level:** T
 **Why:** Returned data gets shared. Shared data must not change.
-**Note:** `Iterator` and generators count as mutable. Return a tuple. Dunder methods (`__iter__`, ...) are exempt, since their return types are fixed by protocols.
+**Lazy sequences:** a function may return an `Iterator`, `Generator`, `AsyncIterator` or `AsyncGenerator`: each call makes a fresh one that the caller owns, and generators are how pure code stays lazy. What it yields (and a generator's return value) must be immutable. Storing an iterator in a field (IMM003) or at module level (MOD001) is still reported, since that makes single-use state long-lived. Dunder methods (`__iter__`, ...) are exempt, since their return types are fixed by protocols.
 
 ```python
-def tags(p: Post) -> list[str]: ...         # ❌
-def tags(p: Post) -> Iterator[str]: ...     # ❌
-def tags(p: Post) -> tuple[str, ...]: ...   # ✅
+def tags(p: Post) -> list[str]: ...              # ❌
+def tags(p: Post) -> tuple[str, ...]: ...        # ✅
+def tags(p: Post) -> Iterator[str]: ...          # ✅ lazy, yields immutable values
+def rows(p: Post) -> Iterator[list[str]]: ...    # ❌ yields mutable values
 ```
 
 ### IMM005 — Core parameters are immutable or read-only

@@ -8,7 +8,7 @@ from typing import Final
 from strictpy.config.model import ALL_ZONES, Zone
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
-from strictpy.semantic.facts import CallableT, ClassFacts
+from strictpy.semantic.facts import CallableT, ClassFacts, NamedT
 from strictpy.semantic.properties import with_reason
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.classes import classify, local_exception_names, record_decorator
@@ -161,10 +161,15 @@ IMM004: Final = RuleMeta(
     title="Core returns deeply immutable values",
     zones=frozenset({Zone.CORE}),
     level=Level.TYPED,
-    why="returned data gets shared, and shared data must not change. Iterators are "
-    "single-use state.",
-    fix="return a tuple, frozenset, MappingProxyType, or frozen value.",
+    why="returned data gets shared, and shared data must not change.",
+    fix="return a tuple, frozenset, MappingProxyType, or frozen value, or yield them lazily.",
 )
+LAZY_SEQUENCES: Final = frozenset(
+    f"{module}.{name}"
+    for module in ("typing", "collections.abc")
+    for name in ("Iterator", "Generator", "AsyncIterator", "AsyncGenerator")
+)
+"""Return types of a lazy sequence: each call makes a fresh one, which the caller owns."""
 IMM005: Final = RuleMeta(
     id="IMM005",
     title="Core parameters are immutable or read-only",
@@ -206,10 +211,18 @@ def _check_returns(node: Function, ctx: FileContext, view: SemanticView) -> Diag
     signature = view.signature(node)
     if signature is None or _is_dunder(node.name):
         return ()
-    reason = judge.mutable_reason(signature.returns)
+    returns = signature.returns
+    if isinstance(returns, NamedT) and returns.fullname in LAZY_SEQUENCES:
+        # A fresh lazy sequence per call, owned by the caller: what it yields must be
+        # immutable (and, for a generator, what it returns), not the iterator itself.
+        args = returns.args
+        produced = (args[0], *args[2:3]) if args else ()
+        reason = next((r for t in produced if (r := judge.mutable_reason(t)) is not None), None)
+    else:
+        reason = judge.mutable_reason(returns)
     if reason is None:
         return ()
-    what = f"`{node.name}` returns `{judge.describe(signature.returns)}`, which is mutable"
+    what = f"`{node.name}` returns `{judge.describe(returns)}`, which is mutable"
     return (ctx.diagnostic(IMM004, node, with_reason(what, reason)),)
 
 

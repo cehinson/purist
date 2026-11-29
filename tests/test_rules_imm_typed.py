@@ -52,7 +52,7 @@ class Imm004And005Test(RuleTestCase):
     def test_imm004_imm005_core_signatures_reported(self) -> None:
         self.assert_typed_marks(
             """
-            from collections.abc import Iterator, Mapping, Sequence
+            from collections.abc import Generator, Iterable, Iterator, Mapping, Sequence
             from dataclasses import dataclass
 
             @dataclass(frozen=True)
@@ -68,8 +68,26 @@ class Imm004And005Test(RuleTestCase):
             def tags(names: Sequence[str]) -> list[str]:  # E: IMM004
                 return list(names)
 
-            def stream(xs: tuple[int, ...]) -> Iterator[int]:  # E: IMM004
+            def stream(xs: tuple[int, ...]) -> Iterator[int]:
                 yield from xs
+
+            def batches(xs: tuple[int, ...]) -> Iterator[list[int]]:  # E: IMM004
+                yield list(xs)
+
+            def counted(xs: tuple[int, ...]) -> Generator[int, None, list[int]]:  # E: IMM004
+                yield from xs
+                return list(xs)
+
+            def pairs(xs: tuple[int, ...]) -> Generator[tuple[int, int], None, int]:
+                for x in xs:
+                    yield (x, x)
+                return len(xs)
+
+            def keys(xs: tuple[str, ...]) -> Iterable[str]:  # E: IMM004
+                return iter(xs)
+
+            def untyped(xs: tuple[str, ...]) -> Iterator:  # type: ignore[type-arg]
+                return iter(xs)
 
             def total(items: list[int], prices: Mapping[str, int]) -> int:  # E: IMM005
                 return sum(items)
