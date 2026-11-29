@@ -98,7 +98,7 @@ def _check_effect_module(node: ImportNode, ctx: FileContext) -> Diagnostics:
         effect
         for target in import_targets(node, ctx)
         if not _is_first_party(target, ctx)
-        for effect in sorted(EFFECT_MODULES)
+        for effect in sorted(EFFECT_MODULES | ctx.config.io_modules)
         if is_within(target, effect)
     )
     if not hits:

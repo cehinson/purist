@@ -21,7 +21,7 @@ from typing import Final, final
 from strictpy.config.model import is_within
 from strictpy.model.diagnostics import Span
 from strictpy.semantic.allowlist import Allowlist
-from strictpy.semantic.modules import AMBIENT_MODULES, EFFECT_MODULES
+from strictpy.semantic.modules import AMBIENT_MODULES
 
 
 @final
@@ -110,47 +110,64 @@ def infer_purity(
     return MappingProxyType(verdicts)
 
 
+@final
+@dataclass(frozen=True, slots=True)
+class IoPath:
+    """How a function does I/O: the call chain from it to the I/O, and what that is."""
+
+    names: tuple[str, ...]
+    """The function first, then each callee down to the one that does the I/O."""
+    what: str
+    """"calls `socket.create_connection`"."""
+
+    def shown(self) -> str:
+        """ "`Listener.run` → `Listener._connect`: calls `socket.create_connection`"."""
+        return f"{' → '.join(f'`{_short(n)}`' for n in self.names)}: {self.what}"
+
+
 def io_functions(
-    functions: Iterable[FunctionNode], allowlist: Allowlist, first_party: frozenset[str]
-) -> MappingProxyType[str, str]:
-    """The functions that do I/O, directly or through a callee in the graph, each with why:
-    "`Listener.run` → `Listener._connect`: calls `socket.create_connection`".
+    functions: Iterable[FunctionNode],
+    allowlist: Allowlist,
+    first_party: frozenset[str],
+    io_modules: frozenset[str],
+) -> MappingProxyType[str, IoPath]:
+    """The functions that do I/O, directly or through a callee in the graph, each with the
+    shortest call chain that shows it.
 
     Narrower than `Impure`, which also covers calls nothing is known about. A function does
-    I/O if it has an I/O effect (`open()`, `await`, ...) or calls into a library module that
-    exists for I/O (`EFFECT_MODULES`, except logging). Unknown library calls don't count,
-    and neither do calls within the project: when checking httpx itself, `httpx` is just
-    the project.
+    I/O if it has an I/O effect (`open()`, ...) or calls into a library module that exists
+    for I/O (`io_modules`, except logging). Unknown library calls don't count, and neither
+    do calls within the project: when checking httpx itself, `httpx` is just the project.
     """
     nodes = tuple(functions)
-    found: dict[str, tuple[tuple[str, ...], str]] = {}
+    modules = io_modules - AMBIENT_MODULES
+    found: dict[str, IoPath] = {}
     for node in nodes:
-        what = _direct_io(node, allowlist, first_party)
+        what = _direct_io(node, allowlist, first_party, modules)
         if what is not None:
-            found[node.fullname] = ((node.fullname,), what)
-    changed = True
-    while changed:
-        changed = False
+            found[node.fullname] = IoPath((node.fullname,), what)
+    added = True
+    while added:  # one call level per round, so each chain found is a shortest one
+        known = dict(found)
         for node in nodes:
-            via = next((c.callee for c in node.calls if c.callee in found), None)
+            via = next((c.callee for c in node.calls if c.callee in known), None)
             if node.fullname not in found and via is not None:
-                names, what = found[via]
-                found[node.fullname] = ((node.fullname, *names), what)
-                changed = True
-    return MappingProxyType(
-        {
-            name: f"{' → '.join(f'`{_short(n)}`' for n in names)}: {what}"
-            for name, (names, what) in found.items()
-        }
-    )
+                path = known[via]
+                found[node.fullname] = IoPath((node.fullname, *path.names), path.what)
+        added = len(found) != len(known)
+    return MappingProxyType(found)
 
 
-def _direct_io(node: FunctionNode, allowlist: Allowlist, first_party: frozenset[str]) -> str | None:
+def _direct_io(
+    node: FunctionNode,
+    allowlist: Allowlist,
+    first_party: frozenset[str],
+    io_modules: frozenset[str],
+) -> str | None:
     """What `node` itself does that is I/O, if anything."""
     effect = next((effect for effect in node.effects if effect.is_io), None)
     if effect is not None:
         return effect.what
-    io_modules = EFFECT_MODULES - AMBIENT_MODULES
     call = next(
         (
             call.callee

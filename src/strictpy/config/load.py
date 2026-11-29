@@ -28,6 +28,7 @@ _LIST_KEYS: Final = frozenset(
         "exclude",
         "disable",
         "allowed_raises",
+        "io_modules",
     }
 )
 _STRING_KEYS: Final = frozenset({"baseline"})
@@ -99,6 +100,7 @@ def parse_config(raw: Mapping[str, object]) -> ConfigResult:
         disable=frozenset(lists["disable"]),
         kind=kind,
         raise_policy=policy,
+        io_modules=frozenset(lists["io_modules"]),
         allowed_raises=frozenset(
             name if "." in name else f"builtins.{name}" for name in lists["allowed_raises"]
         ),

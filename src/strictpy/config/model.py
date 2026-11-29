@@ -71,6 +71,9 @@ class Config:
     kind: ProjectKind = ProjectKind.APPLICATION
     raise_policy: RaisePolicy = RaisePolicy.VALUES
     """Resolved when loading: absent, it follows `kind`."""
+    io_modules: frozenset[str] = frozenset()
+    """Third-party modules that exist for I/O, beyond the built-in list (`EFFECT_MODULES`):
+    core may not import them (LAY003), and calling into them makes a class a service."""
     allowed_raises: frozenset[str] = frozenset()
     """Exceptions core and kernel may raise under any policy, by full name
     (`builtins.LookupError`, `mylib.errors.InvalidArgument`)."""

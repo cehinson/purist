@@ -1,9 +1,10 @@
+import dataclasses
 import unittest
 from typing import Final
 
 from strictpy.config.model import Config, ProjectKind, Zone
 from strictpy.syntax.rules import di
-from tests.support import RuleTestCase, run_typed
+from tests.support import DEFAULT_CONFIG, RuleTestCase, run_typed
 
 SERVICES: Final = """
 import sqlite3
@@ -267,6 +268,95 @@ def build() -> None:
 """,
             zone=Zone.SHELL,
         )
+
+    def test_di001_reason_prefers_init_then_the_shortest_chain(self) -> None:
+        source = """
+import socket
+
+def _dial(host: str) -> socket.socket:
+    return socket.create_connection((host, 80))
+
+class Pool:
+    def __init__(self, host: str) -> None:
+        self.first = _dial(host)
+
+    def again(self) -> None:
+        socket.create_connection(("db", 80))
+
+class Client:
+    def __init__(self, host: str) -> None:
+        self.host = host
+
+    def a_reconnect(self) -> socket.socket:
+        return _dial(self.host)
+
+    def b_ping(self) -> socket.socket:
+        return socket.create_connection((self.host, 7))
+
+def build() -> tuple[Pool, Client]:
+    return Pool("db"), Client("db")
+"""
+        found = {
+            d.what.split(";")[0]: d.what for d in run_typed(source, self.rules, zone=Zone.SHELL)
+        }
+        self.assertTrue(
+            found["builds service `Pool` outside the composition root"].endswith(
+                "it does I/O: `Pool.__init__` → `_dial`: calls `socket.create_connection`"
+            )
+        )
+        self.assertTrue(
+            found["builds service `Client` outside the composition root"].endswith(
+                "it does I/O: `Client.b_ping`: calls `socket.create_connection`"
+            )
+        )
+
+    def test_di001_reason_is_a_shortest_chain_whatever_the_order(self) -> None:
+        source = """
+import socket
+
+def connect() -> socket.socket:
+    return socket.create_connection(("db", 80))
+
+def ping() -> socket.socket:
+    return socket.create_connection(("db", 7))
+
+def reconnect() -> socket.socket:
+    return connect()
+
+class Monitor:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def check(self) -> None:
+        reconnect()
+        ping()
+
+def build() -> Monitor:
+    return Monitor("db")
+"""
+        (found,) = run_typed(source, self.rules, zone=Zone.SHELL)
+        self.assertTrue(
+            found.what.endswith("`Monitor.check` → `ping`: calls `socket.create_connection`"),
+            found.what,
+        )
+
+    def test_di001_io_modules_adds_the_projects_io_libraries(self) -> None:
+        source = """
+import xmlrpc.client
+
+class Ledger:
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+    def balance(self) -> object:
+        return xmlrpc.client.ServerProxy(self.url)
+
+def build() -> Ledger:
+    return Ledger("http://ledger")  # {mark}
+"""
+        self.assert_typed_marks(source.format(mark="data"), zone=Zone.SHELL)
+        listed = dataclasses.replace(DEFAULT_CONFIG, io_modules=frozenset({"xmlrpc.client"}))
+        self.assert_typed_marks(source.format(mark="E: DI001"), zone=Zone.SHELL, config=listed)
 
     def test_di001_checking_an_io_library_itself_its_calls_are_not_io(self) -> None:
         self.assert_typed_marks(
