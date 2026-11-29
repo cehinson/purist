@@ -12,7 +12,7 @@ from strictpy.config.model import PURE_ZONES, Config, ProjectKind, Zone, zone_of
 from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
 from strictpy.semantic.facts import ClassFacts, TypeFacts
-from strictpy.semantic.modules import EFFECT_MODULES
+from strictpy.semantic.modules import AMBIENT_MODULES, EFFECT_MODULES
 from strictpy.semantic.properties import TypeJudge
 from strictpy.semantic.purity import (
     FunctionNode,
@@ -81,12 +81,11 @@ def check_sources(
         for source, ctx in contexts
     )
     graph = tuple((ctx.zone, node) for _, ctx in typed for node in function_nodes(ctx))
-    purity = PurityTable(
-        verdicts=infer_purity((node for _, node in graph), allowlist, judge.first_party),
-        allowlist=allowlist,
-        first_party=judge.first_party,
-        pure_zone_functions=frozenset(node.fullname for zone, node in graph if zone in PURE_ZONES),
+    purity = _purity(graph, allowlist, judge.first_party)
+    ambient = dataclasses.replace(
+        allowlist, prefixes=(*allowlist.prefixes, *(f"{m}." for m in sorted(AMBIENT_MODULES)))
     )
+    purity = dataclasses.replace(purity, ambient=_purity(graph, ambient, judge.first_party))
     io_modules = EFFECT_MODULES | config.io_modules
     io = io_functions((node for _, node in graph), allowlist, judge.first_party, io_modules)
     judge = dataclasses.replace(
@@ -164,6 +163,17 @@ def _model_frozen(
         if current.config_ref is not None:
             return configs.get(current.config_ref)
     return False
+
+
+def _purity(
+    graph: tuple[tuple[Zone, FunctionNode], ...], allowlist: Allowlist, first_party: frozenset[str]
+) -> PurityTable:
+    return PurityTable(
+        verdicts=infer_purity((node for _, node in graph), allowlist, first_party),
+        allowlist=allowlist,
+        first_party=first_party,
+        pure_zone_functions=frozenset(node.fullname for zone, node in graph if zone in PURE_ZONES),
+    )
 
 
 def _classes_doing_io(

@@ -513,7 +513,7 @@ except Exception:             # ✅ the traceback is logged; the next item still
 ### PAR001 — Work sent to threads and processes is pure
 **Zones:** shell, root, not in tests (concurrency tests race on purpose) · **Level:** G
 **Why:** Pure work can't race on shared state.
-**Applies to:** `Thread(target=)`, `Process(target=)`, `submit`/`map`-style methods on executors and pools (including `InterpreterPoolExecutor`), `asyncio.to_thread`, `loop.run_in_executor`. The message shows the reason chain. Lambdas and functions strictpy can't resolve are not reported.
+**Applies to:** `Thread(target=)`, `Process(target=)`, `submit`/`map`-style methods on executors and pools (including `InterpreterPoolExecutor`), `asyncio.to_thread`, `loop.run_in_executor`. The message shows the reason chain. Lambdas and functions strictpy can't resolve are not reported. Logging doesn't make work impure here: it is thread-safe and ambient (it is still an effect in core, EFF002).
 
 ```python
 pool.submit(sync_inventory, db)      # ❌ impure
@@ -524,6 +524,7 @@ pool.map(score_order, orders)        # ✅ score_order is a core function
 **Zones:** shell, root, not in tests · **Level:** T
 **Why:** Mutable arguments are shared state across workers.
 **Applies to:** `submit`/`apply`/`apply_async` and `map`-style methods on executors and pools (each item is checked for `map`), `loop.run_in_executor`, `asyncio.to_thread`, and `Thread`/`Process` `args=`/`kwargs=`.
+**Made to be shared:** locks, events, semaphores, conditions, barriers and queues (`threading`, `queue`, `multiprocessing`, `asyncio`, and their subclasses), also as `X | None`.
 
 ```python
 pool.submit(score_all, orders_list)           # ❌ list
