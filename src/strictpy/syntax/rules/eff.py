@@ -7,9 +7,9 @@ from typing import Final
 from strictpy.config.model import ALL_ZONES, PURE_ZONES, Zone
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import AnyT, CallableT, NamedT
-from strictpy.semantic.purity import Impure, Pure, PurityTable
+from strictpy.semantic.purity import Impure, Pure, PurityTable, Receiver
 from strictpy.semantic.view import SemanticView
-from strictpy.syntax.callgraph import call_site, function_fullname, local_names
+from strictpy.syntax.callgraph import call_site, function_fullname, local_names, receiver_of
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.effects import (
     EFFECTFUL_CALLS,
@@ -226,12 +226,25 @@ def _check_impure_calls(
         return ()
     outermost = _outermost_function(function, ctx)
     site = call_site(node, local_names(outermost), ctx, view)
-    if site is None or site.callee in purity.pure_zone_functions:
+    if site is None:
+        return ()
+    receiver = receiver_of(node, outermost, ctx)
+    if site.callee in purity.changing and receiver in {Receiver.PARAMETER, Receiver.SHARED}:
+        # Changing `self` is no effect inside the method, so the call is where it shows.
+        whose = "an object it was given" if receiver is Receiver.PARAMETER else "shared state"
+        what = f"`{site.shown}(...)` changes {whose}: `{_short(site.callee)}` changes its object"
+        return (ctx.diagnostic(EFF002, node, what),)
+    if site.callee in purity.pure_zone_functions:
         return ()  # a core/kernel callee's own effects are reported inside it
     if not isinstance(purity.of_call(site), Impure):
         return ()
     what = f"`{site.shown}(...)` is impure: {purity.explain(site)}"
     return (ctx.diagnostic(EFF002, node, what),)
+
+
+def _short(fullname: str) -> str:
+    """`Tree.relabel` for `app.domain.tree.Tree.relabel`."""
+    return ".".join(fullname.split(".")[-2:])
 
 
 def _outermost_function(func: Function, ctx: FileContext) -> Function:

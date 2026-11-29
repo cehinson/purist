@@ -5,7 +5,7 @@ import dataclasses
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final, final
+from typing import final
 
 from strictpy.catalog import KNOWN_IDS
 from strictpy.config.model import PURE_ZONES, Config, ProjectKind, Zone, zone_of
@@ -15,12 +15,15 @@ from strictpy.semantic.facts import ClassFacts, TypeFacts
 from strictpy.semantic.modules import AMBIENT_MODULES, EFFECT_MODULES
 from strictpy.semantic.properties import TypeJudge
 from strictpy.semantic.purity import (
+    CONSTRUCTORS,
     FunctionNode,
     IoPath,
     PurityTable,
     blocking_functions,
     infer_purity,
     io_functions,
+    methods_changing_self,
+    with_receiver_effects,
 )
 from strictpy.semantic.view import SemanticView
 from strictpy.suppress.baseline import Located
@@ -81,7 +84,10 @@ def check_sources(
         )
         for source, ctx in contexts
     )
-    graph = tuple((ctx.zone, node) for _, ctx in typed for node in function_nodes(ctx))
+    zoned = tuple((ctx.zone, node) for _, ctx in typed for node in function_nodes(ctx))
+    changing = methods_changing_self(node for _, node in zoned)
+    nodes = with_receiver_effects((node for _, node in zoned), changing)
+    graph = tuple((zone, node) for (zone, _), node in zip(zoned, nodes, strict=True))
     purity = _purity(graph, allowlist, judge.first_party)
     ambient = dataclasses.replace(
         allowlist, prefixes=(*allowlist.prefixes, *(f"{m}." for m in sorted(AMBIENT_MODULES)))
@@ -91,7 +97,7 @@ def check_sources(
     io = io_functions((node for _, node in graph), allowlist, judge.first_party, io_modules)
     blocking = blocking_functions((node for _, node in graph), allowlist, judge.first_party)
     acting = _acting(node for _, node in graph)
-    purity = dataclasses.replace(purity, io=io, blocking=blocking, acting=acting)
+    purity = dataclasses.replace(purity, io=io, blocking=blocking, acting=acting, changing=changing)
     judge = dataclasses.replace(
         judge, does_io=_classes_doing_io(graph, io)
     ).with_service_interfaces()
@@ -216,9 +222,6 @@ def _acting(nodes: Iterable[FunctionNode]) -> frozenset[str]:
         }
         grown = len(found) != before
     return frozenset(found)
-
-
-CONSTRUCTORS: Final = (".__init__", ".__post_init__", ".__new__")
 
 
 def _classes_doing_io(

@@ -8,7 +8,9 @@ when the outer function does.
 """
 
 import ast
-from typing import Final
+import dataclasses
+from dataclasses import dataclass
+from typing import Final, final
 
 from strictpy.semantic.facts import (
     AnyT,
@@ -22,7 +24,7 @@ from strictpy.semantic.facts import (
     UnionT,
     UnknownT,
 )
-from strictpy.semantic.purity import CallSite, Effect, FunctionNode
+from strictpy.semantic.purity import CallSite, Effect, FunctionNode, Receiver
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.effects import (
@@ -163,15 +165,42 @@ def _deferred_functions(func: Function) -> frozenset[ast.AST]:
     return frozenset(def_ for def_ in nested if def_.name not in used)
 
 
+def receiver_of(call: ast.Call, func: Function, ctx: FileContext) -> Receiver | None:
+    """Whose object a method call in `func` runs on (`CallSite.receiver`)."""
+    if not isinstance(call.func, ast.Attribute):
+        return None
+    return _owners(func, ctx).receiver(call.func.value)
+
+
+def _on_instance(func: Function, ctx: FileContext) -> bool:
+    return ctx.is_method(func) and not any(
+        ctx.qualified_name(decorator) == "builtins.classmethod" for decorator in func.decorator_list
+    )
+
+
+def _owners(func: Function, ctx: FileContext) -> "_Owners":
+    return _Owners.of(func, on_instance=_on_instance(func, ctx), is_method=ctx.is_method(func))
+
+
 def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -> FunctionNode:
     local = local_names(func)
     owned = caller_owned(func, ctx)
+    on_instance = _on_instance(func, ctx)
+    whose = _owners(func, ctx)
     effects: list[Effect] = []
     calls: list[CallSite] = []
+    changes_self = False
     if isinstance(func, ast.AsyncFunctionDef):
         effects.append(Effect("is `async`", ctx.span(func)))
     executed = _executed_nodes(func)
     for node in executed:
+        changed = _changed_object(node, view)
+        owner = None if changed is None else whose.receiver(changed)
+        changes_self = changes_self or owner is Receiver.SELF
+        if changed is not None and owner is Receiver.SHARED:
+            what = f"changes `{ast.unparse(changed)}`, which outlives the call"
+            effects.append(Effect(what, ctx.span(node)))
+        # A parameter's changes are `parameter_mutation`'s, below.
         match node:
             case ast.Global() | ast.Nonlocal():
                 keyword = "global" if isinstance(node, ast.Global) else "nonlocal"
@@ -187,8 +216,10 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
                     blocks=name in BLOCKING_CALLS,
                 )
                 effects.append(effect)
-            case ast.Call():
+            case ast.Call(func=callee):
                 site = call_site(node, local, ctx, view)
+                if site is not None and isinstance(callee, ast.Attribute):
+                    site = dataclasses.replace(site, receiver=whose.receiver(callee.value))
                 if site is not None:
                     calls.append(site)
             case _:
@@ -196,9 +227,6 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
         mutation = parameter_mutation(node, owned, ctx, view) if owned else None
         if mutation is not None:
             effects.append(Effect(f"{mutation}, mutating a parameter", ctx.span(node)))
-    on_instance = ctx.is_method(func) and not any(
-        ctx.qualified_name(decorator) == "builtins.classmethod" for decorator in func.decorator_list
-    )
     return FunctionNode(
         fullname,
         ctx.span(func),
@@ -207,7 +235,64 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
         is_instance_method=on_instance,
         is_async=isinstance(func, ast.AsyncFunctionDef),
         acts=_acts(executed, _own_names(func)),
+        changes_self=changes_self,
     )
+
+
+def _changed_object(node: ast.AST, view: SemanticView) -> ast.expr | None:
+    """The object a statement changes in place: `x` in `x.a = 1`, `x[k] = v`, `del x[k]`,
+    or `x.append(v)` on a mutable container. Rebinding a name changes no object."""
+    match node:
+        case (
+            ast.Attribute(value=value, ctx=ast.Store() | ast.Del())
+            | ast.Subscript(value=value, ctx=ast.Store() | ast.Del())
+        ):
+            return value
+        case ast.Call(func=ast.Attribute(value=receiver, attr=method)) if (
+            method in MUTATING_METHODS
+        ):
+            t = view.type_of(receiver)
+            return receiver if t is not None and view.judge.is_mutable_container(t) else None
+        case _:
+            return None
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Owners:
+    """Who owns the objects a function's names refer to."""
+
+    own: frozenset[str]
+    """Assigned in the function: values it made (or a parameter it rebound)."""
+    self_name: str | None
+    """`self`, for a method on an instance."""
+    cls_name: str | None
+    """`cls`, for a classmethod: the class is shared."""
+    parameters: frozenset[str]
+
+    @staticmethod
+    def of(func: Function, *, on_instance: bool, is_method: bool) -> "_Owners":
+        params = tuple(p.arg for p in parameters(func))
+        first = params[0] if is_method and params else None
+        return _Owners(
+            own=_own_names(func),
+            self_name=first if on_instance else None,
+            cls_name=None if on_instance else first,
+            parameters=frozenset(params),
+        )
+
+    def receiver(self, expr: ast.expr) -> Receiver | None:
+        """Whose object `expr` is, by the name it starts from (`self.items[0]` is self's)."""
+        roots = root_names(expr)
+        if not roots or roots <= self.own:
+            return None  # made here, or an expression strictpy can't trace
+        if self.self_name in roots:
+            return Receiver.SELF
+        if self.cls_name in roots:
+            return Receiver.SHARED
+        if roots & self.parameters:
+            return Receiver.PARAMETER
+        return Receiver.SHARED
 
 
 def _own_names(func: Function) -> frozenset[str]:
