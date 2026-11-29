@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install format lint test versions mypy-latest selfcheck check
+.PHONY: help install format lint test versions mypy-latest corpus selfcheck check
 
 # strictpy supports Python 3.12 and newer. `make versions` runs the tests on each one.
 PYTHONS := 3.12 3.13 3.14 3.15
@@ -35,6 +35,17 @@ mypy-latest: ## Run the tests against the newest mypy, before widening the suppo
 		python -c "import mypy.version; print('--- mypy', mypy.version.__version__)"
 	uv run -q --isolated --no-project --with-editable . --with mypy $(TEST_TOOLS) \
 		pytest -q -n auto -p no:cacheprovider
+
+CORPUS := /tmp/strictpy-corpus
+BASE ?= main
+corpus: ## Check 25 pinned open-source projects with BASE (default main) and this tree; diff
+	uv run -q python scripts/corpus.py fetch
+	rm -rf $(CORPUS)/base && mkdir -p $(CORPUS)/base && git archive $(BASE) src | tar -x -C $(CORPUS)/base
+	uv run -q python scripts/corpus.py run --src $(CORPUS)/base/src --out $(CORPUS)/out-base
+	uv run -q python scripts/corpus.py run --src src --out $(CORPUS)/out-head
+	uv run -q python scripts/corpus.py diff $(CORPUS)/out-base $(CORPUS)/out-head > corpus-diff.txt
+	uv run -q python scripts/corpus.py clean
+	@head -n 40 corpus-diff.txt; echo "(full report: corpus-diff.txt)"
 
 selfcheck: ## Run strictpy on its own source and tests
 	uv run strictpy check src tests

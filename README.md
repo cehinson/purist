@@ -110,7 +110,13 @@ make format    # ruff format + safe fixes
 make check     # lint (ruff, mypy) + tests (100% line and branch coverage) + strictpy on itself and its tests
 make versions  # the tests on every supported Python, 3.12 to 3.15
 make mypy-latest  # the tests against the newest mypy, before widening the supported range
+make corpus    # 25 pinned open-source projects, checked with main and this tree, diffed
 make help      # all targets
 ```
+
+`make corpus` (`BASE=<ref>` to compare with something other than `main`) is how a rule
+change is judged: every finding that disappears should be a false positive, and every new
+one a real problem. It downloads source tarballs into `/tmp/strictpy-corpus`, never runs
+them, and deletes them at the end; the report is `corpus-diff.txt`.
 
 Development uses Python 3.15 (`.python-version`). mypy checks strictpy's own code against 3.12, the oldest supported version.
