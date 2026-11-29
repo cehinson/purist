@@ -1,8 +1,10 @@
 .DEFAULT_GOAL := help
-.PHONY: help install format lint test versions selfcheck check
+.PHONY: help install format lint test versions mypy-latest selfcheck check
 
 # strictpy supports Python 3.12 and newer. `make versions` runs the tests on each one.
 PYTHONS := 3.12 3.13 3.14 3.15
+# What the tests need besides strictpy and mypy (the dev group, without its mypy pin).
+TEST_TOOLS := --with hypothesis --with pydantic --with pytest --with pytest-xdist
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-10s %s\n", $$1, $$2}'
@@ -27,6 +29,12 @@ versions: ## Run the tests on every supported Python (3.12 to 3.15), each in .ve
 		echo "--- Python $$v"; \
 		UV_PROJECT_ENVIRONMENT=.venv-$$v uv run -q --python $$v pytest -q -n auto -p no:cacheprovider || exit 1; \
 	done
+
+mypy-latest: ## Run the tests against the newest mypy, before widening the supported range
+	@uv run -q --isolated --no-project --with-editable . --with mypy $(TEST_TOOLS) \
+		python -c "import mypy.version; print('--- mypy', mypy.version.__version__)"
+	uv run -q --isolated --no-project --with-editable . --with mypy $(TEST_TOOLS) \
+		pytest -q -n auto -p no:cacheprovider
 
 selfcheck: ## Run strictpy on its own source and tests
 	uv run strictpy check src tests
