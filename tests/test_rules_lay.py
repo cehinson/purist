@@ -3,11 +3,30 @@ import unittest
 from strictpy.config.model import Config, Zone
 from strictpy.syntax.engine import run_syntax_rules
 from strictpy.syntax.rules import lay
-from tests.support import RuleTestCase, make_context
+from tests.support import RuleTestCase, make_context, run
 
 
 class Lay001Test(RuleTestCase):
     rules = lay.RULES
+
+    def test_lay001_fix_names_the_module_to_add_to_core(self) -> None:
+        source = (
+            "import app.adapters.db\n"
+            "from app.adapters.db import Repo\n"
+            "from ..adapters import http\n"
+            "from ..missing.deeper.still import x\n"
+        )
+        found = run(source, self.rules, config=Config(core=("app.domain",)))
+        hint = " If `{}` is pure, add it to `core` (or `kernel`)."
+        self.assertEqual(
+            [d.fix.removeprefix(lay.LAY001.fix) for d in found if d.rule_id == "LAY001"],
+            [
+                hint.format("app.adapters.db"),
+                hint.format("app.adapters.db"),
+                hint.format("app.adapters"),
+                hint.format("app.missing.deeper.still"),
+            ],
+        )
 
     def test_core_importing_shell(self) -> None:
         self.assert_marks(

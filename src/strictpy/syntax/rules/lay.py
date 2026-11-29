@@ -95,9 +95,19 @@ def _check_shell_import(node: ImportNode, ctx: FileContext) -> Diagnostics:
     shell = _first_party_in_zone(node, ctx, Zone.SHELL)
     if not shell:
         return ()
-    return (
-        ctx.diagnostic(LAY001, node, f"{ctx.zone.value} module imports shell module `{shell[0]}`"),
-    )
+    module = _imported_module(node, ctx) or shell[0]
+    fix = f"{LAY001.fix} If `{module}` is pure, add it to `core` (or `kernel`)."
+    what = f"{ctx.zone.value} module imports shell module `{shell[0]}`"
+    return (ctx.diagnostic(LAY001, node, what, fix=fix),)
+
+
+def _imported_module(node: ImportNode, ctx: FileContext) -> str | None:
+    """The module an import statement reads: `a.b` for `from a.b import c` or `import a.b`."""
+    match node:
+        case ast.ImportFrom(module=module, level=level):
+            return ctx.resolve_import(module, level)
+        case ast.Import(names=aliases):
+            return aliases[0].name
 
 
 def _check_root_import(node: ImportNode, ctx: FileContext) -> Diagnostics:

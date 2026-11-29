@@ -31,6 +31,7 @@ The design behind the rules is in [DESIGN.md](DESIGN.md).
 ### LAY001 — Core and kernel do not import the shell
 **Zones:** core, kernel · **Level:** S
 **Why:** If core depends on I/O code, core is no longer pure.
+**Zones are often the fix:** a pure module left out of `core` (a package of interfaces, a types module) is shell by default. The fix text names the imported module, so adding it to `core` is one line.
 
 ```python
 # myapp/domain/pricing.py (core)
