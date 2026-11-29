@@ -12,8 +12,15 @@ from strictpy.config.model import PURE_ZONES, Config, Zone, zone_of
 from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
 from strictpy.semantic.facts import ClassFacts, TypeFacts
+from strictpy.semantic.modules import EFFECT_MODULES
 from strictpy.semantic.properties import TypeJudge
-from strictpy.semantic.purity import FunctionNode, PurityTable, infer_purity, io_functions
+from strictpy.semantic.purity import (
+    FunctionNode,
+    IoPath,
+    PurityTable,
+    infer_purity,
+    io_functions,
+)
 from strictpy.semantic.view import SemanticView
 from strictpy.suppress.baseline import Located
 from strictpy.suppress.comments import apply_suppressions, parse_suppressions
@@ -80,14 +87,9 @@ def check_sources(
         first_party=judge.first_party,
         pure_zone_functions=frozenset(node.fullname for zone, node in graph if zone in PURE_ZONES),
     )
-    io = io_functions((node for _, node in graph), allowlist, judge.first_party)
-    methods = sorted(
-        n.fullname for _, n in graph if n.is_instance_method and n.fullname in io and _api(n)
-    )
-    does_io: dict[str, str] = {}
-    for method in methods:
-        does_io.setdefault(method.rpartition(".")[0], io[method])
-    judge = dataclasses.replace(judge, does_io=MappingProxyType(does_io))
+    io_modules = EFFECT_MODULES | config.io_modules
+    io = io_functions((node for _, node in graph), allowlist, judge.first_party, io_modules)
+    judge = dataclasses.replace(judge, does_io=_classes_doing_io(graph, io))
     found = tuple(
         diagnostic
         for source, ctx in typed
@@ -159,6 +161,23 @@ def _model_frozen(
         if current.config_ref is not None:
             return configs.get(current.config_ref)
     return False
+
+
+def _classes_doing_io(
+    graph: tuple[tuple[Zone, FunctionNode], ...], io: Mapping[str, IoPath]
+) -> MappingProxyType[str, str]:
+    """Each class with an API method that does I/O, and the clearest reason: `__init__`'s
+    if it does I/O, else the method with the shortest chain."""
+    best: dict[str, tuple[tuple[bool, int, str], IoPath]] = {}
+    for _, node in graph:
+        path = io.get(node.fullname)
+        if path is None or not node.is_instance_method or not _api(node):
+            continue
+        owner, _, name = node.fullname.rpartition(".")
+        rank = (name != "__init__", len(path.names), name)
+        if owner not in best or rank < best[owner][0]:
+            best[owner] = (rank, path)
+    return MappingProxyType({owner: path.shown() for owner, (_, path) in best.items()})
 
 
 def _api(node: FunctionNode) -> bool:

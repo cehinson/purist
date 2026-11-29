@@ -80,6 +80,15 @@ class Lay003Test(RuleTestCase):
             config=Config(core=("httpx",)),
         )
 
+    def test_lay003_io_modules_are_effect_modules_too(self) -> None:
+        self.assert_marks(
+            """
+            import vendorbus.client  # E: LAY003
+            import vendorbus_types
+            """,
+            config=Config(core=("app.domain",), io_modules=frozenset({"vendorbus"})),
+        )
+
     def test_kernel_too(self) -> None:
         self.assert_marks("import random  # E: LAY003\n", zone=Zone.KERNEL)
 

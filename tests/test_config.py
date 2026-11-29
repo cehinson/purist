@@ -78,6 +78,10 @@ class ParseConfigTest(unittest.TestCase):
         expected = frozenset({"builtins.LookupError", "mylib.errors.Invalid"})
         self.assertEqual(result, Config(allowed_raises=expected))
 
+    def test_io_modules(self) -> None:
+        result = parse_config({"io_modules": ["asyncpg_extras", "vendor.bus"]})
+        self.assertEqual(result, Config(io_modules=frozenset({"asyncpg_extras", "vendor.bus"})))
+
     def test_unknown_choice_is_an_error(self) -> None:
         self.assertEqual(
             parse_config({"kind": "app"}),
