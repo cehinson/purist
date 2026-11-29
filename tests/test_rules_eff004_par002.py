@@ -76,6 +76,34 @@ class Par002Test(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_par002_locks_and_queues_are_made_to_be_shared(self) -> None:
+        self.assert_typed_marks(
+            """
+            import asyncio
+            import queue
+            import threading
+            from concurrent.futures import ThreadPoolExecutor
+
+            def work(lock: object, *rest: object) -> None:
+                pass
+
+            def run(
+                lock: threading.Lock | None,
+                done: threading.Event,
+                jobs: queue.PriorityQueue[int],
+                ready: asyncio.Event,
+                rows: list[int],
+                nothing: None,
+            ) -> None:
+                with ThreadPoolExecutor() as pool:
+                    pool.submit(work, lock, done, jobs, ready, threading.RLock())
+                    pool.submit(work, threading.Semaphore(), threading.BoundedSemaphore(2))
+                    pool.submit(work, rows)  # E: PAR002
+                    pool.submit(work, nothing)
+            """,
+            zone=Zone.SHELL,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

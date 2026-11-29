@@ -192,6 +192,14 @@ class PurityTable:
     first_party: frozenset[str]
     pure_zone_functions: frozenset[str] = frozenset()
     """Functions in core and kernel. Their own effects are reported where they happen."""
+    ambient: "PurityTable | None" = None
+    """The same project with ambient modules (logging) counted as pure: for judging work
+    sent to threads, which may log. None means this table already is that."""
+
+    @property
+    def with_ambient(self) -> "PurityTable":
+        """The verdicts that let logging pass (see `ambient`)."""
+        return self if self.ambient is None else self.ambient
 
     def of_call(self, site: CallSite) -> Verdict:
         """The verdict for one call site."""

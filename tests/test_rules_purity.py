@@ -145,6 +145,29 @@ class Par001Test(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_par001_workers_may_log(self) -> None:
+        source = """
+            import logging
+            from concurrent.futures import ThreadPoolExecutor
+
+            logger = logging.getLogger(__name__)
+
+            def score(row: int) -> int:
+                logger.debug("scoring %s", row)
+                return row * 2
+
+            def save(row: int) -> None:
+                logger.info("saving")
+                print(row)
+
+            def run(rows: tuple[int, ...]) -> None:
+                with ThreadPoolExecutor() as pool:
+                    pool.map(score, rows)
+                    pool.submit(save, 1)
+            """
+        (found,) = run_typed(source, self.rules, zone=Zone.SHELL)
+        self.assertEqual(found.what, "`save` runs on a worker and is impure: save: calls `print()`")
+
 
 if __name__ == "__main__":
     unittest.main()

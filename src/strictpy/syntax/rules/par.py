@@ -31,6 +31,33 @@ EXECUTOR_BASES: Final = frozenset(
 SUBMIT_METHODS: Final = frozenset({"submit", "apply", "apply_async"})
 MAP_METHODS: Final = frozenset({"map", "map_async", "imap", "imap_unordered", "starmap"})
 WORKER_CONSTRUCTORS: Final = frozenset({"threading.Thread", "multiprocessing.Process"})
+SHARED_BY_DESIGN: Final = frozenset(
+    {
+        "_thread.LockType",
+        "_thread.lock",
+        "_thread.RLock",
+        "threading.Barrier",
+        "threading.Condition",
+        "threading.Event",
+        "threading.Semaphore",
+        "queue.Queue",
+        "queue.SimpleQueue",
+        "_queue.SimpleQueue",
+        "multiprocessing.queues.Queue",
+        "multiprocessing.queues.SimpleQueue",
+        "multiprocessing.synchronize.Barrier",
+        "multiprocessing.synchronize.Condition",
+        "multiprocessing.synchronize.Event",
+        "multiprocessing.synchronize.SemLock",
+        "asyncio.locks.Condition",
+        "asyncio.locks.Event",
+        "asyncio.locks.Lock",
+        "asyncio.locks.Semaphore",
+        "asyncio.queues.Queue",
+    }
+)
+"""Synchronization primitives and queues: made to be shared between workers. Subclasses
+(`BoundedSemaphore`, `PriorityQueue`) are covered."""
 
 PAR001: Final = RuleMeta(
     id="PAR001",
@@ -119,12 +146,35 @@ def _mapped_iterables(call: ast.Call, view: SemanticView) -> tuple[ast.expr, ...
             return ()
 
 
+def _shared_by_design(t: TypeRef, view: SemanticView) -> bool:
+    """A lock, event or queue (or one of them or `None`): sharing it is its purpose."""
+    match t:
+        case NamedT(fullname=name):
+            facts = view.class_facts(name)
+            ancestors = (name,) if facts is None else facts.ancestors
+            return any(a in SHARED_BY_DESIGN for a in ancestors)
+        case UnionT(members=members):
+            return all(_shared_by_design(m, view) for m in members if not isinstance(m, NoneT))
+        case (
+            TupleT()
+            | LiteralT()
+            | CallableT()
+            | TypeObjT()
+            | NoneT()
+            | TypeVarT()
+            | AnyT()
+            | UnknownT()
+        ):
+            return False
+
+
 def _check_worker_arguments(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
     judge = view.judge
     found: list[Diagnostic] = []
     for argument in (a for shared in _shared_arguments(node, ctx, view) for a in _unpack(shared)):
         t = view.type_of(argument)
-        reason = None if t is None else judge.mutable_reason(t)
+        shared = t is not None and _shared_by_design(t, view)
+        reason = None if t is None or shared else judge.mutable_reason(t)
         if t is not None and reason is not None:
             what = (
                 f"`{ast.unparse(argument)}` is passed to a worker with mutable type "
@@ -171,9 +221,11 @@ def _check_worker_function(
     if function is None or callee is None:
         return ()
     site = CallSite(callee, ast.unparse(function), ctx.span(function))
-    if not isinstance(purity.of_call(site), Impure):
+    # Logging is thread-safe and ambient: a worker that only logs shares nothing.
+    worker = purity.with_ambient
+    if not isinstance(worker.of_call(site), Impure):
         return ()
-    what = f"`{site.shown}` runs on a worker and is impure: {purity.explain(site)}"
+    what = f"`{site.shown}` runs on a worker and is impure: {worker.explain(site)}"
     return (ctx.diagnostic(PAR001, function, what),)
 
 
