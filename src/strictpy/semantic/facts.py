@@ -214,3 +214,7 @@ class TypeFacts:
     classes: MappingProxyType[str, ClassFacts]
     type_errors: tuple[Diagnostic, ...]
     """The type checker's own errors, reported through strictpy."""
+    canonical_names: MappingProxyType[str, str] = MappingProxyType({})
+    """Requested names that are defined elsewhere than where they were named, and where:
+    `socket.htons` is `_socket.htons`, `sqlalchemy.select.*` is
+    `sqlalchemy.sql._selectable_constructors.select.*`. Call graphs use the latter."""

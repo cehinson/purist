@@ -74,7 +74,13 @@ Rules run in two tiers:
   strictpy: if it is not installed, strictpy says so and runs the syntax tier.
 - **Purity** (with the type tier): EFF002, MOD003's graph part, and PAR001 use a call graph
   of every checked function. Library functions count as pure only if listed; add yours with
-  `pure_functions = ["vendor.money.*"]`.
+  `pure_functions = ["vendor.money.*"]`. Write names the way you import them: strictpy finds
+  where each is defined, so `socket.htons` also covers `_socket.htons`, where typeshed
+  defines it.
+
+Checking some files (`strictpy check tests/test_x.py`) type-checks them against the rest of
+the project as source: mypy looks up first-party imports under `source_roots` (default
+`["src", "."]`) and reports type errors only for the files you named.
 
 See [docs/RULES.md](docs/RULES.md).
 

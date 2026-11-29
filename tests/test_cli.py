@@ -93,6 +93,44 @@ class CliTest(unittest.TestCase):
         fast = run(self.project, "check", "--fast", "--format", "json")
         self.assertNotIn("MYPY", [item["rule"] for item in json.loads(fast.stdout)])
 
+    def test_check_one_file_reads_the_rest_of_the_project_as_source(self) -> None:
+        tests = self.project / "tests"
+        tests.mkdir()
+        (tests / "test_pricing.py").write_text(
+            "from app.domain.pricing import LIMIT\n\nname: str = LIMIT\n", encoding="utf-8"
+        )
+        result = run(self.project, "check", "tests/test_pricing.py", "--format", "json")
+        errors = [item for item in json.loads(result.stdout) if item["rule"] == "MYPY"]
+        # LIMIT's type is known (no import-untyped), and nothing from pricing.py is reported.
+        self.assertEqual([e["path"] for e in errors], ["tests/test_pricing.py"], result.stderr)
+        self.assertIn("[assignment]", errors[0]["message"])
+
+    def test_check_pure_functions_by_their_public_name(self) -> None:
+        pyproject = self.project / "pyproject.toml"
+        (self.project / "src" / "app" / "net.py").write_text(
+            textwrap.dedent(
+                """
+                import socket
+
+                class Port:
+                    def __init__(self, number: int) -> None:
+                        self.number = number
+
+                    def network_order(self) -> int:
+                        return socket.htons(self.number)
+
+                def build() -> Port:
+                    return Port(80)
+                """
+            ),
+            encoding="utf-8",
+        )
+        before = run(self.project, "check", "src/app/net.py", "--format", "json")
+        self.assertIn("DI001", [item["rule"] for item in json.loads(before.stdout)])
+        pyproject.write_text(PYPROJECT + 'pure_functions = ["socket.htons"]\n', encoding="utf-8")
+        after = run(self.project, "check", "src/app/net.py", "--format", "json")
+        self.assertNotIn("DI001", [item["rule"] for item in json.loads(after.stdout)])
+
     def test_check_missing_path_exits_2_with_message(self) -> None:
         result = run(self.project, "check", "no/such/dir")
         self.assertEqual(result.returncode, 2)

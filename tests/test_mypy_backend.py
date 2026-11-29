@@ -143,6 +143,54 @@ class MypyBackendTest(unittest.TestCase):
         self.assertIn("sample.Repo.get", names)
         self.assertNotIn("sample.Service", names)
 
+    def test_analyze_one_file_reads_the_projects_modules_from_search_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            package = root / "src" / "app"
+            package.mkdir(parents=True)
+            (package / "__init__.py").write_text("", encoding="utf-8")
+            (package / "core.py").write_text(
+                'def total() -> int:\n    return 1\n\nBROKEN: int = "x"\n', encoding="utf-8"
+            )
+            (root / "tests").mkdir()
+            test_file = root / "tests" / "test_core.py"
+            test_file.write_text("from app.core import total\n\nname: str = total()\n")
+            alone = MypyBackend().analyze((test_file,), root)
+            found = MypyBackend().analyze((test_file,), root, search_paths=(root / "src",))
+        self.assertIn("import-not-found", alone.type_errors[0].what)
+        # `app.core` was read as source: its type is known, and its own error is not ours.
+        (error,) = found.type_errors
+        self.assertEqual(error.span.path, "tests/test_core.py")
+        self.assertIn("[assignment]", error.what)
+
+    def test_analyze_resolves_names_to_where_they_are_defined(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "net.py").write_text("import socket\nimport shapes\n", encoding="utf-8")
+            (root / "shapes").mkdir()
+            (root / "shapes" / "__init__.py").write_text("from shapes._impl import Circle\n")
+            (root / "shapes" / "_impl.py").write_text("class Circle:\n    pass\n")
+            names = (
+                "shapes.Circle.*",
+                "socket.htons",
+                "socket.socket.close",
+                "socket.socket.*",
+                "_socket.*",
+                "socket.missing",
+                "socket.socket.missing",
+                "missing",
+                "elsewhere.thing",
+            )
+            facts = MypyBackend().analyze((root / "net.py",), root, names=names)
+        self.assertEqual(
+            dict(facts.canonical_names),
+            {
+                "shapes.Circle.*": "shapes._impl.Circle.*",
+                "socket.htons": "_socket.htons",
+                "socket.socket.close": "_socket.socket.close",
+            },
+        )
+
     def test_analyze_non_ascii_lines_get_no_types(self) -> None:
         source = (
             "def f(xs: tuple[str, ...]) -> str:\n"

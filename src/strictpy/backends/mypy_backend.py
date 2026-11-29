@@ -17,6 +17,7 @@ from typing import Final, final
 
 from mypy import build
 from mypy.errors import CompileError
+from mypy.lookup import lookup_fully_qualified
 from mypy.main import process_options
 from mypy.nodes import (
     AssignmentStmt,
@@ -95,7 +96,14 @@ ERROR_LINE: Final = re.compile(
 class MypyBackend:
     """Runs mypy once over the project, with the project's mypy configuration."""
 
-    def analyze(self, files: tuple[Path, ...], root: Path) -> TypeFacts:
+    def analyze(
+        self,
+        files: tuple[Path, ...],
+        root: Path,
+        *,
+        search_paths: tuple[Path, ...] = (),
+        names: tuple[str, ...] = (),
+    ) -> TypeFacts:
         """Type-check `files` and lower mypy's results into facts."""
         args = ["--show-column-numbers", "--no-error-summary", *_config_args(root)]
         sources, options = process_options([*args, *(str(f) for f in files)])
@@ -104,6 +112,10 @@ class MypyBackend:
             source.text = Path(source.path).read_text(encoding="utf-8")
         options.export_types = True
         options.preserve_asts = True
+        # Without the source roots, checking one file finds the project's own packages
+        # installed in site-packages (an editable install) and skips them as untyped.
+        options.mypy_path = [*options.mypy_path, *(str(p) for p in search_paths)]
+        checked = frozenset(relative_display(f.resolve(), root) for f in files)
         try:
             result = build.build(sources, options)
         except CompileError as error:
@@ -120,8 +132,37 @@ class MypyBackend:
         return TypeFacts(
             modules=MappingProxyType(modules),
             classes=MappingProxyType(dict(lowering.classes)),
-            type_errors=_errors(result.errors, root),
+            type_errors=tuple(e for e in _errors(result.errors, root) if e.span.path in checked),
+            canonical_names=MappingProxyType(_canonical_names(names, result.files)),
         )
+
+
+def _canonical_names(names: tuple[str, ...], files: dict[str, MypyFile]) -> dict[str, str]:
+    """Where each name (or `prefix.*` pattern) is defined, for those defined elsewhere."""
+    found: dict[str, str] = {}
+    for name in names:
+        pattern = name.endswith(".*")
+        target = name.removesuffix(".*")
+        canonical = _defined_as(target, files)
+        if canonical is not None and canonical != target:
+            found[name] = f"{canonical}.*" if pattern else canonical
+    return found
+
+
+def _defined_as(name: str, files: dict[str, MypyFile]) -> str | None:
+    """The full name of what `name` refers to: a re-exported function or class, or a
+    method inherited from a base (`socket.socket.close` is `_socket.socket.close`)."""
+    node = lookup_fully_qualified(name, files, raise_on_missing=False)
+    if node is not None and node.node is not None:
+        return node.node.fullname
+    owner, _, member = name.rpartition(".")
+    found = lookup_fully_qualified(owner, files, raise_on_missing=False) if owner else None
+    info = None if found is None else found.node
+    if isinstance(info, TypeInfo):
+        inherited = info.get(member)
+        if inherited is not None and inherited.node is not None:
+            return inherited.node.fullname
+    return None
 
 
 def _config_args(root: Path) -> tuple[str, ...]:

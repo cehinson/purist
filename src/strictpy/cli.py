@@ -7,6 +7,7 @@ import importlib.util
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final
 
 from strictpy.catalog import RULES_BY_ID, rule_meta
@@ -14,7 +15,7 @@ from strictpy.check import Source, check_sources, source_zone, with_line_text
 from strictpy.config.load import find_pyproject, load_config
 from strictpy.config.model import Config, ConfigError
 from strictpy.fixes import Fixed, fix_source
-from strictpy.io.allowlist_file import load_allowlist, with_library_defaults
+from strictpy.io.allowlist_file import allowlist_patterns, load_allowlist, with_library_defaults
 from strictpy.io.baseline_file import BaselineError, read_baseline, write_baseline
 from strictpy.io.files import discover, load_sources, write_source
 from strictpy.io.git import GitError, changed_lines
@@ -28,6 +29,7 @@ from strictpy.output.formats import (
     render_text,
     summary,
 )
+from strictpy.semantic.allowlist import Allowlist
 from strictpy.semantic.backend import TypeBackend
 from strictpy.semantic.facts import TypeFacts
 from strictpy.suppress.baseline import fingerprints, new_violations, shrink
@@ -85,16 +87,18 @@ def _run(args: argparse.Namespace) -> int:
             )
             return EXIT_CLEAN
         case "baseline":
-            facts = _type_facts(files, root, fast=args.fast)
+            facts = _type_facts(files, root, config, fast=args.fast)
             return _baseline(root, config, sources, facts, dry_run=args.dry_run)
         case _:
-            facts = _type_facts(files, root, fast=args.fast)
+            facts = _type_facts(files, root, config, fast=args.fast)
             return _check(
                 root, config, sources=sources, read_errors=read_errors, facts=facts, args=args
             )
 
 
-def _type_facts(files: tuple[Path, ...], root: Path, *, fast: bool) -> TypeFacts | None:
+def _type_facts(
+    files: tuple[Path, ...], root: Path, config: Config, *, fast: bool
+) -> TypeFacts | None:
     """Run the type backend, unless asked not to or mypy is not installed."""
     if fast or not files:
         return None
@@ -104,7 +108,15 @@ def _type_facts(files: tuple[Path, ...], root: Path, *, fast: bool) -> TypeFacts
     from strictpy.backends.mypy_backend import MypyBackend  # noqa: PLC0415 (mypy is optional)
 
     backend: TypeBackend = MypyBackend()
-    return backend.analyze(files, root)
+    roots = tuple(root / r for r in config.source_roots if (root / r).is_dir())
+    names = allowlist_patterns(config.pure_functions)
+    return backend.analyze(files, root, search_paths=roots, names=names)
+
+
+def _allowlist(config: Config, facts: TypeFacts | None) -> Allowlist:
+    """The pure functions, also under the names the type backend resolved them to."""
+    canonical = MappingProxyType({}) if facts is None else facts.canonical_names
+    return load_allowlist(config.pure_functions, canonical)
 
 
 def _check(  # noqa: PLR0913
@@ -116,7 +128,7 @@ def _check(  # noqa: PLR0913
     facts: TypeFacts | None,
     args: argparse.Namespace,
 ) -> int:
-    allowlist = load_allowlist(config.pure_functions)
+    allowlist = _allowlist(config, facts)
     diagnostics = (*read_errors, *check_sources(sources, config, facts, allowlist=allowlist))
     baseline = (
         None
@@ -234,7 +246,7 @@ def _baseline(
     if isinstance(existing, BaselineError):
         sys.stderr.write(f"strictpy: {existing.message}\n")
         return EXIT_ERROR
-    found = check_sources(sources, config, facts, allowlist=load_allowlist(config.pure_functions))
+    found = check_sources(sources, config, facts, allowlist=_allowlist(config, facts))
     current = frozenset(fingerprints(with_line_text(found, sources)))
     updated = shrink(current, existing)
     if not dry_run:
