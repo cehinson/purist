@@ -30,10 +30,12 @@ Click, Celery, Hypothesis) work without configuration: routers, apps and tables 
 module level in the shell, and pydantic validation counts as pure. Exclude generated code such as
 migrations with `exclude = ["src/myapp/migrations/versions"]`.
 
-For a library, set `kind = "library"`. A library has no composition root, because its users'
-code is the root, so it may build its own objects anywhere outside core (DI001). It may also
-reject bad arguments with `ValueError` and `TypeError` in core (ERR002). Either setting can be
-set on its own:
+For a library, set `kind = "library"`. A library's users' code is its composition root, and
+users extend it by subclassing. So outside core it may build and wire its own objects (DI001,
+DI002), its classes may be subclassed (SUM004; only `@final` classes count as closed for
+exhaustiveness), and an optional extra may be marked missing
+(`except ImportError: brotli = None`, ERR003). It may also reject bad arguments with
+`ValueError` and `TypeError` in core (ERR002). That last one can be set on its own:
 
 ```toml
 raise_policy   = "preconditions"            # or "values", the default for applications

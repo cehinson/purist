@@ -161,6 +161,9 @@ class TypeJudge:
     """Context managers with `close()` that need no `with` (`not_resources`)."""
     resources: frozenset[str] = frozenset()
     """Subclasses of `not_resources` that do need `with` (`resources`)."""
+    closed_world: bool = True
+    """Every subclass of a first-party class is in the project: true for applications,
+    false for libraries, whose users subclass."""
     does_io: MappingProxyType[str, str] = MappingProxyType({})
     """First-party classes with an instance method that does I/O, from the call graph, and
     why (`purity.io_functions`)."""
@@ -526,9 +529,12 @@ class TypeJudge:
         return None
 
     def _effectively_final(self, facts: ClassFacts) -> bool:
-        """First-party concrete classes can't be subclassed (SUM004), so they are closed."""
-        return self._is_first_party(facts) and not (
-            facts.is_protocol or facts.is_abstract or facts.is_exception
+        """First-party concrete classes can't be subclassed (SUM004), so they are closed. A
+        library's users may subclass its classes, so there only `@final` closes one."""
+        return (
+            self.closed_world
+            and self._is_first_party(facts)
+            and not (facts.is_protocol or facts.is_abstract or facts.is_exception)
         )
 
     def _declared_immutable(self, name: str) -> bool:

@@ -4,7 +4,7 @@ import ast
 from collections.abc import Sequence
 from typing import Final
 
-from strictpy.config.model import ALL_ZONES, Zone
+from strictpy.config.model import ALL_ZONES, ProjectKind, Zone
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import (
@@ -215,8 +215,8 @@ def _resolve_base(base: ast.expr, ctx: FileContext) -> str | None:
 
 
 def _check_subclass(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
-    if not node.bases:
-        return ()
+    if not node.bases or ctx.config.kind is ProjectKind.LIBRARY:
+        return ()  # subclassing a library's classes is how its users extend it
     index = ctx.index.merged(class_entries(ctx))
     found: list[Diagnostic] = []
     for base in node.bases:

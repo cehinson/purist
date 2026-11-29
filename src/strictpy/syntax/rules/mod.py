@@ -469,7 +469,7 @@ def _check_typed_module_values(
     for stmt in module_statements(node):
         for name, value in _assigned_values(stmt)[:1]:
             variable = view.variable(name)
-            if variable is None or _is_dunder(name):
+            if variable is None or _is_dunder(name) or _is_sentinel(value, ctx):
                 continue
             # The value's own type: an annotation such as `str | Sequence[str] | None = None`
             # is wider than what is stored.
@@ -480,6 +480,11 @@ def _check_typed_module_values(
             what = f"module-level `{name}` has mutable type `{view.judge.describe(t)}`"
             found.append(ctx.diagnostic(MOD001_TYPED, stmt, with_reason(what, reason)))
     return tuple(found)
+
+
+def _is_sentinel(value: ast.expr, ctx: FileContext) -> bool:
+    """`MISSING = object()`: a bare `object` has no attributes to change."""
+    return isinstance(value, ast.Call) and ctx.qualified_name(value.func) == "builtins.object"
 
 
 MOD003_TYPED: Final = dataclasses.replace(MOD003, level=Level.TYPED)

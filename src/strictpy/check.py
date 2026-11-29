@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import final
 
 from strictpy.catalog import KNOWN_IDS
-from strictpy.config.model import PURE_ZONES, Config, Zone, zone_of
+from strictpy.config.model import PURE_ZONES, Config, ProjectKind, Zone, zone_of
 from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
 from strictpy.semantic.facts import ClassFacts, TypeFacts
@@ -131,6 +131,7 @@ def type_judge(sources: tuple[Source, ...], config: Config, facts: TypeFacts | N
         framework_globals=config.framework_globals,
         not_resources=config.not_resources,
         resources=config.resources,
+        closed_world=config.kind is ProjectKind.APPLICATION,
     )
 
 

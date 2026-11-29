@@ -1,12 +1,13 @@
 import ast
+import dataclasses
 import unittest
 
-from strictpy.config.model import Zone
+from strictpy.config.model import ProjectKind, Zone
 from strictpy.syntax.classes import class_entries
 from strictpy.syntax.engine import run_syntax_rules
 from strictpy.syntax.index import build_index
 from strictpy.syntax.rules import sumtypes
-from tests.support import RuleTestCase, make_context
+from tests.support import DEFAULT_CONFIG, RuleTestCase, make_context
 
 
 class Sum004Test(RuleTestCase):
@@ -66,6 +67,18 @@ class Sum004Test(RuleTestCase):
             """,
             zone=Zone.SHELL,
         )
+
+    def test_sum004_library_users_extend_by_subclassing(self) -> None:
+        source = """
+            class Command:
+                def invoke(self): ...
+
+            class Group(Command):  # {mark}
+                pass
+            """
+        self.assert_marks(source.format(mark="E: SUM004"), zone=Zone.SHELL)
+        library = dataclasses.replace(DEFAULT_CONFIG, kind=ProjectKind.LIBRARY)
+        self.assert_marks(source.format(mark="extension"), zone=Zone.SHELL, config=library)
 
     def test_bases_from_other_files_use_the_index(self) -> None:
         other = make_context("class Base:\n    pass\n", zone=Zone.SHELL, module="app.base")
