@@ -6,8 +6,8 @@ from typing import Final
 
 from strictpy.config.model import ALL_ZONES, PURE_ZONES, Zone
 from strictpy.model.rules import Level, RuleMeta
-from strictpy.semantic.facts import AnyT, NamedT
-from strictpy.semantic.purity import Impure, PurityTable
+from strictpy.semantic.facts import AnyT, CallableT, NamedT
+from strictpy.semantic.purity import Impure, Pure, PurityTable
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.callgraph import call_site, function_fullname, local_names
 from strictpy.syntax.context import FileContext
@@ -248,6 +248,7 @@ EFF007: Final = RuleMeta(
     id="EFF007",
     title="Cached functions don't do I/O",
     in_tests=False,
+    opt_in=True,
     zones=ALL_ZONES,
     level=Level.GRAPH,
     why="a cache keyed by the arguments keeps the first answer forever: a cached database "
@@ -260,7 +261,7 @@ EFF008: Final = RuleMeta(
     title="Core functions return a value",
     in_tests=False,
     zones=frozenset({Zone.CORE}),
-    level=Level.SYNTAX,
+    level=Level.GRAPH,
     why="a pure function's result is all it does, so one that returns None does nothing: "
     "it is dead code, or it has an effect strictpy didn't catch.",
     fix="return the result, or move the function to the shell if it exists for an effect. "
@@ -294,7 +295,9 @@ def _check_cached_io(
     )
 
 
-def _check_returns_none(node: ast.FunctionDef, ctx: FileContext) -> Diagnostics:
+def _check_returns_none(
+    node: ast.FunctionDef, ctx: FileContext, view: SemanticView, purity: PurityTable
+) -> Diagnostics:
     returns = node.returns
     if not (isinstance(returns, ast.Constant) and returns.value is None):
         return ()
@@ -305,7 +308,33 @@ def _check_returns_none(node: ast.FunctionDef, ctx: FileContext) -> Diagnostics:
         return ()  # registered, abstract, overloaded, ...: called for what it is, not does
     if _is_stub(node.body) or _checks_or_changes_something(node):
         return ()
+    if not _does_nothing(node, ctx, view, purity):
+        return ()
     return (ctx.diagnostic(EFF008, node, f"`{node.name}` returns None in core code"),)
+
+
+def _does_nothing(
+    node: ast.FunctionDef, ctx: FileContext, view: SemanticView, purity: PurityTable
+) -> bool:
+    """Pure, given only immutable values, and calling nothing that raises: then it can't
+    change anything a caller sees. With a mutable argument (or `self`), a helper may change
+    it in ways purity doesn't count; a call to a validator makes it one."""
+    fullname = function_fullname(node, ctx)
+    signature = view.signature(node)
+    if fullname is None or signature is None:
+        return False
+    if not isinstance(purity.verdicts.get(fullname), Pure):
+        return False
+    judge = view.judge
+    if any(
+        isinstance(p.type, CallableT) or judge.mutable_reason(p.type) is not None
+        for p in signature.params
+    ):
+        return False
+    return not any(
+        isinstance(call, ast.Call) and view.definition_of(call.func) in purity.acting
+        for call in ast.walk(node)
+    )
 
 
 def _is_stub(body: Sequence[ast.stmt]) -> bool:
@@ -409,7 +438,7 @@ RULES: Final = (
     on_graph(EFF002, ast.Call, _check_impure_calls),
     on_graph(EFF007, ast.FunctionDef, _check_cached_io),
     on_graph(EFF007, ast.AsyncFunctionDef, _check_cached_io),
-    on(EFF008, ast.FunctionDef, _check_returns_none),
+    on_graph(EFF008, ast.FunctionDef, _check_returns_none),
     on(EFF001, ast.Call, _check_effectful_call),
     on(EFF003, ast.Global, _check_global),
     on(EFF003, ast.Nonlocal, _check_global),

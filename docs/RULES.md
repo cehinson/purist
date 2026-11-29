@@ -5,6 +5,8 @@ The design behind the rules is in [DESIGN.md](DESIGN.md).
 
 **Levels:** **S** = syntax only · **T** = needs types · **G** = needs the call graph
 
+**Opt-in:** rules marked **off by default** run only when listed in `enable = ["ERR005", "EFF009"]`. They are right, but report more than most projects will act on.
+
 **Tests:** files under the `tests` setting (default `["tests"]`) are checked too. Rules marked **not in tests** are about object design that test code breaks for good reasons: fakes keep state, test doubles subclass real classes, tests wire concrete objects and read their own settings, and concurrency tests run effects on threads on purpose. A test suite's `conftest.py` is its composition root.
 
 **Findings must be provable.** `Any`, and types strictpy can't read, never count as mutable. When a type is mutable because of something inside it, the message names that part: `` `Interval.credits` has type `Mapping[Flow, int]`, which is read-only, but not immutable ``. Types are shown the way you wrote them: `dict[str, JsonValue]`, not the alias's expansion. A `TypedDict` keeps its name and counts as a mutable `dict`.
@@ -20,6 +22,8 @@ The design behind the rules is in [DESIGN.md](DESIGN.md).
 - [ERR — Errors](#err--errors)
 - [PAR — Parallelism](#par--parallelism)
 - [RES — Resources](#res--resources)
+- [USE — Results are used](#use--results-are-used)
+- [AIO — Async](#aio--async)
 - [MYPY — Type errors](#mypy--type-errors)
 - [TST — Tests](#tst--tests)
 - [SUP — Suppressions](#sup--suppressions)
@@ -176,6 +180,43 @@ def scale(a: NDArray[np.float64], k: float) -> NDArray[np.float64]:
     out = np.empty_like(a)
     np.multiply(a, k, out=out)
     return out
+```
+
+### EFF007 — Cached functions don't do I/O
+**Zones:** all, not in tests · **Level:** G
+**Why:** `@cache` and `@lru_cache` keep the first answer for each argument forever. A cached database or clock read serves stale data, and the I/O silently stops happening.
+**Not reported:** a cached function without arguments (`@cache def settings()`): that is a lazily built singleton, which DI and MOD rules judge. Logging doesn't count as I/O.
+
+```python
+@lru_cache                          # ❌ a user who changes their name keeps the old one
+def load_user(user_id: int) -> User:
+    return repo.fetch(user_id)
+
+@cache                              # ✅ pure
+def parse_rate(text: str) -> Rate: ...
+```
+
+### EFF008 — Core functions return a value
+**Zones:** core, not in tests · **Level:** S
+**Why:** A pure function's result is all it does, so a core function that returns `None` does nothing. Either it is dead code, or it has an effect strictpy didn't catch, which makes this rule a net for gaps in the others.
+**Not reported:** functions that raise or assert (validators), generators, stubs (`...`, `pass`, a docstring), dunder methods, decorated functions, and functions that visibly change something (an attribute, an item, a container, `global`/`nonlocal`), which other rules already report.
+
+```python
+def recompute(order: Order) -> None:      # ❌ nothing comes out
+    total(order.lines)
+
+def recompute(order: Order) -> Order:     # ✅
+    return replace(order, total=total(order.lines))
+```
+
+### EFF009 — Core output doesn't depend on set order (opt-in)
+**Zones:** core, not in tests · **Level:** T · **Off by default:** `enable = ["EFF009"]`
+**Why:** strings are hashed with a random seed per process, so a set of strings (or of objects, hashed by identity) iterates in a different order in every run. A tuple, list or text built from it changes from run to run: flaky tests and unstable output.
+**Includes:** `tuple(s)`, `list(s)`, `", ".join(s)`, and list comprehensions over `s`, when `s` is a set of anything but `int`, `float` or `bool`. Order-free uses (`sorted`, `len`, `sum`, `frozenset`) are fine.
+
+```python
+names = ", ".join(tags)            # ❌ different order each run
+names = ", ".join(sorted(tags))    # ✅
 ```
 
 ---
@@ -448,6 +489,23 @@ class Handler(Protocol):      # ✅
     def handle(self, e: Event) -> Outcome: ...
 ```
 
+### SUM005 — A match on a closed type handles every variant
+**Zones:** all · **Level:** T
+**Why:** SUM001 forbids the wildcard that would absorb a new variant; this makes sure each variant then has its case. A variant with no case falls through the `match` silently.
+**How:** strictpy turns on mypy's `exhaustive-match` check and reports it for matches whose subject is closed. A match on an open type (`str`, an open class) is not reported. If the project enables `exhaustive-match` in its own mypy config, mypy's errors are also reported as `MYPY`, as before.
+
+```python
+match result:      # ❌ `Failed` has no case
+    case Ok(value=v):
+        return v
+
+match result:      # ✅
+    case Ok(value=v):
+        return v
+    case Failed(reason=r):
+        return default(r)
+```
+
 ---
 
 ## ERR — Errors
@@ -505,6 +563,18 @@ except Exception:             # ❌ in shell
 except httpx.TimeoutException:  # ✅
 except Exception:             # ✅ the traceback is logged; the next item still runs
     logger.exception("could not apply %s", item)
+```
+
+### ERR005 — No hidden raises in core (opt-in)
+**Zones:** core, not in tests · **Level:** T · **Off by default:** `enable = ["ERR005"]`
+**Why:** ERR002 wants failures in the return type, but some expressions raise without a `raise`: they are partial functions.
+**Includes:** `table[key]` on a `dict` or `Mapping` (not `defaultdict` or `Counter`, and not inside `if key in table`), `next(items)` without a default, `int(text)` and `float(text)` of a string, and `.index()` on a `str`, `bytes`, `list` or tuple. Indexing a sequence (`xs[0]`) is not included: it is too common to be useful.
+
+```python
+port = settings["port"]              # ❌ KeyError
+port = settings.get("port", 8080)    # ✅
+first = next(rows)                   # ❌ StopIteration
+first = next(rows, None)             # ✅ and handle None
 ```
 
 ---
@@ -600,6 +670,48 @@ class Client:                       # ✅
         return self
     def __exit__(self, *exc: object) -> None:
         self.close()
+```
+
+---
+
+## USE — Results are used
+
+### USE001 — The result of a pure call is used
+**Zones:** all, not in tests · **Level:** G
+**Why:** A pure call does nothing but return its result, so a pure call on a line of its own is a mistake: `name.strip()` leaves `name` as it was.
+**Not reported:** calls that return `None` (they are run for a check that may raise), calls inside a `try` body (run to see whether they raise: `int(text)`), methods on mutable objects (they may change the object), `next()`/`iter()`, and calls whose arguments contain calls (`list(map(save, rows))` is run for `save`).
+
+```python
+name.strip()                          # ❌
+replace(order, paid=True)             # ❌ frozen: this builds a new order and drops it
+name = name.strip()                   # ✅
+```
+
+### USE002 — Returned outcomes are handled
+**Zones:** all, not in tests · **Level:** T
+**Why:** ERR002 puts failures in the return type (`Withdrawn | Insufficient`). That only helps if the caller looks: a dropped outcome is a swallowed exception.
+**Rule:** a call to one of the project's functions whose result is a union of two or more of the project's classes (besides `None`) may not be dropped. `_ = withdraw(...)` says the drop is intended.
+
+```python
+withdraw(account, amount)             # ❌ Insufficient is ignored
+match withdraw(account, amount):      # ✅
+    case Withdrawn(balance=b): ...
+    case Insufficient(short=s): ...
+```
+
+---
+
+## AIO — Async
+
+### AIO001 — Async functions don't wait on blocking I/O
+**Zones:** shell, root, not in tests · **Level:** G
+**Why:** A blocking call inside `async def` stops the whole event loop until it returns, so every other request waits.
+**Rule:** inside an `async def`, no call that waits on files, the network, a database or a process: directly (`open()`, `time.sleep`, `requests.get`, `subprocess.run`, `sqlite3`, `Path.read_text`, ...) or through any number of the project's plain functions. The message shows the chain. Calling an `async def` only makes a coroutine, and work handed to `asyncio.to_thread` or `run_in_executor` runs elsewhere, so neither is reported.
+
+```python
+async def handler(request: Request) -> Response:
+    config = load_config()                          # ❌ load_config → open()
+    config = await asyncio.to_thread(load_config)   # ✅
 ```
 
 ---

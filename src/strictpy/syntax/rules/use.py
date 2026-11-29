@@ -24,10 +24,19 @@ from strictpy.semantic.purity import Pure, PurityTable
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.callgraph import call_site, local_names
 from strictpy.syntax.context import FileContext
+from strictpy.syntax.effects import MUTATING_METHODS
 from strictpy.syntax.engine import Diagnostics, on_graph, on_typed
 
 ADVANCES: Final = frozenset({"builtins.next", "builtins.iter"})
 """Pure by the allowlist, but called for what they do to an iterator."""
+LIBRARY_MUTATORS: Final = frozenset(
+    {
+        "builtins.BaseException.add_note",
+        "builtins.BaseException.with_traceback",
+        "functools.update_wrapper",
+    }
+)
+"""Library functions that change what they are given and return it, for chaining."""
 
 USE001: Final = RuleMeta(
     id="USE001",
@@ -69,16 +78,27 @@ def _may_have_effects(call: ast.Call) -> bool:
     )
 
 
-def _receiver_may_change(call: ast.Call, view: SemanticView) -> bool:
-    """A method on a mutable object may change the object, which purity doesn't count. On
-    an immutable one (`money.add(other)`), it can only return a new value. A module or a
-    class (`Money.zero()`) has no type here, or an immutable one."""
-    match call.func:
-        case ast.Attribute(value=receiver):
-            t = view.type_of(receiver)
-            return t is not None and view.judge.mutable_reason(t) is not None
-        case _:
-            return False
+def _inputs_may_change(call: ast.Call, view: SemanticView) -> bool:
+    """A mutable value goes in, as an argument or the receiver: the call may change it,
+    which purity doesn't count (a method changing `self`, `insert(tree, x)`). Only with
+    immutable inputs (`money.add(other)`) can a pure call do nothing but return. A module
+    or a class (`Money.zero()`) has no type here, or an immutable one."""
+    receiver = (call.func.value,) if isinstance(call.func, ast.Attribute) else ()
+    receiver_types = tuple(view.type_of(r) for r in receiver)
+    argument_types = tuple(view.type_of(a) for a in (*call.args, *(k.value for k in call.keywords)))
+    judge = view.judge
+    return any(
+        t is not None and judge.mutable_reason(t) is not None for t in receiver_types
+    ) or any(t is None or judge.mutable_reason(t) is not None for t in argument_types)
+
+
+def _called_for_what_it_does(callee: str, purity: PurityTable) -> bool:
+    """The project's function raises or changes outside state (`FunctionNode.acts`), or a
+    library function changes what it is given."""
+    if callee in purity.acting or callee in ADVANCES or callee in LIBRARY_MUTATORS:
+        return True
+    library = callee.split(".", maxsplit=1)[0] not in purity.first_party
+    return library and callee.rsplit(".", 1)[-1] in MUTATING_METHODS
 
 
 def _returns_something(t: TypeRef | None) -> bool:
@@ -95,12 +115,15 @@ def _check_dropped_pure(
     returns = view.type_of(call)
     if not _returns_something(returns) or _outcomes(returns, view.judge):
         return ()  # an outcome union is USE002's
-    if _may_have_effects(call) or _receiver_may_change(call, view):
+    built = view.type_of(call.func)
+    if isinstance(built, TypeObjT) and built.fullname.split(".")[0] in purity.first_party:
+        return ()  # building the project's object may register it, or check its arguments
+    if _may_have_effects(call) or _inputs_may_change(call, view):
         return ()
     function = ctx.enclosing_function(node)
     local = frozenset() if function is None else local_names(function)
     site = call_site(call, local, ctx, view)
-    if site is None or site.callee is None or site.callee in ADVANCES:
+    if site is None or site.callee is None or _called_for_what_it_does(site.callee, purity):
         return ()
     if not isinstance(purity.of_call(site), Pure):
         return ()

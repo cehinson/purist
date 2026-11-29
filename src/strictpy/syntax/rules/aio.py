@@ -39,7 +39,8 @@ def _blocking_reason(
     if path is not None:
         return path.shown()
     # The project's own functions are judged by `blocking`, library calls by their module.
-    return f"calls `{site.callee}`" if is_blocking_call(site.callee) else None
+    blocks = is_blocking_call(site.callee, purity.allowlist)
+    return f"calls `{site.callee}`" if blocks else None
 
 
 def _check_blocking(

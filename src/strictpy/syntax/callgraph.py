@@ -29,10 +29,11 @@ from strictpy.syntax.effects import (
     BLOCKING_CALLS,
     EFFECTFUL_CALLS,
     IO_CALLS,
+    MUTATING_METHODS,
     caller_owned,
     parameter_mutation,
 )
-from strictpy.syntax.patterns import parameters
+from strictpy.syntax.patterns import parameters, root_names
 
 type Function = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -169,7 +170,8 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
     calls: list[CallSite] = []
     if isinstance(func, ast.AsyncFunctionDef):
         effects.append(Effect("is `async`", ctx.span(func)))
-    for node in _executed_nodes(func):
+    executed = _executed_nodes(func)
+    for node in executed:
         match node:
             case ast.Global() | ast.Nonlocal():
                 keyword = "global" if isinstance(node, ast.Global) else "nonlocal"
@@ -204,4 +206,36 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
         tuple(calls),
         is_instance_method=on_instance,
         is_async=isinstance(func, ast.AsyncFunctionDef),
+        acts=_acts(executed, _own_names(func)),
     )
+
+
+def _own_names(func: Function) -> frozenset[str]:
+    """Names that hold values the function made itself: those assigned in it. A parameter
+    is one of them only once rebound (`xs = list(xs)`)."""
+    return frozenset(
+        node.id
+        for node in ast.walk(func)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+    )
+
+
+def _acts(nodes: tuple[ast.AST, ...], own: frozenset[str]) -> bool:
+    """Raises or asserts, or changes a value it didn't make (`self.n = 1`, `xs.append(1)` on
+    a parameter, `REGISTRY[k] = v` on a module global). See `FunctionNode.acts`."""
+    for node in nodes:
+        match node:
+            case ast.Raise() | ast.Assert():  # `global` is an effect: the function is impure
+                return True
+            case (
+                ast.Attribute(value=value, ctx=ast.Store() | ast.Del())
+                | ast.Subscript(value=value, ctx=ast.Store() | ast.Del())
+            ) if not root_names(value) <= own:
+                return True
+            case ast.Call(func=ast.Attribute(value=value, attr=method)) if (
+                method in MUTATING_METHODS and not root_names(value) <= own
+            ):
+                return True
+            case _:
+                pass
+    return False

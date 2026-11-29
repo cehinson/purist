@@ -1,9 +1,11 @@
+import dataclasses
 import unittest
 
 from strictpy.config.model import Zone
+from strictpy.io.allowlist_file import load_allowlist
 from strictpy.semantic.purity import is_blocking_call
 from strictpy.syntax.rules import aio, eff
-from tests.support import RuleTestCase, run_typed
+from tests.support import DEFAULT_CONFIG, RuleTestCase, run_typed
 
 
 class Aio001Test(RuleTestCase):
@@ -103,9 +105,13 @@ class Aio001Test(RuleTestCase):
         )
 
     def test_aio001_async_parts_of_blocking_libraries_not_blocking(self) -> None:
-        self.assertTrue(is_blocking_call("redis.client.Redis.get"))
-        self.assertFalse(is_blocking_call("redis.asyncio.client.Redis.get"))
-        self.assertFalse(is_blocking_call("aiohttp.ClientSession.get"))
+        pure = load_allowlist(("urllib.request.Request.*",))
+        self.assertTrue(is_blocking_call("redis.client.Redis.get", pure))
+        self.assertFalse(is_blocking_call("redis.asyncio.client.Redis.get", pure))
+        self.assertFalse(is_blocking_call("aiohttp.ClientSession.get", pure))
+        self.assertTrue(is_blocking_call("urllib.request.urlopen", pure))
+        self.assertFalse(is_blocking_call("urllib.request.Request.__init__", pure))
+        self.assertFalse(is_blocking_call("shutil.which", pure))
 
 
 class Eff007Test(RuleTestCase):
@@ -149,18 +155,32 @@ class Eff007Test(RuleTestCase):
                 @functools.lru_cache
                 def everything(self) -> object:
                     return read("all")
+
+                @staticmethod
+                @functools.lru_cache
+                def lookup(key: str) -> object:  # E: EFF007
+                    return read(key)
             """,
             zone=Zone.SHELL,
+            config=dataclasses.replace(DEFAULT_CONFIG, enable=frozenset({"EFF007"})),
         )
+
+    def test_eff007_off_by_default(self) -> None:
+        source = (
+            "from functools import cache\n\n@cache\ndef read(path: str) -> str:\n"
+            "    with open(path) as f:\n        return f.read()\n"
+        )
+        self.assert_typed_marks(source, zone=Zone.SHELL)
 
 
 class Eff008Test(RuleTestCase):
     rules = tuple(rule for rule in eff.RULES if rule.meta.id == "EFF008")
 
     def test_eff008_core_functions_returning_none_reported(self) -> None:
-        self.assert_marks(
+        self.assert_typed_marks(
             """
             from abc import abstractmethod
+            from collections.abc import Callable
             from dataclasses import dataclass
 
             def forgotten(total: int) -> None:  # E: EFF008
@@ -199,13 +219,32 @@ class Eff008Test(RuleTestCase):
                     nonlocal count
                     count += 1
 
-                def unused(x: int) -> None:  # E: EFF008
+                def unused(x: int) -> None:
                     x + 1
 
                 for x in xs:
                     visit(x)
                     tally()
                 return tuple(found)
+
+            def check_all(total: int) -> None:
+                check(total)
+
+            def shout(total: int) -> None:
+                print(total)
+
+            class Tree:
+                def __init__(self) -> None:
+                    self.name = ""
+
+            def describe(tree: Tree) -> str:
+                return tree.name
+
+            def show(tree: Tree) -> None:
+                describe(tree)
+
+            def apply(step: Callable[[int], int]) -> None:
+                step(1)
 
             @dataclass(frozen=True)
             class Totals:
@@ -217,6 +256,9 @@ class Eff008Test(RuleTestCase):
                 @staticmethod
                 def noop(n: int) -> None:  # E: EFF008
                     n + 1
+
+                def idle(self) -> None:  # E: EFF008
+                    self.count + 1
 
                 @abstractmethod
                 def hook(self) -> None:
@@ -236,10 +278,11 @@ class Eff008Test(RuleTestCase):
         )
 
     def test_eff008_shell_and_tests_not_checked(self) -> None:
-        source = "def run() -> None:\n    pass\n\ndef go() -> None:\n    run()\n"
-        self.assert_marks(source, zone=Zone.SHELL)
-        self.assert_marks(source, is_test=True)
-        self.assert_marks(source, zone=Zone.KERNEL)
+        source = "def run(n: int) -> None:\n    n + 1\n"
+        self.assert_typed_marks(source.replace("-> None:", "-> None:  # E: EFF008"))
+        self.assert_typed_marks(source, zone=Zone.SHELL)
+        self.assert_typed_marks(source, is_test=True)
+        self.assert_typed_marks(source, zone=Zone.KERNEL)
 
 
 if __name__ == "__main__":

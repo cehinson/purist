@@ -85,16 +85,30 @@ x = vendor.f(y)  # strictpy: allow[EFF001] reason="vendored, prints only in debu
 
 Rules run in two tiers:
 
-- **Syntax tier** (always; `--fast` runs only this): LAY001-004, EFF001/003/005/006,
+- **Syntax tier** (always; `--fast` runs only this): LAY001-004, EFF001/003/005/006/008,
   IMM001/002/006/007, MOD001-004, SUM004, ERR001-004, RES002, TST001, SUP001-003.
-- **Type tier** (needs mypy in the same environment): IMM003-006, MOD001, SUM001-003,
-  DI001-003, EFF004, PAR002, RES001/003, plus mypy's own errors as `MYPY`. mypy is not a dependency of
-  strictpy: if it is not installed, strictpy says so and runs the syntax tier.
-- **Purity** (with the type tier): EFF002, MOD003's graph part, and PAR001 use a call graph
-  of every checked function. Library functions count as pure only if listed; add yours with
-  `pure_functions = ["vendor.money.*"]`. Write names the way you import them: strictpy finds
-  where each is defined, so `socket.htons` also covers `_socket.htons`, where typeshed
-  defines it.
+- **Type tier** (needs mypy in the same environment): IMM003-006, MOD001, SUM001-003/005,
+  DI001-003, EFF004, PAR002, RES001/003, USE002, plus mypy's own errors as `MYPY`. mypy is not
+  a dependency of strictpy: if it is not installed, strictpy says so and runs the syntax tier.
+- **Purity** (with the type tier): EFF002, EFF007, MOD003's graph part, PAR001, USE001 and
+  AIO001 use a call graph of every checked function. Library functions count as pure only if
+  listed; add yours with `pure_functions = ["vendor.money.*"]`. Write names the way you import
+  them: strictpy finds where each is defined, so `socket.htons` also covers `_socket.htons`,
+  where typeshed defines it.
+- **Opt-in** (off unless listed in `enable = ["ERR005"]`): ERR005 (hidden raises in core:
+  `table[key]`, `next(it)`, `int(text)`) and EFF009 (core output that depends on set order).
+
+The type tier can only judge code whose imports mypy can see. When a checked file imports a
+package mypy can't find, strictpy says which ones, and whether each is not installed or
+installed without type information: rules that need types say nothing about code using them,
+which must not look like a clean result. Install them where strictpy runs.
+
+Which library modules do I/O comes from two places: a built-in list of I/O libraries
+(`requests`, `redis`, `sqlalchemy`, ...) plus `io_modules = [...]`, and, with the type tier,
+the installed source of the libraries the project imports. A library module that itself
+imports `socket`, `ssl`, `subprocess`, `sqlite3`, `http.client` (and a few more) counts as an
+I/O module. Libraries are read, never imported. Compiled libraries have nothing to read, so
+some I/O will always go unnoticed unless listed in `io_modules`.
 
 Checking some files (`strictpy check tests/test_x.py`) type-checks them against the rest of
 the project as source: mypy looks up first-party imports under `source_roots` (default
