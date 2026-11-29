@@ -2,10 +2,10 @@
 
 import ast
 import dataclasses
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import final
+from typing import Final, final
 
 from strictpy.catalog import KNOWN_IDS
 from strictpy.config.model import PURE_ZONES, Config, ProjectKind, Zone, zone_of
@@ -90,7 +90,7 @@ def check_sources(
     io_modules = EFFECT_MODULES | config.io_modules
     io = io_functions((node for _, node in graph), allowlist, judge.first_party, io_modules)
     blocking = blocking_functions((node for _, node in graph), allowlist, judge.first_party)
-    acting = frozenset(node.fullname for _, node in graph if node.acts)
+    acting = _acting(node for _, node in graph)
     purity = dataclasses.replace(purity, io=io, blocking=blocking, acting=acting)
     judge = dataclasses.replace(
         judge, does_io=_classes_doing_io(graph, io)
@@ -196,6 +196,29 @@ def _purity(
         first_party=first_party,
         pure_zone_functions=frozenset(node.fullname for zone, node in graph if zone in PURE_ZONES),
     )
+
+
+def _acting(nodes: Iterable[FunctionNode]) -> frozenset[str]:
+    """The functions that raise or change outside state (`FunctionNode.acts`), themselves
+    or through a callee: a check that calls the helper that raises is a check too. What a
+    constructor changes is the object it builds, so calling one doesn't spread."""
+    functions = tuple(nodes)
+    found = {
+        node.fullname
+        for node in functions
+        if node.acts and not node.fullname.endswith(CONSTRUCTORS)
+    }
+    grown = True
+    while grown:
+        before = len(found)
+        found |= {
+            node.fullname for node in functions if any(call.callee in found for call in node.calls)
+        }
+        grown = len(found) != before
+    return frozenset(found)
+
+
+CONSTRUCTORS: Final = (".__init__", ".__post_init__", ".__new__")
 
 
 def _classes_doing_io(
