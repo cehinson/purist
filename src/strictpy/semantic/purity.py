@@ -13,8 +13,10 @@ Verdicts spread from callees to callers until nothing changes. This handles recu
 without a separate strongly-connected-components pass.
 """
 
+import dataclasses
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from enum import Enum
 from types import MappingProxyType
 from typing import Final, final
 
@@ -47,6 +49,20 @@ class CallSite:
     callee: str | None
     shown: str
     span: Span
+    receiver: "Receiver | None" = None
+    """For a method call, whose object it runs on; None for a value the function made
+    itself, or a call that isn't on an object."""
+
+
+class Receiver(Enum):
+    """Whose object a method call runs on, as seen from the calling function."""
+
+    SELF = "self"
+    """The caller's own `self` (or something inside it)."""
+    PARAMETER = "parameter"
+    """An object the caller was given."""
+    SHARED = "shared"
+    """A module-level object, a class, or an imported module's state: it outlives the call."""
 
 
 @final
@@ -64,6 +80,56 @@ class FunctionNode:
     acts: bool = False
     """Raises or asserts, or changes something outside its own locals (`self.x = ...`,
     `REGISTRY[name] = cls`): it may be called for that rather than for its result."""
+    changes_self: bool = False
+    """A method that changes its own object (`self.n += 1`, `self.items.append(x)`). Not an
+    effect by itself: it is one for a caller whose object that is not its own."""
+
+
+def methods_changing_self(functions: Iterable[FunctionNode]) -> frozenset[str]:
+    """The methods that change their own object, directly or by calling such a method on
+    `self` (`self.reset()`). A constructor counts too, but is called as `Tree()`: no
+    receiver changes."""
+    nodes = tuple(functions)
+    changing = {node.fullname for node in nodes if node.changes_self}
+    grown = True
+    while grown:  # `self.reset()` in a method that `reset` changes: it changes self too
+        before = len(changing)
+        changing |= {
+            node.fullname
+            for node in nodes
+            if any(c.receiver is Receiver.SELF and c.callee in changing for c in node.calls)
+        }
+        grown = len(changing) != before
+    return frozenset(changing)
+
+
+def with_receiver_effects(
+    functions: Iterable[FunctionNode], changing: frozenset[str]
+) -> tuple[FunctionNode, ...]:
+    """The functions, with an effect for each call to a `changing` method on an object
+    the caller doesn't own: `tree.relabel()` on a parameter, `REGISTRY.add(x)` on a
+    module global. On `self` it makes the caller a changing method instead; on an object
+    the function made itself it is no effect."""
+    return tuple(_with_changes(node, changing) for node in functions)
+
+
+CONSTRUCTORS: Final = (".__init__", ".__post_init__", ".__new__")
+"""What a constructor changes is the object it is building."""
+
+
+def _with_changes(node: FunctionNode, changing: frozenset[str]) -> FunctionNode:
+    added = tuple(
+        Effect(f"calls `{call.shown}()`, which changes {_whose(call.receiver)}", call.span)
+        for call in node.calls
+        if call.callee in changing and call.receiver in {Receiver.PARAMETER, Receiver.SHARED}
+    )
+    if not added:
+        return node
+    return dataclasses.replace(node, effects=(*node.effects, *added))
+
+
+def _whose(receiver: "Receiver | None") -> str:
+    return "an object it was given" if receiver is Receiver.PARAMETER else "shared state"
 
 
 @final
@@ -247,6 +313,8 @@ class PurityTable:
     """The project's plain functions that wait on I/O (`blocking_functions`)."""
     acting: frozenset[str] = frozenset()
     """The project's functions that raise or change outside state (`FunctionNode.acts`)."""
+    changing: frozenset[str] = frozenset()
+    """The project's methods that change their own object (`methods_changing_self`)."""
 
     @property
     def with_ambient(self) -> "PurityTable":
