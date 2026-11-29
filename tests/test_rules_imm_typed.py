@@ -147,6 +147,29 @@ class Imm006TypedTest(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_imm006_methods_bound_by_assignment_are_not_values(self) -> None:
+        self.assert_typed_marks(
+            """
+            from collections.abc import Callable
+
+            def _make_unop(op: str) -> Callable[["Generator", int], str]:
+                def visit(self: "Generator", node: int) -> str:
+                    return op + str(node)
+                return visit
+
+            class Generator:
+                visit_Neg = _make_unop("-")
+                visit_Pos = _make_unop("+")
+                symbol = str("-")  # E: IMM006
+
+                def visit_Not(self, node: int) -> str:
+                    return "not"
+
+                visit_Invert = visit_Not
+            """,
+            zone=Zone.SHELL,
+        )
+
     def test_imm006_overridden_attribute_is_not_asked_to_be_final(self) -> None:
         # mypy rejects `Final` on either side of an override.
         self.assert_typed_marks(

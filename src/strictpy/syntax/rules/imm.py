@@ -8,7 +8,7 @@ from typing import Final
 from strictpy.config.model import ALL_ZONES, Zone
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
-from strictpy.semantic.facts import ClassFacts
+from strictpy.semantic.facts import CallableT, ClassFacts
 from strictpy.semantic.properties import with_reason
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.classes import classify, local_exception_names, record_decorator
@@ -248,6 +248,8 @@ def _check_typed_class_attributes(
                 or (facts.is_model and name == "model_config")
                 or _declares_field(value, ctx)
                 or judge.is_descriptor(attribute.type)
+                # `visit_Neg = _make_unop("-")` or `__radd__ = __add__`: a method, not a value
+                or isinstance(attribute.type, CallableT)
             ):
                 continue
             reason = judge.mutable_reason(attribute.type)

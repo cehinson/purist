@@ -245,6 +245,7 @@ def total(items: Sequence[Item]) -> Money: ...   # ✅
 **Why:** A mutable class attribute is shared state across all instances.
 **Field declarations are not state:** these are skipped:
 - descriptors (types with `__get__`/`__set__`, such as ORM columns);
+- methods bound by assignment, whose type is a callable (`visit_Neg = _make_unop("-")`, `__radd__ = __add__`);
 - calls to field factories (`dataclasses.field`, `attr.ib`, `attrs.field`, `pydantic.Field`, `sqlmodel.Field`, `sqlalchemy.Column`, `mapped_column`, `relationship`, …);
 - ctypes `_fields_`/`_anonymous_` in a `ctypes.Structure` or `Union`.
 
