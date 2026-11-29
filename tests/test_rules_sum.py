@@ -68,6 +68,51 @@ class Sum004Test(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_sum004_not_implemented_bases_are_interfaces(self) -> None:
+        self.assert_marks(
+            """
+            class LyricsProvider:
+                def __init__(self, name: str) -> None:
+                    self.name = name
+
+                def get_lyrics(self, song: str) -> str:
+                    \"\"\"The lyrics of `song`.\"\"\"
+                    raise NotImplementedError
+
+                @property
+                def site(self) -> str:
+                    raise NotImplementedError("a provider names its site")
+
+            class AzLyrics(LyricsProvider):
+                def get_lyrics(self, song: str) -> str:
+                    return song
+
+            class HalfDone:
+                def get(self) -> str:
+                    raise NotImplementedError
+
+                def name(self) -> str:
+                    return "half"
+
+            class Done(HalfDone):  # E: SUM004
+                pass
+
+            class NoMethods:
+                pass
+
+            class Empty(NoMethods):  # E: SUM004
+                pass
+
+            class Other:
+                def get(self) -> str:
+                    raise ValueError
+
+            class Child(Other):  # E: SUM004
+                pass
+            """,
+            zone=Zone.SHELL,
+        )
+
     def test_sum004_library_users_extend_by_subclassing(self) -> None:
         source = """
             class Command:

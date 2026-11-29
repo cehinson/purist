@@ -163,6 +163,44 @@ class MypyBackendTest(unittest.TestCase):
         self.assertEqual(error.span.path, "tests/test_core.py")
         self.assertIn("[assignment]", error.what)
 
+    def test_analyze_not_implemented_classes_are_abstract(self) -> None:
+        source = textwrap.dedent(
+            '''
+            class Provider:
+                def get(self) -> str:
+                    """The value."""
+                    raise NotImplementedError
+
+                @property
+                def site(self) -> str:
+                    raise NotImplementedError("named by each provider")
+
+                def _helper(self) -> int:
+                    return 1
+
+            class Mixed:
+                def get(self) -> str:
+                    raise NotImplementedError
+
+                def name(self) -> str:
+                    return "mixed"
+
+            class Other:
+                def get(self) -> str:
+                    raise ValueError("no")
+
+            class Bare:
+                count = 0
+            '''
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "shapes.py").write_text(source, encoding="utf-8")
+            classes = MypyBackend().analyze((root / "shapes.py",), root).classes
+        self.assertTrue(classes["shapes.Provider"].is_abstract)
+        for name in ("Mixed", "Other", "Bare"):
+            self.assertFalse(classes[f"shapes.{name}"].is_abstract, name)
+
     def test_analyze_resolves_names_to_where_they_are_defined(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
