@@ -378,6 +378,24 @@ def build() -> URL:
             module="httpx._urls",
         )
 
+    def test_di001_pure_functions_may_use_the_public_name(self) -> None:
+        source = """
+import socket
+
+class Port:
+    def __init__(self, number: int) -> None:
+        self.number = number
+
+    def network_order(self) -> int:
+        return socket.htons(self.number)
+
+def build() -> Port:
+    return Port(80)  # {mark}
+"""
+        self.assert_typed_marks(source.format(mark="E: DI001"), zone=Zone.SHELL)
+        listed = dataclasses.replace(DEFAULT_CONFIG, pure_functions=("socket.htons",))
+        self.assert_typed_marks(source.format(mark="pure"), zone=Zone.SHELL, config=listed)
+
     def test_di001_calls_listed_as_pure_are_not_io(self) -> None:
         self.assert_typed_marks(
             """

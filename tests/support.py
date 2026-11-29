@@ -13,7 +13,7 @@ from typing import Final
 from strictpy.backends.mypy_backend import MypyBackend
 from strictpy.check import Source, check_sources
 from strictpy.config.model import Config, Zone, zone_of
-from strictpy.io.allowlist_file import load_allowlist
+from strictpy.io.allowlist_file import allowlist_patterns, load_allowlist
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.syntax.context import FileContext, build_context
 from strictpy.syntax.engine import SyntaxRule, run_syntax_rules
@@ -117,7 +117,8 @@ def run_typed(
             (package / "__init__.py").write_text("", encoding="utf-8")
         file = root.joinpath(*parts).with_suffix(".py")
         file.write_text(text, encoding="utf-8")
-        facts = MypyBackend().analyze((file,), root)
+        names = allowlist_patterns(config.pure_functions)
+        facts = MypyBackend().analyze((file,), root, search_paths=(root,), names=names)
     source_file = Source(
         path="test.py",
         module=module_name,
@@ -127,7 +128,7 @@ def run_typed(
         is_test=is_test,
     )
     ids = frozenset(rule.meta.id for rule in rules)
-    allowlist = load_allowlist(config.pure_functions)
+    allowlist = load_allowlist(config.pure_functions, facts.canonical_names)
     found = check_sources((source_file,), config, facts, rules, allowlist)
     return tuple(d for d in found if d.rule_id in ids)
 

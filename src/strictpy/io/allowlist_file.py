@@ -2,16 +2,26 @@
 
 import dataclasses
 import tomllib
+from collections.abc import Mapping
 from importlib import resources
+from types import MappingProxyType
 
 from strictpy.config.model import Config
 from strictpy.semantic.allowlist import Allowlist, build_allowlist
 
 
-def load_allowlist(project_patterns: tuple[str, ...]) -> Allowlist:
-    """strictpy's stdlib allowlist plus the project's `pure_functions`."""
-    shipped = _strings(_read("pure_stdlib.toml"), "pure")
-    return build_allowlist((*shipped, *project_patterns))
+def allowlist_patterns(project_patterns: tuple[str, ...]) -> tuple[str, ...]:
+    """strictpy's stdlib allowlist plus the project's `pure_functions`, as written."""
+    return (*_strings(_read("pure_stdlib.toml"), "pure"), *project_patterns)
+
+
+def load_allowlist(
+    project_patterns: tuple[str, ...], canonical: Mapping[str, str] = MappingProxyType({})
+) -> Allowlist:
+    """The allowlist for `project_patterns`, plus each pattern's `canonical` form: where
+    the type backend found the name defined (`socket.htons` is `_socket.htons`)."""
+    patterns = allowlist_patterns(project_patterns)
+    return build_allowlist((*patterns, *(canonical[p] for p in patterns if p in canonical)))
 
 
 def with_library_defaults(config: Config) -> Config:
