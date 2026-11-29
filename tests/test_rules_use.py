@@ -145,6 +145,9 @@ class Use001Test(RuleTestCase):
                     raise ValueError(text)
                 return text
 
+            def checked(text: str) -> str:
+                return validated(text).strip()
+
             def register(name: str) -> int:
                 REGISTRY[name] = len(REGISTRY)
                 return REGISTRY[name]
@@ -190,6 +193,7 @@ class Use001Test(RuleTestCase):
             ) -> None:
                 grow(root, 1)
                 validated("x")
+                checked("x")
                 register("x")
                 Node(1)
                 Marker()
