@@ -80,6 +80,33 @@ class Lay003Test(RuleTestCase):
             config=Config(core=("httpx",)),
         )
 
+    def test_lay003_sys_for_interpreter_constants_is_fine(self) -> None:
+        self.assert_marks(
+            """
+            import sys
+            from sys import maxsize, version_info
+
+            NEW: bool = sys.version_info >= (3, 13) and sys.maxsize > 2**32
+            """
+        )
+        self.assert_marks(
+            """
+            import sys as system  # E: LAY003
+            from sys import argv, version_info  # E: LAY003
+
+            NEW: bool = system.version_info >= (3, 13)
+            ARGS: list[str] = system.argv
+            """
+        )
+        self.assert_marks(
+            """
+            import sys  # E: LAY003
+
+            def stream() -> object:
+                return sys
+            """
+        )
+
     def test_lay003_io_modules_are_effect_modules_too(self) -> None:
         self.assert_marks(
             """
