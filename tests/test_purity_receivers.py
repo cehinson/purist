@@ -59,10 +59,20 @@ def rename(tree: Tree, **options: Tree) -> Tree:
         )
 
     def test_eff002_message_names_the_changing_method(self) -> None:
-        found = run_typed(TREE + "\ndef f(tree: Tree) -> None:\n    tree.reset()\n", self.rules)
+        source = (
+            TREE
+            + "\ndef f(tree: Tree) -> None:\n    tree.reset()\n"
+            + "\ndef g(trees: tuple[Tree, ...]) -> None:\n"
+            + "    def each(item: Tree) -> None:\n        item.grow()\n"
+            + "    for one in trees:\n        each(one)\n"
+        )
+        found = run_typed(source, self.rules)
         self.assertEqual(
             [d.what for d in found],
-            ["`tree.reset(...)` changes an object it was given: `Tree.reset` changes its object"],
+            [
+                "`tree.reset(...)` changes an object it was given: `Tree.reset` changes its object",
+                "`item.grow(...)` changes an object it was given: `Tree.grow` changes its object",
+            ],
         )
 
 
@@ -106,6 +116,44 @@ SETTINGS = Settings()
 def tuned(retries: int) -> int:
     return SETTINGS.update(retries).retries
 
+class Labelled(Tree):
+    def __init__(self) -> None:
+        Tree.__init__(self)
+        Tree.reset(self)
+
+def caught(name: str) -> str:
+    try:
+        return name.upper()
+    except ValueError as error:
+        error.args = ()
+        return ""
+
+def matched(value: object) -> int:
+    match value:
+        case [*rest]:
+            rest.append(1)
+            return len(rest)
+        case {"k": 1, **others}:
+            others["k"] = 2
+            return len(others)
+        case Tree() as tree:
+            tree.relabel()
+            return 0
+        case _:
+            return 0
+
+def nested(trees: tuple[Tree, ...]) -> int:
+    def relabel(item: Tree) -> None:
+        item.relabel()
+
+    for each in trees:
+        relabel(each)
+    return len(trees)
+
+def labelled(name: str) -> int:
+    Labelled()
+    return 0
+
 def run(tree: Tree) -> None:
     with ThreadPoolExecutor() as pool:
         pool.submit(tally, "a")  # E: PAR001
@@ -113,6 +161,10 @@ def run(tree: Tree) -> None:
         pool.submit(built, "a")
         pool.submit(counted, "a")  # E: PAR001
         pool.submit(tuned, 3)
+        pool.submit(caught, "a")
+        pool.submit(matched, [1])
+        pool.submit(nested, (tree,))  # E: PAR001
+        pool.submit(labelled, "a")
 """,
             zone=Zone.SHELL,
         )
