@@ -26,6 +26,9 @@ class AllowlistTest(unittest.TestCase):
             "posixpath.join",
             "ntpath.splitext",
             "_pickle.dumps",
+            "sys.intern",
+            "builtins.ExceptionGroup.__new__",
+            "builtins.BaseExceptionGroup.derive",
             "urllib.request.Request.get_full_url",
         ):
             self.assertTrue(allowlist.allows(name), name)
