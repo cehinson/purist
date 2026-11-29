@@ -12,6 +12,20 @@ It runs on Python 3.12 and newer, and checks code written for the Python it runs
 parses with that Python's own `ast`. Code using newer syntax, such as 3.15's `lazy import`,
 needs strictpy run on 3.15; an older Python reports those files as E999 syntax errors.
 
+## Install
+
+Add it to the project it checks, as a development dependency, with the `types` extra:
+
+```sh
+uv add --dev "strictpy[types] @ git+ssh://git@github.com/cehinson/strictpy"
+uv run strictpy check
+```
+
+The `types` extra installs the supported mypy, which the type tier needs. mypy type-checks
+your code against the packages installed in the environment strictpy runs in, so strictpy
+belongs in the project's own environment: a global install (`uv tool install`) can't see
+the project's dependencies. Without the extra, strictpy runs the syntax tier only.
+
 ## Usage
 
 Configure zones in `pyproject.toml`:
