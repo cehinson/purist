@@ -49,7 +49,7 @@ from myapp.main import container   # ❌ anywhere
 ### LAY003 — No effect-only modules in core and kernel
 **Zones:** core, kernel · **Level:** S
 **Why:** These modules exist to do I/O, read the system, or coordinate threads.
-**Denylist:** `os`, `sys`, `subprocess`, `socket`, `io`, `shutil`, `logging`, `random`, `time`, `threading`, `multiprocessing`, `asyncio`, `sqlite3`, `requests`, `httpx`, `urllib.request`, database and queue clients (`asyncpg`, `psycopg`, `pymongo`, `redis`, `kafka`, `pika`, ...), and similar packages. Add your own with `io_modules = ["vendorbus"]`; the same list decides which calls make a class a service (DI001). The project's own modules never count, even if the project is one of these (httpx's own core); LAY001 handles first-party layering.
+**Denylist:** `os`, `sys`, `subprocess`, `socket`, `io`, `shutil`, `logging`, `random`, `time`, `threading`, `multiprocessing`, `asyncio`, `sqlite3`, `requests`, `httpx`, `urllib.request`, database and queue clients (`asyncpg`, `psycopg`, `pymongo`, `redis`, `kafka`, `pika`, ...), and similar packages. `sys` is allowed when it is only used for what is fixed while the interpreter runs: `sys.version_info`, `hexversion`, `implementation`, `platform`, `byteorder`, `maxsize`, `float_info`, `int_info` and `intern`; `sys.argv`, `sys.path` or the streams make it an effect module again. Add your own with `io_modules = ["vendorbus"]`; the same list decides which calls make a class a service (DI001). The project's own modules never count, even if the project is one of these (httpx's own core); LAY001 handles first-party layering.
 
 ```python
 import logging            # ❌

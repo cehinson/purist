@@ -49,6 +49,22 @@ LAY004: Final = RuleMeta(
 
 type ImportNode = ast.Import | ast.ImportFrom
 
+SYS_CONSTANTS: Final = frozenset(
+    {
+        "byteorder",
+        "float_info",
+        "hexversion",
+        "implementation",
+        "int_info",
+        "intern",
+        "maxsize",
+        "platform",
+        "version_info",
+    }
+)
+"""What `sys` offers that is fixed while the interpreter runs, so core may read it. Not
+`argv`, `path`, `modules`, the streams, or `exit`."""
+
 
 def import_targets(node: ImportNode, ctx: FileContext) -> tuple[str, ...]:
     """Fully qualified names an import statement refers to."""
@@ -91,13 +107,31 @@ def _check_root_import(node: ImportNode, ctx: FileContext) -> Diagnostics:
     return (ctx.diagnostic(LAY002, node, f"imports the composition root `{root[0]}`"),)
 
 
+def _reads_interpreter_constants(target: str, node: ImportNode, ctx: FileContext) -> bool:
+    """`sys` used only for what is fixed while the interpreter runs: `sys.version_info`."""
+    match node:
+        case ast.ImportFrom():
+            return target.removeprefix("sys.") in SYS_CONSTANTS
+        case ast.Import(names=aliases):
+            if target != "sys":
+                return False
+            bound = {alias.asname or alias.name for alias in aliases if alias.name == "sys"}
+            uses = (n for n in ast.walk(ctx.tree) if isinstance(n, ast.Name) and n.id in bound)
+            return all(_constant_read(use, ctx) for use in uses)
+
+
+def _constant_read(name: ast.Name, ctx: FileContext) -> bool:
+    parent = ctx.parent(name)
+    return isinstance(parent, ast.Attribute) and parent.attr in SYS_CONSTANTS
+
+
 def _check_effect_module(node: ImportNode, ctx: FileContext) -> Diagnostics:
     # The project's own modules are layered by LAY001, even when their name is on the list
     # (httpx's own `from ._exceptions import ...`).
     hits = tuple(
         effect
         for target in import_targets(node, ctx)
-        if not _is_first_party(target, ctx)
+        if not _is_first_party(target, ctx) and not _reads_interpreter_constants(target, node, ctx)
         for effect in sorted(EFFECT_MODULES | ctx.config.io_modules)
         if is_within(target, effect)
     )
