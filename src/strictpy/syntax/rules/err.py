@@ -32,7 +32,8 @@ ERR002: Final = RuleMeta(
     why="domain failures are part of a function's result and belong in its return type.",
     fix="return a union of outcomes, e.g. `-> Withdrawn | Insufficient`. If this rejects an "
     "argument the function doesn't accept, take a validated type instead, or set "
-    '`raise_policy = "preconditions"` to allow `ValueError` and `TypeError`.',
+    '`raise_policy = "preconditions"` to allow `ValueError` and `TypeError`. For an API '
+    "that raises by design (an `unwrap()`), list the exception in `allowed_raises`.",
 )
 ERR003: Final = RuleMeta(
     id="ERR003",
