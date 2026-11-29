@@ -143,9 +143,15 @@ LIBRARY_HINT: Final = (
 )
 
 
+def _users_compose(ctx: FileContext) -> bool:
+    """Library code outside core: its users are its composition root, so it builds its own
+    objects and wires them together concretely (`Capture(console)`)."""
+    return ctx.config.kind is ProjectKind.LIBRARY and ctx.zone not in PURE_ZONES
+
+
 def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
-    if ctx.config.kind is ProjectKind.LIBRARY and ctx.zone not in PURE_ZONES:
-        return ()  # a library's users are its composition root
+    if _users_compose(ctx):
+        return ()
     judge = view.judge
     callee = view.type_of(node.func)
     if not isinstance(callee, TypeObjT):
@@ -168,6 +174,8 @@ def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) ->
 
 
 def _check_dependencies(node: ast.ClassDef, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    if _users_compose(ctx):
+        return ()
     judge = view.judge
     fullname = ctx.class_fullname(node)
     if fullname is None or not judge.is_service(fullname):

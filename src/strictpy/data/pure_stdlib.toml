@@ -43,7 +43,14 @@ pure = [
     "datetime.timezone.*",
     # In-memory buffers: like a local list, building and filling one is pure
     "io.StringIO.*", "io.BytesIO.*", "_io.StringIO.*", "_io.BytesIO.*",
-    "json.dumps", "json.loads",
+    "json.dumps", "json.loads", "pickle.dumps", "_pickle.dumps",
+    # Path arithmetic on strings; `abspath`, `realpath`, `exists` and the like read the system
+    "posixpath.basename", "posixpath.commonpath", "posixpath.commonprefix",
+    "posixpath.dirname", "posixpath.isabs", "posixpath.join", "posixpath.normcase",
+    "posixpath.normpath", "posixpath.split", "posixpath.splitdrive", "posixpath.splitext",
+    "ntpath.basename", "ntpath.commonpath", "ntpath.commonprefix", "ntpath.dirname",
+    "ntpath.isabs", "ntpath.join", "ntpath.normcase", "ntpath.normpath", "ntpath.split",
+    "ntpath.splitdrive", "ntpath.splitext",
     "pathlib.PurePath.*", "pathlib.PurePosixPath.*", "pathlib.PureWindowsPath.*",
     "pathlib.Path", "pathlib.Path.__init__", "pathlib.Path.__new__",
     "re.compile", "re.escape", "re.findall", "re.finditer", "re.fullmatch", "re.match",

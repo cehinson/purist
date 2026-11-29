@@ -454,6 +454,21 @@ def login(repo: OrderRepo) -> LoginForm:
         self.assert_typed_marks(source.format(mark="ok"), zone=Zone.SHELL, config=library)
         self.assert_typed_marks(source.format(mark="E: DI001"), zone=Zone.CORE, config=library)
 
+    def test_di002_library_wires_its_own_classes_outside_core(self) -> None:
+        source = (
+            SERVICES
+            + """
+class Capture:
+    def __init__(self, repo: PostgresOrderRepo) -> None:  # {mark}
+        self.repo = repo
+"""
+        )
+        library = dataclasses.replace(DEFAULT_CONFIG, kind=ProjectKind.LIBRARY)
+        self.assert_typed_marks(source.format(mark="E: DI002"), zone=Zone.SHELL)
+        self.assert_typed_marks(source.format(mark="ok"), zone=Zone.SHELL, config=library)
+        in_core = source.format(mark="E: DI002, DI003")
+        self.assert_typed_marks(in_core, zone=Zone.CORE, config=library)
+
     def test_di001_without_a_composition_root_suggests_library_kind(self) -> None:
         source = SERVICES + "\nclock = SystemClock()\n"
         (configured,) = run_typed(source, self.rules, zone=Zone.SHELL)

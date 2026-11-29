@@ -23,9 +23,23 @@ class AllowlistTest(unittest.TestCase):
             "ast.walk",
             "_io.BytesIO.__init__",
             "io.StringIO.getvalue",
+            "posixpath.join",
+            "ntpath.splitext",
+            "_pickle.dumps",
+            "urllib.request.Request.get_full_url",
         ):
             self.assertTrue(allowlist.allows(name), name)
-        for name in ("builtins.print", "builtins.open", "random.random", "pathlib.Path.read_text"):
+        for name in (
+            "builtins.print",
+            "builtins.open",
+            "random.random",
+            "pathlib.Path.read_text",
+            "posixpath.abspath",
+            "posixpath.realpath",
+            "posixpath.exists",
+            "pickle.loads",
+            "urllib.request.urlopen",
+        ):
             self.assertFalse(allowlist.allows(name), name)
         self.assertTrue(allowlist.allows("vendor.money.Money.add"))
 

@@ -1,9 +1,10 @@
+import dataclasses
 import unittest
 from typing import Final
 
-from strictpy.config.model import Zone
+from strictpy.config.model import ProjectKind, Zone
 from strictpy.syntax.rules import sumtypes
-from tests.support import RuleTestCase
+from tests.support import DEFAULT_CONFIG, RuleTestCase
 
 TYPED: Final = tuple(rule for rule in sumtypes.RULES if rule.meta.id != "SUM004")
 
@@ -70,6 +71,42 @@ def open_subject(value: int) -> str:
             return "many"
 """,
             zone=Zone.SHELL,
+        )
+
+    def test_sum001_library_classes_are_open_unless_final(self) -> None:
+        library = dataclasses.replace(DEFAULT_CONFIG, kind=ProjectKind.LIBRARY)
+        self.assert_typed_marks(
+            SHAPES
+            + """
+from typing import final
+
+@final
+class Point:
+    pass
+
+def label(status: Status) -> str:
+    match status:
+        case Status.ACTIVE:
+            return "on"
+        case _:  # E: SUM001
+            return "off"
+
+def area(shape: Shape) -> float:
+    match shape:
+        case Circle(radius=r):
+            return r * r
+        case other:
+            return 0.0
+
+def origin(point: Point | None) -> bool:
+    match point:
+        case None:
+            return False
+        case _:  # E: SUM001
+            return True
+""",
+            zone=Zone.SHELL,
+            config=library,
         )
 
 

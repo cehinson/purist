@@ -230,6 +230,8 @@ class FrameworkGlobalsTest(RuleTestCase):
 
             branch_labels: Final[str | Sequence[str] | None] = None
             tags: Final[Sequence[str]] = ["a"]  # E: MOD001
+            MISSING: Final = object()
+            EMPTY: Final[object] = []  # E: MOD001
             """,
             zone=Zone.SHELL,
         )

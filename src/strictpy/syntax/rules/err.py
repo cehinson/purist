@@ -3,7 +3,7 @@
 import ast
 from typing import Final
 
-from strictpy.config.model import NOT_ROOT, PURE_ZONES, RaisePolicy, Zone
+from strictpy.config.model import NOT_ROOT, PURE_ZONES, ProjectKind, RaisePolicy, Zone
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.engine import Diagnostics, on
@@ -132,12 +132,29 @@ def _check_raise(node: ast.Raise, ctx: FileContext) -> Diagnostics:
     return (ctx.diagnostic(ERR002, node, f"raises `{shown}` in {ctx.zone.value} code"),)
 
 
+def _marks_missing(handler: ast.ExceptHandler) -> bool:
+    """`except ImportError: brotli = None`: an optional extra is absent, and the library
+    checks for it where it is used. Nothing takes its place, unlike `import json`."""
+    return all(
+        isinstance(stmt, ast.Pass)
+        or (
+            isinstance(stmt, ast.Assign | ast.AnnAssign)
+            and isinstance(stmt.value, ast.Constant)
+            and stmt.value.value in (None, False)
+        )
+        for stmt in handler.body
+    )
+
+
 def _check_import_fallback(node: ast.Try, ctx: FileContext) -> Diagnostics:
     imports = any(isinstance(stmt, ast.Import | ast.ImportFrom) for stmt in node.body)
     # A handler that ends by raising (`raise ImportError("pip install x") from e`) only
     # improves the error; it is not a fallback.
+    optional_ok = ctx.config.kind is ProjectKind.LIBRARY
     falls_back = any(
-        name in IMPORT_ERRORS and not isinstance(handler.body[-1], ast.Raise)
+        name in IMPORT_ERRORS
+        and not isinstance(handler.body[-1], ast.Raise)
+        and not (optional_ok and _marks_missing(handler))
         for handler in node.handlers
         for name in caught_names(handler, ctx)
     )

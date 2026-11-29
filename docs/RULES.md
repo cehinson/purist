@@ -277,7 +277,7 @@ def rename(self, name: str) -> None:
 **Zones:** all · **Level:** T (S for literals)
 **Why:** A mutable module-level value is a global variable.
 **Exempt:** imports, functions, classes, type aliases, `TypeVar`/`ParamSpec`/`NewType`, and `__all__`.
-**Typed part:** uses the checked type of each assigned value, so values built by calls (`SETTINGS: Final = load()`) are caught too. A wider annotation doesn't count: `labels: str | Sequence[str] | None = None` holds `None`.
+**Typed part:** uses the checked type of each assigned value, so values built by calls (`SETTINGS: Final = load()`) are caught too. A wider annotation doesn't count: `labels: str | Sequence[str] | None = None` holds `None`. A sentinel `MISSING = object()` is immutable: a bare `object` has no attributes to change.
 **Framework globals (shell and root only):** objects a framework expects at module level may be kept there: FastAPI/Starlette apps and routers, Flask apps and blueprints, Typer and Click commands, Celery apps, SQLAlchemy `MetaData` and tables, `logging.Logger`, `ContextVar`, and `argparse` parsers with their argument groups and sub-parsers. Declaring a parser does no I/O; `args = parser.parse_args()` at module level reads `sys.argv` and is still reported (MOD003). Add your own with `framework_globals = ["myframework.Registry"]` (subclasses are covered). Core and kernel get no exemption.
 
 ```python
@@ -365,6 +365,7 @@ class UnitOfWork:
 ### DI002 — Dependencies are Protocols
 **Zones:** all, not in tests · **Level:** T
 **Why:** A concrete type couples the service to one implementation and blocks test fakes.
+**Libraries:** with `kind = "library"`, only in core and kernel. A library's own classes working together (`Capture(console)`, a `Response` holding its `Request`) are its design; its users do the composing.
 
 ```python
 def __init__(self, repo: PostgresOrderRepo) -> None: ...   # ❌
@@ -433,6 +434,7 @@ def area(shape: Shape) -> float: ...
 **Zones:** all, not in tests (test doubles) · **Level:** S
 **Why:** Inheritance for reuse spreads behavior across files and makes types open. Use composition and unions.
 **Rule:** Only `Protocol`, `Exception`, `Enum`, and ABCs where every member is abstract may be subclassed. Everything else is final.
+**Libraries:** off with `kind = "library"`: users extend a library by subclassing its classes (`click.Command`, `rich`'s `ProgressColumn`). For the same reason, only `@final` classes, enums and literals count as closed there when SUM001/SUM002 judge exhaustiveness.
 
 ```python
 class BaseHandler:            # ❌ concrete class used as a base
@@ -480,6 +482,7 @@ def withdraw(acct: Account, amt: Money) -> Withdrawn | Insufficient:
 **Zones:** all but root · **Level:** S
 **Why:** A silent fallback means the program behaves differently depending on what is installed.
 **Not reported:** a handler that ends by raising, such as `raise ImportError("install the yaml extra") from e`. It only improves the error message.
+**Libraries:** with `kind = "library"`, an optional extra may be marked missing: a handler that only assigns `None` or `False` or passes (`except ImportError: brotli = None`). The library checks for it where it is used. Swapping in another implementation (`except ImportError: import json`) is still reported.
 
 ```python
 try:

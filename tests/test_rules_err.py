@@ -1,9 +1,10 @@
+import dataclasses
 import unittest
 from typing import Final
 
-from strictpy.config.model import Config, RaisePolicy, Zone
+from strictpy.config.model import Config, ProjectKind, RaisePolicy, Zone
 from strictpy.syntax.rules import err
-from tests.support import RuleTestCase
+from tests.support import DEFAULT_CONFIG, RuleTestCase
 
 
 class Err001And004Test(RuleTestCase):
@@ -184,6 +185,42 @@ class Err002Test(RuleTestCase):
 
 class Err003Test(RuleTestCase):
     rules = err.RULES
+
+    def test_err003_library_may_mark_an_optional_extra_missing(self) -> None:
+        source = """
+            try:  # {missing}
+                import brotli
+            except ImportError:
+                brotli = None
+
+            try:  # {missing}
+                import zstandard
+            except ImportError:
+                pass
+
+            try:  # {missing}
+                import uvloop
+            except ImportError:
+                HAS_UVLOOP: bool = False
+
+            try:  # E: ERR003
+                import ujson as json
+            except ImportError:
+                import json
+
+            try:  # E: ERR003
+                import socks
+            except ImportError:
+                socks = object()
+
+            try:  # E: ERR003
+                import cchardet
+            except ImportError:
+                ENCODING = "latin-1"
+            """
+        library = dataclasses.replace(DEFAULT_CONFIG, kind=ProjectKind.LIBRARY)
+        self.assert_marks(source.format(missing="E: ERR003"), zone=Zone.SHELL)
+        self.assert_marks(source.format(missing="optional"), zone=Zone.SHELL, config=library)
 
     def test_import_fallback(self) -> None:
         self.assert_marks(
