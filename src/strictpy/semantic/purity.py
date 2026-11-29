@@ -61,6 +61,9 @@ class FunctionNode:
     is_instance_method: bool = False
     """A method that runs on an instance: not a staticmethod or classmethod."""
     is_async: bool = False
+    acts: bool = False
+    """Raises or asserts, or changes something outside its own locals (`self.x = ...`,
+    `REGISTRY[name] = cls`): it may be called for that rather than for its result."""
 
 
 @final
@@ -155,21 +158,27 @@ def io_functions(
 
 
 def blocking_functions(
-    functions: Iterable[FunctionNode], first_party: frozenset[str]
+    functions: Iterable[FunctionNode], allowlist: Allowlist, first_party: frozenset[str]
 ) -> MappingProxyType[str, IoPath]:
     """The plain (not `async`) functions that wait on I/O, directly or through plain
     callees: what an `async def` must not call without handing it to a thread. Calling an
     `async def` only makes a coroutine, so async callees don't count."""
     plain = tuple(node for node in functions if not node.is_async)
     return _effect_paths(
-        plain, lambda node: _direct_io(node, first_party, lambda e: e.blocks, is_blocking_call)
+        plain,
+        lambda node: _direct_io(
+            node, first_party, lambda e: e.blocks, lambda c: is_blocking_call(c, allowlist)
+        ),
     )
 
 
-def is_blocking_call(callee: str) -> bool:
-    """A library call that waits on I/O: into `BLOCKING_MODULES`, but not their async APIs."""
-    return any(is_within(callee, m) for m in BLOCKING_MODULES) and not any(
-        is_within(callee, m) for m in ASYNC_SUBMODULES
+def is_blocking_call(callee: str, allowlist: Allowlist) -> bool:
+    """A library call that waits on I/O: into `BLOCKING_MODULES`, but not their async APIs
+    or what is known to be pure (building a `urllib.request.Request` sends nothing)."""
+    return (
+        any(is_within(callee, m) for m in BLOCKING_MODULES)
+        and not any(is_within(callee, m) for m in ASYNC_SUBMODULES)
+        and not allowlist.allows(callee)
     )
 
 
@@ -236,6 +245,8 @@ class PurityTable:
     """The project's functions that do I/O (`io_functions`)."""
     blocking: MappingProxyType[str, IoPath] = MappingProxyType({})
     """The project's plain functions that wait on I/O (`blocking_functions`)."""
+    acting: frozenset[str] = frozenset()
+    """The project's functions that raise or change outside state (`FunctionNode.acts`)."""
 
     @property
     def with_ambient(self) -> "PurityTable":

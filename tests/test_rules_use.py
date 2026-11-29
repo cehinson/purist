@@ -119,6 +119,92 @@ class Use001Test(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_use001_calls_that_change_or_check_something_not_reported(self) -> None:
+        self.assert_typed_marks(
+            """
+            import functools
+            from collections import deque
+            from collections.abc import Callable
+
+            REGISTRY: dict[str, int] = {}
+
+            class Node:
+                def __init__(self, value: int) -> None:
+                    self.value = value
+                    self.left: "Node | None" = None
+
+            def insert(root: Node, value: int) -> Node:
+                root.left = Node(value)
+                return root
+
+            def grow(root: Node, value: int) -> Node:
+                return insert(root, value)
+
+            def validated(text: str) -> str:
+                if not text:
+                    raise ValueError(text)
+                return text
+
+            def register(name: str) -> int:
+                REGISTRY[name] = len(REGISTRY)
+                return REGISTRY[name]
+
+            def plain(name: str) -> str:
+                return name.title()
+
+            class Marker:
+                pass
+
+            class Tree:
+                def __init__(self) -> None:
+                    self.name = ""
+
+                def relabel(self) -> None:
+                    self.name = "x"
+
+            def touch(tree: Tree) -> Tree:
+                tree.relabel()
+                return tree
+
+            def ensure(text: str) -> str:
+                assert text
+                return text
+
+            def counted() -> int:
+                global CALLS
+                CALLS = 1
+                return CALLS
+
+            def built(value: int) -> int:
+                box = Node(value)
+                box.value = 2
+                items: list[int] = []
+                items.append(box.value)
+                return sum(items)
+
+            def run(
+                root: Node, tree: Tree, samples: deque[int], wrapper: Callable[[], None]
+            ) -> None:
+                grow(root, 1)
+                validated("x")
+                register("x")
+                Node(1)
+                Marker()
+                touch(tree)
+                ensure("x")
+                counted()
+                built(1)  # E: USE001
+                take = samples.popleft
+                take()
+                functools.update_wrapper(wrapper, run)
+                error = ValueError("x")
+                error.with_traceback(None)
+                plain("x")  # E: USE001
+                map(plain, ("a", "b"))  # E: USE001
+            """,
+            zone=Zone.SHELL,
+        )
+
     def test_use001_tests_not_checked(self) -> None:
         self.assert_typed_marks("name: str = 'x'\nname.strip()\n", zone=Zone.SHELL, is_test=True)
 
