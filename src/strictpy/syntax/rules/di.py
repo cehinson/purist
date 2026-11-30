@@ -24,7 +24,7 @@ from strictpy.semantic.properties import TypeJudge
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.engine import Diagnostics, on_typed
-from strictpy.syntax.patterns import parameters
+from strictpy.syntax.scopes import parameters
 
 DI001: Final = RuleMeta(
     id="DI001",

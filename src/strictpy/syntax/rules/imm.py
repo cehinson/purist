@@ -15,7 +15,8 @@ from strictpy.syntax.classes import classify, local_exception_names, record_deco
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.engine import Diagnostics, on, on_typed
 from strictpy.syntax.index import Kind
-from strictpy.syntax.patterns import is_fresh_mutable, parameters
+from strictpy.syntax.patterns import is_fresh_mutable
+from strictpy.syntax.scopes import parameters
 
 CONSTRUCTION_METHODS: Final = frozenset(
     {"__init__", "__new__", "__post_init__", "__attrs_post_init__", "__setstate__"}

@@ -85,22 +85,76 @@ class FunctionNode:
     effect by itself: it is one for a caller whose object that is not its own."""
 
 
+def spread_to_callers[T](
+    functions: Iterable[FunctionNode],
+    seeds: Mapping[str, T],
+    extend: Callable[[FunctionNode, CallSite, str, T], T],
+    follows: Callable[[CallSite], bool] = lambda _: True,
+) -> MappingProxyType[str, T]:
+    """The seeds, and every function that reaches one through calls `follows` accepts.
+
+    Each caller's value is `extend(caller, call, callee, callee's value)`, for its first
+    call (in source order) on a shortest chain to a seed, so reason chains are as short as
+    they can be. Breadth first over a reverse call index: one pass over the graph, however
+    deep the chains. Every property that spreads from callees to callers (purity, I/O,
+    blocking, raising, changing `self`) goes through here.
+    """
+    nodes = tuple(functions)
+    callers: dict[str, list[FunctionNode]] = {}
+    for node in nodes:
+        for call in node.calls:
+            if call.callee is not None and follows(call):
+                callers.setdefault(call.callee, []).append(node)
+    found = dict(seeds)
+    depth = dict.fromkeys(seeds, 0)
+    frontier = tuple(seeds)
+    level = 0
+    while frontier:  # local mutation: one call level per round
+        level += 1
+        reached: list[str] = []
+        for callee in frontier:
+            for caller in callers.get(callee, ()):
+                if caller.fullname in found:
+                    continue
+                # The first call to a function reached before this level; there is one,
+                # the call to `callee`.
+                call = next(
+                    c
+                    for c in caller.calls
+                    if c.callee is not None and follows(c) and depth.get(c.callee, level) < level
+                )
+                via = call.callee or callee
+                found[caller.fullname] = extend(caller, call, via, found[via])
+                depth[caller.fullname] = level
+                reached.append(caller.fullname)
+        frontier = tuple(reached)
+    return MappingProxyType(found)
+
+
 def methods_changing_self(functions: Iterable[FunctionNode]) -> frozenset[str]:
     """The methods that change their own object, directly or by calling such a method on
     `self` (`self.reset()`). A constructor counts too, but is called as `Tree()`: no
     receiver changes."""
     nodes = tuple(functions)
-    changing = {node.fullname for node in nodes if node.changes_self}
-    grown = True
-    while grown:  # `self.reset()` in a method that `reset` changes: it changes self too
-        before = len(changing)
-        changing |= {
-            node.fullname
-            for node in nodes
-            if any(c.receiver is Receiver.SELF and c.callee in changing for c in node.calls)
-        }
-        grown = len(changing) != before
-    return frozenset(changing)
+    found = spread_to_callers(
+        nodes,
+        {node.fullname: None for node in nodes if node.changes_self},
+        lambda _caller, _call, _callee, _value: None,
+        follows=lambda call: call.receiver is Receiver.SELF,
+    )
+    return frozenset(found)
+
+
+def raising_functions(functions: Iterable[FunctionNode]) -> frozenset[str]:
+    """The functions that raise or assert, themselves or through a callee: a function that
+    calls the helper that raises is a check too (`PurityTable.checking`)."""
+    nodes = tuple(functions)
+    found = spread_to_callers(
+        nodes,
+        {node.fullname: None for node in nodes if node.raises},
+        lambda _caller, _call, _callee, _value: None,
+    )
+    return frozenset(found)
 
 
 def with_receiver_effects(
@@ -162,21 +216,30 @@ PURE: Final = Pure()
 def infer_purity(
     functions: Iterable[FunctionNode], allowlist: Allowlist, first_party: frozenset[str]
 ) -> MappingProxyType[str, Verdict]:
-    """A verdict for every function in the graph."""
+    """A verdict for every function in the graph.
+
+    Impure spreads first, to every caller. Unknown then spreads to the callers that are
+    still not impure: Impure beats Unknown beats Pure.
+    """
     nodes = {node.fullname: node for node in functions}
-    verdicts = {
-        name: _local_verdict(node, nodes.keys(), allowlist, first_party)
-        for name, node in nodes.items()
+    local = {
+        name: _local_verdict(node, nodes, allowlist, first_party) for name, node in nodes.items()
     }
-    changed = True
-    while changed:
-        changed = False
-        for name, node in nodes.items():
-            updated = _spread(verdicts[name], node, verdicts)
-            if updated != verdicts[name]:
-                verdicts[name] = updated
-                changed = True
-    return MappingProxyType(verdicts)
+    impure = spread_to_callers(
+        nodes.values(),
+        {name: v for name, v in local.items() if isinstance(v, Impure)},
+        lambda _caller, call, callee, _value: Impure(
+            f"calls `{_short(callee)}`", call.span, via=callee
+        ),
+    )
+    unknown = spread_to_callers(
+        (node for name, node in nodes.items() if name not in impure),
+        {name: v for name, v in local.items() if isinstance(v, Unknown) and name not in impure},
+        lambda _caller, call, callee, _value: Unknown(
+            f"calls `{_short(callee)}`", call.span, via=callee
+        ),
+    )
+    return MappingProxyType({name: impure.get(name) or unknown.get(name) or PURE for name in nodes})
 
 
 @final
@@ -249,21 +312,16 @@ def _effect_paths(
 ) -> MappingProxyType[str, IoPath]:
     """Each function with a `direct` effect, or a callee in `nodes` with one, and the
     shortest call chain to it."""
-    found: dict[str, IoPath] = {}
-    for node in nodes:
-        what = direct(node)
-        if what is not None:
-            found[node.fullname] = IoPath((node.fullname,), what)
-    added = True
-    while added:  # one call level per round, so each chain found is a shortest one
-        known = dict(found)
-        for node in nodes:
-            via = next((c.callee for c in node.calls if c.callee in known), None)
-            if node.fullname not in found and via is not None:
-                path = known[via]
-                found[node.fullname] = IoPath((node.fullname, *path.names), path.what)
-        added = len(found) != len(known)
-    return MappingProxyType(found)
+    seeds = {
+        node.fullname: IoPath((node.fullname,), what)
+        for node in nodes
+        if (what := direct(node)) is not None
+    }
+    return spread_to_callers(
+        nodes,
+        seeds,
+        lambda caller, _call, _callee, path: IoPath((caller.fullname, *path.names), path.what),
+    )
 
 
 def _direct_io(
@@ -338,6 +396,44 @@ class PurityTable:
                 return "pure"
 
 
+def build_purity_table(
+    functions: Iterable[FunctionNode],
+    allowlist: Allowlist,
+    first_party: frozenset[str],
+    *,
+    io_modules: frozenset[str],
+    pure_zone_functions: frozenset[str],
+) -> PurityTable:
+    """Everything the graph rules need, worked out together from the project's functions.
+
+    Calls that change a parameter's or shared object (`tree.relabel()`) become effects
+    first, so every property after that sees them.
+    """
+    raw = tuple(functions)
+    changing = methods_changing_self(raw)
+    nodes = with_receiver_effects(raw, changing)
+    ambient_allowlist = dataclasses.replace(
+        allowlist, prefixes=(*allowlist.prefixes, *(f"{m}." for m in sorted(AMBIENT_MODULES)))
+    )
+    ambient = PurityTable(
+        verdicts=infer_purity(nodes, ambient_allowlist, first_party),
+        allowlist=ambient_allowlist,
+        first_party=first_party,
+        pure_zone_functions=pure_zone_functions,
+    )
+    return PurityTable(
+        verdicts=infer_purity(nodes, allowlist, first_party),
+        allowlist=allowlist,
+        first_party=first_party,
+        pure_zone_functions=pure_zone_functions,
+        ambient=ambient,
+        io=io_functions(nodes, allowlist, first_party, io_modules),
+        blocking=blocking_functions(nodes, allowlist, first_party),
+        checking=raising_functions(nodes),
+        changing=changing,
+    )
+
+
 def callee_verdict(
     callee: str,
     verdicts: MappingProxyType[str, Verdict],
@@ -372,14 +468,13 @@ def reason_chain(name: str, verdicts: MappingProxyType[str, Verdict]) -> str:
 
 def _local_verdict(
     node: FunctionNode,
-    analyzed: Iterable[str],
+    in_graph: Mapping[str, FunctionNode],
     allowlist: Allowlist,
     first_party: frozenset[str],
 ) -> Verdict:
     if node.effects:
         effect = node.effects[0]
         return Impure(effect.what, effect.span)
-    in_graph = frozenset(analyzed)
     outside = tuple(
         (call, _external_or_missing(call, allowlist, first_party))
         for call in node.calls
@@ -413,22 +508,6 @@ def _external(
     if is_first_party:
         return Unknown(f"`{callee}` is outside the files being checked", span)
     return Impure(f"calls `{callee}`, which is not known to be pure", span)
-
-
-def _spread(current: Verdict, node: FunctionNode, verdicts: Mapping[str, Verdict]) -> Verdict:
-    if isinstance(current, Impure):
-        return current
-    for call in node.calls:
-        callee = None if call.callee is None else verdicts.get(call.callee)
-        if isinstance(callee, Impure) and call.callee is not None:
-            return Impure(f"calls `{_short(call.callee)}`", call.span, via=call.callee)
-    if isinstance(current, Unknown):
-        return current
-    for call in node.calls:
-        callee = None if call.callee is None else verdicts.get(call.callee)
-        if isinstance(callee, Unknown) and call.callee is not None:
-            return Unknown(f"calls `{_short(call.callee)}`", call.span, via=call.callee)
-    return current
 
 
 def _short(fullname: str) -> str:

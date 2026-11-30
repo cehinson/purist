@@ -13,7 +13,16 @@ from typing import Final
 
 from strictpy.backends.support import is_supported, mypy_requirement
 from strictpy.catalog import RULES_BY_ID, rule_meta
-from strictpy.check import Source, check_sources, imported_tops, source_zone, with_line_text
+from strictpy.check import (
+    Source,
+    UntypedCalls,
+    analyze_sources,
+    check_analysis,
+    check_sources,
+    imported_tops,
+    source_zone,
+    with_line_text,
+)
 from strictpy.config.load import find_pyproject, load_config
 from strictpy.config.model import Config, ConfigError
 from strictpy.fixes import Fixed, fix_source
@@ -36,6 +45,7 @@ from strictpy.semantic.allowlist import Allowlist
 from strictpy.semantic.backend import TypeBackend
 from strictpy.semantic.facts import TypeFacts
 from strictpy.semantic.io_inference import infer_io_modules
+from strictpy.suggest import render_suggestion, suggest_core
 from strictpy.suppress.baseline import fingerprints, new_violations, shrink
 from strictpy.suppress.comments import parse_suppressions
 from strictpy.suppress.diff import new_suppressions, only_changed
@@ -85,6 +95,8 @@ def _run(args: argparse.Namespace) -> int:
         sys.stderr.write("strictpy: no Python files found (check the paths and `exclude`)\n")
     sources, read_errors = load_sources(files, root, config)
     match args.command:
+        case "zones" if args.suggest:
+            return _suggest(root, config, files, sources)
         case "zones":
             sys.stdout.write(
                 "".join(f"{source_zone(s, config).value:7} {s.module}\n" for s in sources)
@@ -93,15 +105,31 @@ def _run(args: argparse.Namespace) -> int:
         case "baseline":
             facts = _type_facts(files, root, config, fast=args.fast)
             _warn_unresolved(facts, sources, config)
-            config = _with_inferred_io(config, sources, fast=facts is None)
+            config = _with_inferred_io(root, config, sources, fast=facts is None)
             return _baseline(root, config, sources, facts, dry_run=args.dry_run)
         case _:
             facts = _type_facts(files, root, config, fast=args.fast)
             _warn_unresolved(facts, sources, config)
-            config = _with_inferred_io(config, sources, fast=facts is None)
+            config = _with_inferred_io(root, config, sources, fast=facts is None)
             return _check(
                 root, config, sources=sources, read_errors=read_errors, facts=facts, args=args
             )
+
+
+def _suggest(
+    root: Path, config: Config, files: tuple[Path, ...], sources: tuple[Source, ...]
+) -> int:
+    """`strictpy zones --suggest`: the shell modules that could be core. Purity needs the
+    call graph, so this needs the type tier."""
+    facts = _type_facts(files, root, config, fast=False)
+    if facts is None:
+        sys.stderr.write("strictpy: --suggest needs mypy, to tell which functions are pure\n")
+        return EXIT_ERROR
+    _warn_unresolved(facts, sources, config)
+    config = _with_inferred_io(root, config, sources, fast=False)
+    analysis = analyze_sources(sources, config, facts, _allowlist(config, facts))
+    sys.stdout.write(render_suggestion(suggest_core(analysis), config.core))
+    return EXIT_CLEAN
 
 
 def _type_facts(
@@ -131,13 +159,16 @@ def _type_facts(
         return None
 
 
-def _with_inferred_io(config: Config, sources: tuple[Source, ...], *, fast: bool) -> Config:
+def _with_inferred_io(
+    root: Path, config: Config, sources: tuple[Source, ...], *, fast: bool
+) -> Config:
     """Add the library modules found to do I/O by their imports to `io_modules`. Reading
-    the libraries takes a moment, so only the full (typed) check does it."""
+    the libraries takes a moment, so only the full (typed) check does it, and what it read
+    is cached in the project."""
     if fast:
         return config
     project = config.first_party | frozenset(s.module.split(".", maxsplit=1)[0] for s in sources)
-    graph = read_library_imports(imported_tops(sources), project)
+    graph = read_library_imports(imported_tops(sources), project, cache=root)
     return dataclasses.replace(
         config, io_modules=config.io_modules | infer_io_modules(graph).keys()
     )
@@ -170,6 +201,25 @@ def unresolved_warning(absent: Sequence[str], untyped: Sequence[str]) -> str:
     )
 
 
+UNTYPED_SHOWN: Final = 0.05
+"""Below this share of untyped calls, the warning would be noise: a few calls on lines the
+backend skips, or values typed `Any` on purpose."""
+UNTYPED_MODULES_SHOWN: Final = 3
+
+
+def _warn_untyped(calls: UntypedCalls) -> None:
+    """Say how much of the code the type tier couldn't follow, so a clean result isn't
+    mistaken for a checked one."""
+    if calls.share < UNTYPED_SHOWN:
+        return
+    worst = ", ".join(f"{m} ({n})" for m, n in calls.by_module[:UNTYPED_MODULES_SHOWN])
+    sys.stderr.write(
+        f"strictpy: no types for {calls.untyped} of {calls.total} calls "
+        f"({calls.share:.0%}), most in {worst}. Rules that need types skip them. Install the "
+        "project's dependencies where strictpy runs, and type-check with `strict = true`.\n"
+    )
+
+
 def _analyze(files: tuple[Path, ...], root: Path, config: Config) -> TypeFacts:
     from strictpy.backends.mypy_backend import MypyBackend  # noqa: PLC0415 (mypy is optional)
 
@@ -194,8 +244,10 @@ def _check(  # noqa: PLR0913
     facts: TypeFacts | None,
     args: argparse.Namespace,
 ) -> int:
-    allowlist = _allowlist(config, facts)
-    diagnostics = (*read_errors, *check_sources(sources, config, facts, allowlist=allowlist))
+    analysis = analyze_sources(sources, config, facts, _allowlist(config, facts))
+    if facts is not None:
+        _warn_untyped(analysis.untyped_calls())
+    diagnostics = (*read_errors, *check_analysis(analysis, config, facts))
     baseline = (
         None
         if args.no_baseline or config.baseline is None
@@ -449,6 +501,11 @@ def _parser() -> argparse.ArgumentParser:
         description="Show which zone (core, kernel, shell, root) each module is in.",
     )
     zones.add_argument("paths", nargs="*", metavar="PATH", help="files or directories")
+    zones.add_argument(
+        "--suggest",
+        action="store_true",
+        help="list shell modules that are already pure and could be core (needs mypy)",
+    )
 
     commands.add_parser("rules", help="list all rules", description="List every rule ID.")
     explain = commands.add_parser(

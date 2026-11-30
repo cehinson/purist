@@ -2,7 +2,7 @@
 
 import ast
 import dataclasses
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import final
@@ -12,27 +12,19 @@ from strictpy.config.model import PURE_ZONES, Config, ProjectKind, Zone, zone_of
 from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
 from strictpy.semantic.facts import ClassFacts, TypeFacts
-from strictpy.semantic.modules import AMBIENT_MODULES, EFFECT_MODULES
+from strictpy.semantic.modules import EFFECT_MODULES
 from strictpy.semantic.properties import TypeJudge
-from strictpy.semantic.purity import (
-    FunctionNode,
-    IoPath,
-    PurityTable,
-    blocking_functions,
-    infer_purity,
-    io_functions,
-    methods_changing_self,
-    with_receiver_effects,
-)
+from strictpy.semantic.purity import FunctionNode, IoPath, PurityTable, build_purity_table
 from strictpy.semantic.view import SemanticView
 from strictpy.suppress.baseline import Located
 from strictpy.suppress.comments import apply_suppressions, parse_suppressions
 from strictpy.syntax.callgraph import function_nodes
 from strictpy.syntax.classes import class_entries, config_constants
-from strictpy.syntax.context import FileContext, build_context
+from strictpy.syntax.context import FileContext, build_context, with_scopes
 from strictpy.syntax.engine import SyntaxRule, parse_source, run_syntax_rules
-from strictpy.syntax.index import build_index
+from strictpy.syntax.index import ProjectIndex, build_index
 from strictpy.syntax.rules import ALL_RULES
+from strictpy.syntax.rules.variants import string_tests
 
 
 @final
@@ -61,6 +53,76 @@ def check_sources(
     Without `facts`, only syntax-level rules run. With them, the call graph of all typed
     files is built first, so purity rules see every function being checked.
     """
+    return check_analysis(analyze_sources(sources, config, facts, allowlist), config, facts, rules)
+
+
+def check_analysis(
+    analysis: "Analysis",
+    config: Config,
+    facts: TypeFacts | None,
+    rules: tuple[SyntaxRule, ...] = ALL_RULES,
+) -> tuple[Diagnostic, ...]:
+    """The diagnostics for analyzed files, after suppressions."""
+    found = tuple(
+        diagnostic
+        for source, ctx in analysis.files
+        for diagnostic in apply_suppressions(
+            run_syntax_rules(ctx, rules),
+            parse_suppressions(source.text, source.path),
+            KNOWN_IDS,
+        )
+        if diagnostic.rule_id not in config.disable
+    )
+    type_errors = () if facts is None or "MYPY" in config.disable else facts.type_errors
+    return tuple(sorted((*analysis.failures, *type_errors, *found), key=sort_key))
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Analysis:
+    """The files, parsed and with everything the rules ask about the project."""
+
+    files: tuple[tuple[Source, FileContext], ...]
+    failures: tuple[Diagnostic, ...]
+    """Files that don't parse."""
+    purity: PurityTable
+    functions: tuple[tuple[str, FunctionNode], ...] = ()
+    """Each function in the call graph, with the module that defines it."""
+
+    def untyped_calls(self) -> "UntypedCalls":
+        """How many calls in typed files have no known target, and where most are."""
+        calls = tuple((module, call) for module, node in self.functions for call in node.calls)
+        by_module: dict[str, int] = {}
+        for module, call in calls:
+            if call.callee is None:
+                by_module[module] = by_module.get(module, 0) + 1
+        ranked = sorted(by_module.items(), key=lambda item: (-item[1], item[0]))
+        return UntypedCalls(len(calls), sum(by_module.values()), tuple(ranked))
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class UntypedCalls:
+    """Calls the type tier couldn't follow: rules that need types skip them."""
+
+    total: int
+    untyped: int
+    by_module: tuple[tuple[str, int], ...]
+    """Modules with untyped calls, most first."""
+
+    @property
+    def share(self) -> float:
+        return self.untyped / self.total if self.total else 0.0
+
+
+def analyze_sources(
+    sources: tuple[Source, ...],
+    config: Config,
+    facts: TypeFacts | None = None,
+    allowlist: Allowlist = EMPTY_ALLOWLIST,
+) -> Analysis:
+    """Parse the files and work out the project's facts: classes, types, the call graph,
+    and which `str` fields are compared with literals."""
     parsed = tuple((source, parse_source(source.text, source.path)) for source in sources)
     failures = tuple(result for _, result in parsed if isinstance(result, Diagnostic))
     contexts = tuple(
@@ -75,45 +137,35 @@ def check_sources(
     resolved = None if facts is None else resolve_models(facts, index.frozen_configs)
     judge = type_judge(sources, config, resolved)
     typed = tuple(
-        (
-            source,
-            dataclasses.replace(
-                ctx, index=index, semantic=semantic_view(ctx.module, resolved, judge)
-            ),
-        )
+        (source, _typed_context(ctx, index, semantic_view(ctx.module, resolved, judge)))
         for source, ctx in contexts
     )
-    zoned = tuple((ctx.zone, node) for _, ctx in typed for node in function_nodes(ctx))
-    changing = methods_changing_self(node for _, node in zoned)
-    nodes = with_receiver_effects((node for _, node in zoned), changing)
-    graph = tuple((zone, node) for (zone, _), node in zip(zoned, nodes, strict=True))
-    purity = _purity(graph, allowlist, judge.first_party)
-    ambient = dataclasses.replace(
-        allowlist, prefixes=(*allowlist.prefixes, *(f"{m}." for m in sorted(AMBIENT_MODULES)))
-    )
-    purity = dataclasses.replace(purity, ambient=_purity(graph, ambient, judge.first_party))
-    io_modules = EFFECT_MODULES | config.io_modules
-    io = io_functions((node for _, node in graph), allowlist, judge.first_party, io_modules)
-    blocking = blocking_functions((node for _, node in graph), allowlist, judge.first_party)
-    checking = _checking(node for _, node in graph)
-    purity = dataclasses.replace(
-        purity, io=io, blocking=blocking, checking=checking, changing=changing
+    located = tuple((ctx, node) for _, ctx in typed for node in function_nodes(ctx))
+    zoned = tuple((ctx.zone, node) for ctx, node in located)
+    nodes = tuple(node for _, node in zoned)
+    purity = build_purity_table(
+        nodes,
+        allowlist,
+        judge.first_party,
+        io_modules=EFFECT_MODULES | config.io_modules,
+        pure_zone_functions=frozenset(n.fullname for zone, n in zoned if zone in PURE_ZONES),
     )
     judge = dataclasses.replace(
-        judge, does_io=_classes_doing_io(graph, io)
+        judge, does_io=_classes_doing_io(nodes, purity.io)
     ).with_service_interfaces()
-    found = tuple(
-        diagnostic
-        for source, ctx in typed
-        for diagnostic in apply_suppressions(
-            run_syntax_rules(_with_purity(ctx, purity, judge), rules),
-            parse_suppressions(source.text, source.path),
-            KNOWN_IDS,
-        )
-        if diagnostic.rule_id not in config.disable
+    compared: dict[str, set[str]] = {}
+    for _, ctx in typed:
+        for field, literal in string_tests(ctx):
+            compared.setdefault(field, set()).add(literal)
+    project = _ProjectFacts(
+        purity, judge, MappingProxyType({k: frozenset(v) for k, v in compared.items()})
     )
-    type_errors = () if facts is None or "MYPY" in config.disable else facts.type_errors
-    return tuple(sorted((*failures, *type_errors, *found), key=sort_key))
+    return Analysis(
+        files=tuple((source, project.add_to(ctx)) for source, ctx in typed),
+        failures=failures,
+        purity=purity,
+        functions=tuple((ctx.module, node) for ctx, node in located),
+    )
 
 
 def imported_tops(sources: tuple[Source, ...]) -> frozenset[str]:
@@ -194,39 +246,13 @@ def _model_frozen(
     return False
 
 
-def _purity(
-    graph: tuple[tuple[Zone, FunctionNode], ...], allowlist: Allowlist, first_party: frozenset[str]
-) -> PurityTable:
-    return PurityTable(
-        verdicts=infer_purity((node for _, node in graph), allowlist, first_party),
-        allowlist=allowlist,
-        first_party=first_party,
-        pure_zone_functions=frozenset(node.fullname for zone, node in graph if zone in PURE_ZONES),
-    )
-
-
-def _checking(nodes: Iterable[FunctionNode]) -> frozenset[str]:
-    """The functions that raise or assert, themselves or through a callee: a function that
-    calls the helper that raises is a check too (`PurityTable.checking`)."""
-    functions = tuple(nodes)
-    found = {node.fullname for node in functions if node.raises}
-    grown = True
-    while grown:
-        before = len(found)
-        found |= {
-            node.fullname for node in functions if any(call.callee in found for call in node.calls)
-        }
-        grown = len(found) != before
-    return frozenset(found)
-
-
 def _classes_doing_io(
-    graph: tuple[tuple[Zone, FunctionNode], ...], io: Mapping[str, IoPath]
+    nodes: tuple[FunctionNode, ...], io: Mapping[str, IoPath]
 ) -> MappingProxyType[str, str]:
     """Each class with an API method that does I/O, and the clearest reason: `__init__`'s
     if it does I/O, else the method with the shortest chain."""
     best: dict[str, tuple[tuple[bool, int, str], IoPath]] = {}
-    for _, node in graph:
+    for node in nodes:
         path = io.get(node.fullname)
         if path is None or not node.is_instance_method or not _api(node):
             continue
@@ -244,13 +270,32 @@ def _api(node: FunctionNode) -> bool:
     return not name.startswith("_") or name in {"__init__", "__call__"}
 
 
-def _with_purity(ctx: FileContext, purity: PurityTable, judge: TypeJudge) -> FileContext:
-    """The context with the call graph's results: purity verdicts, and the judge that knows
-    which classes do I/O."""
-    if ctx.semantic is None:
-        return ctx
-    semantic = dataclasses.replace(ctx.semantic, purity=purity, judge=judge)
-    return dataclasses.replace(ctx, semantic=semantic)
+def _typed_context(
+    ctx: FileContext, index: ProjectIndex, semantic: SemanticView | None
+) -> FileContext:
+    """The context with the project index and, when the type tier runs, the file's types
+    and each function's scope, which typed rules ask about at every call."""
+    with_index = dataclasses.replace(ctx, index=index, semantic=semantic)
+    return with_index if semantic is None else with_scopes(with_index)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _ProjectFacts:
+    """What is known only once every file has been seen."""
+
+    purity: PurityTable
+    judge: TypeJudge
+    """Knows which classes do I/O."""
+    string_tests: MappingProxyType[str, frozenset[str]]
+
+    def add_to(self, ctx: FileContext) -> FileContext:
+        if ctx.semantic is None:
+            return ctx
+        semantic = dataclasses.replace(
+            ctx.semantic, purity=self.purity, judge=self.judge, string_tests=self.string_tests
+        )
+        return dataclasses.replace(ctx, semantic=semantic)
 
 
 def semantic_view(module: str, facts: TypeFacts | None, judge: TypeJudge) -> SemanticView | None:

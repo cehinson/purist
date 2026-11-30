@@ -9,7 +9,7 @@ from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import AnyT, CallableT, NamedT
 from strictpy.semantic.purity import Impure, Pure, PurityTable, Receiver
 from strictpy.semantic.view import SemanticView
-from strictpy.syntax.callgraph import call_site, function_fullname, local_names, receiver_of
+from strictpy.syntax.callgraph import call_site, function_fullname, receiver_of
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.effects import (
     EFFECTFUL_CALLS,
@@ -18,13 +18,8 @@ from strictpy.syntax.effects import (
 )
 from strictpy.syntax.engine import Diagnostics, on, on_graph, on_typed
 from strictpy.syntax.flow import Finding, State, Tracker, analyze
-from strictpy.syntax.patterns import (
-    direct_names,
-    is_copy_of,
-    is_fresh_mutable,
-    parameters,
-    root_names,
-)
+from strictpy.syntax.patterns import direct_names, is_copy_of, is_fresh_mutable
+from strictpy.syntax.scopes import FunctionScope, parameters, root_names
 
 MUTABLE_ANNOTATIONS: Final = frozenset(
     {
@@ -224,7 +219,8 @@ def _check_impure_calls(
     if function is None:
         return ()
     outermost = _outermost_function(function, ctx)
-    site = call_site(node, local_names(outermost), ctx, view)
+    scope = ctx.scope(outermost)
+    site = call_site(node, scope.local, ctx, view)
     if site is None:
         return ()
     receiver = receiver_of(node, outermost, ctx, view)
@@ -232,13 +228,33 @@ def _check_impure_calls(
         # Changing `self` is no effect inside the method, so the call is where it shows.
         whose = "an object it was given" if receiver is Receiver.PARAMETER else "shared state"
         what = f"`{site.shown}(...)` changes {whose}: `{_short(site.callee)}` changes its object"
-        return (ctx.diagnostic(EFF002, node, what),)
+        return _once_per_function(node, scope, what, ctx)
     if site.callee in purity.pure_zone_functions:
         return ()  # a core/kernel callee's own effects are reported inside it
     if not isinstance(purity.of_call(site), Impure):
         return ()
     what = f"`{site.shown}(...)` is impure: {purity.explain(site)}"
-    return (ctx.diagnostic(EFF002, node, what),)
+    return _once_per_function(node, scope, what, ctx)
+
+
+SHOWN_LINES: Final = 5
+
+
+def _once_per_function(
+    node: ast.Call, scope: FunctionScope, what: str, ctx: FileContext
+) -> Diagnostics:
+    """One report for a function's calls to the same callee: at the first, listing the
+    lines of the others. Twenty `tokens.read()` calls are one problem with one fix."""
+    same = scope.same_calls(node)
+    if same[0] is not node:
+        return ()
+    lines = sorted({call.lineno for call in same[1:]} - {node.lineno})
+    if not lines:
+        return (ctx.diagnostic(EFF002, node, what),)
+    shown = ", ".join(str(line) for line in lines[:SHOWN_LINES])
+    more = f" and {len(lines) - SHOWN_LINES} more" if len(lines) > SHOWN_LINES else ""
+    word = "line" if len(lines) == 1 else "lines"
+    return (ctx.diagnostic(EFF002, node, f"{what} (also on {word} {shown}{more})"),)
 
 
 def _short(fullname: str) -> str:

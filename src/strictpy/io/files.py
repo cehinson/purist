@@ -14,12 +14,15 @@ READ_ERROR_ID: Final = "E902"
 
 
 def discover(paths: tuple[Path, ...], root: Path, config: Config) -> tuple[Path, ...]:
-    """Python files under `paths`, skipping hidden, build, and excluded directories."""
+    """Python files under `paths`, skipping hidden, build, and excluded directories. A file
+    named directly is skipped only if `exclude` covers it, so a pre-commit hook, which names
+    every changed file, still leaves excluded code alone."""
     found: set[Path] = set()
     for path in paths:
         resolved = path.resolve()
         if resolved.is_file() and resolved.suffix == ".py":
-            found.add(resolved)
+            if not _under(relative_display(resolved, root), config.exclude):
+                found.add(resolved)
         elif resolved.is_dir():
             found.update(
                 p for p in resolved.rglob("*.py") if not _skipped(p, resolved, root, config)

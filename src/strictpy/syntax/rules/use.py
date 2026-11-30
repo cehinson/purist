@@ -22,7 +22,7 @@ from strictpy.semantic.facts import (
 from strictpy.semantic.properties import TypeJudge
 from strictpy.semantic.purity import Pure, PurityTable
 from strictpy.semantic.view import SemanticView
-from strictpy.syntax.callgraph import call_site, local_names
+from strictpy.syntax.callgraph import call_site
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.effects import MUTATING_METHODS
 from strictpy.syntax.engine import Diagnostics, on_graph, on_typed
@@ -133,7 +133,7 @@ def _check_dropped_pure(
     if _may_have_effects(call) or _inputs_may_change(call, view):
         return ()
     function = ctx.enclosing_function(node)
-    local = frozenset() if function is None else local_names(function)
+    local = frozenset() if function is None else ctx.scope(function).local
     site = call_site(call, local, ctx, view)
     if site is None or site.callee is None or _called_for_what_it_does(site.callee, purity):
         return ()

@@ -24,12 +24,16 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# The type tier. The backend uses mypy's internals, so the range is the one tested.
-types = ["mypy>=2.4.1,<2.5"]
+# The type tier. Only a lower bound, so projects that pin their own mypy can install
+# strictpy; a mypy outside the tested range (backends/support.py) gets a warning.
+types = ["mypy>=2.4.1"]
 
 [project.urls]
+Homepage = "https://github.com/cehinson/strictpy"
 Repository = "https://github.com/cehinson/strictpy"
 Documentation = "https://github.com/cehinson/strictpy/blob/main/docs/RULES.md"
+Changelog = "https://github.com/cehinson/strictpy/blob/main/CHANGELOG.md"
+Issues = "https://github.com/cehinson/strictpy/issues"
 
 [project.scripts]
 strictpy = "strictpy.cli:main"
@@ -40,6 +44,7 @@ build-backend = "uv_build"
 
 [tool.strictpy]
 core = [
+    "strictpy.backends.support",
     "strictpy.catalog",
     "strictpy.check",
     "strictpy.config.model",
@@ -47,6 +52,7 @@ core = [
     "strictpy.model",
     "strictpy.output",
     "strictpy.semantic",
+    "strictpy.suggest",
     "strictpy.suppress",
     "strictpy.syntax",
 ]
@@ -145,7 +151,7 @@ partial_also = [
 [dependency-groups]
 dev = [
     "hypothesis>=6.170.17",
-    "mypy>=2.4.1,<2.5",  # same range as the `types` extra
+    "mypy>=2.4.1,<2.5",  # the tested range (backends/support.py)
     "pydantic>=2.14.4",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",

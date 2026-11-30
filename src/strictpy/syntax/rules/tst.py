@@ -7,8 +7,8 @@ from strictpy.config.model import ALL_ZONES, is_within
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.engine import Diagnostics, on
-from strictpy.syntax.patterns import parameters
 from strictpy.syntax.rules.lay import ImportNode, import_targets
+from strictpy.syntax.scopes import parameters
 
 MOCK_MODULES: Final = frozenset({"unittest.mock", "mock", "pytest_mock"})
 MOCK_FIXTURES: Final = frozenset({"mocker", "monkeypatch"})

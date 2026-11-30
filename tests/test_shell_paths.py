@@ -202,6 +202,16 @@ def test_discover_files_hidden_dirs_and_single_files(tmp_path: Path) -> None:
     assert [p.name for p in found] == ["b.py"]
 
 
+def test_discover_named_files_still_honor_exclude(tmp_path: Path) -> None:
+    # pre-commit names every changed file; excluded ones must stay unchecked.
+    (tmp_path / "gen").mkdir()
+    (tmp_path / "gen" / "made.py").write_text("", encoding="utf-8")
+    (tmp_path / "kept.py").write_text("", encoding="utf-8")
+    config = Config(exclude=("gen",))
+    found = discover((tmp_path / "gen" / "made.py", tmp_path / "kept.py"), tmp_path, config)
+    assert [p.name for p in found] == ["kept.py"]
+
+
 def test_load_sources_unreadable_file_becomes_diagnostic(tmp_path: Path) -> None:
     bad = tmp_path / "bad.py"
     bad.write_bytes(b"\xff\xfe\x00not utf-8")

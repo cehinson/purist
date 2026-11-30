@@ -1,10 +1,10 @@
 """Shared expression patterns used by several rules. Core."""
 
 import ast
-from collections.abc import Iterable
 from typing import Final
 
 from strictpy.syntax.context import FileContext
+from strictpy.syntax.scopes import union as _union
 
 MUTABLE_FACTORIES: Final = frozenset(
     {
@@ -71,27 +71,6 @@ def direct_names(expr: ast.expr) -> frozenset[str]:
             return frozenset()
 
 
-def root_names(expr: ast.expr) -> frozenset[str]:
-    """Names that `expr` may alias: `a`, `a.b`, `a[1:]`, and containers of them."""
-    match expr:
-        case ast.Name(id=name):
-            return frozenset({name})
-        case ast.Attribute(value=value) | ast.Subscript(value=value):
-            return root_names(value)
-        case ast.Tuple(elts=elements) | ast.List(elts=elements) | ast.Set(elts=elements):
-            return _union(root_names(element) for element in elements)
-        case ast.Dict(values=values):
-            return _union(root_names(value) for value in values)
-        case ast.IfExp(body=body, orelse=orelse):
-            return root_names(body) | root_names(orelse)
-        case ast.BoolOp(values=values):
-            return _union(root_names(value) for value in values)
-        case ast.NamedExpr(value=value):
-            return root_names(value)
-        case _:
-            return frozenset()
-
-
 def is_copy_of(expr: ast.expr, names: frozenset[str]) -> bool:
     """True for `x.copy()` where `x` is one of `names`."""
     match expr:
@@ -99,19 +78,3 @@ def is_copy_of(expr: ast.expr, names: frozenset[str]) -> bool:
             return name in names
         case _:
             return False
-
-
-def parameters(func: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> tuple[ast.arg, ...]:
-    """All parameters of a function, in order."""
-    args = func.args
-    return (
-        *args.posonlyargs,
-        *args.args,
-        *((args.vararg,) if args.vararg else ()),
-        *args.kwonlyargs,
-        *((args.kwarg,) if args.kwarg else ()),
-    )
-
-
-def _union(parts: Iterable[frozenset[str]]) -> frozenset[str]:
-    return frozenset[str]().union(*parts)
