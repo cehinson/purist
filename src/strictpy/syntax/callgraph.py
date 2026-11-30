@@ -9,8 +9,6 @@ when the outer function does.
 
 import ast
 import dataclasses
-from dataclasses import dataclass
-from typing import Final, final
 
 from strictpy.semantic.facts import (
     AnyT,
@@ -35,11 +33,9 @@ from strictpy.syntax.effects import (
     caller_owned,
     parameter_mutation,
 )
-from strictpy.syntax.patterns import parameters, root_names
+from strictpy.syntax.scopes import Owners
 
 type Function = ast.FunctionDef | ast.AsyncFunctionDef
-
-_SCOPES: Final = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 
 
 def function_fullname(func: Function, ctx: FileContext) -> str | None:
@@ -111,69 +107,15 @@ def call_site(
             return CallSite(None, shown, span)
 
 
-def local_names(func: Function) -> frozenset[str]:
-    """Parameters and nested functions anywhere inside `func`: calling them is not an edge."""
-    names: set[str] = set()
-    for node in ast.walk(func):
-        match node:
-            case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) if node is not func:
-                names.add(name)
-            case ast.Assign(targets=[ast.Name(id=name)], value=ast.Lambda()):
-                names.add(name)
-            case _:
-                pass
-        if isinstance(node, _SCOPES):
-            names.update(param.arg for param in parameters(node))
-    return frozenset(names)
-
-
-def _executed_nodes(func: Function) -> tuple[ast.AST, ...]:
-    """The nodes of `func` whose effects count as its own.
-
-    A nested function that `func` only defines and returns, or never refers to (a factory,
-    a decorator's wrapper, a handler registered by a decorator), doesn't run when `func`
-    runs, so its body is left out; its decorators and defaults still run. A nested function
-    that is called, passed on, or stored might run, so its body counts.
-    """
-    deferred = _deferred_functions(func)
-    found: list[ast.AST] = [func]
-    for node in found:  # breadth first, in `ast.walk` order; `found` grows as it goes
-        if node in deferred and isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            found.extend((*node.decorator_list, node.args))
-        else:
-            found.extend(ast.iter_child_nodes(node))
-    return tuple(found)
-
-
-def _deferred_functions(func: Function) -> frozenset[ast.AST]:
-    """Nested `def`s inside `func` whose name is used only as `return name`, if at all."""
-    nested = tuple(
-        node
-        for node in ast.walk(func)
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node is not func
-    )
-    returned = frozenset(
-        node.value
-        for node in ast.walk(func)
-        if isinstance(node, ast.Return) and isinstance(node.value, ast.Name)
-    )
-    used = frozenset(
-        node.id
-        for node in ast.walk(func)
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node not in returned
-    )
-    return frozenset(def_ for def_ in nested if def_.name not in used)
-
-
 def receiver_of(
     call: ast.Call, func: Function, ctx: FileContext, view: SemanticView
 ) -> Receiver | None:
     """Whose object a method call in `func` runs on (`CallSite.receiver`). Through the
     class (`Base.__init__(self, message)`), it is the first argument's."""
-    return _receiver(call, _owners(func, ctx), view)
+    return _receiver(call, ctx.scope(func).owners, view)
 
 
-def _receiver(call: ast.Call, whose: "_Owners", view: SemanticView) -> Receiver | None:
+def _receiver(call: ast.Call, whose: Owners, view: SemanticView) -> Receiver | None:
     if not isinstance(call.func, ast.Attribute):
         return None
     target = call.func.value
@@ -184,27 +126,17 @@ def _receiver(call: ast.Call, whose: "_Owners", view: SemanticView) -> Receiver 
     return whose.receiver(target)
 
 
-def _on_instance(func: Function, ctx: FileContext) -> bool:
-    return ctx.is_method(func) and not any(
-        ctx.qualified_name(decorator) == "builtins.classmethod" for decorator in func.decorator_list
-    )
-
-
-def _owners(func: Function, ctx: FileContext) -> "_Owners":
-    return _Owners.of(func, on_instance=_on_instance(func, ctx), is_method=ctx.is_method(func))
-
-
 def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -> FunctionNode:
-    local = local_names(func)
+    scope = ctx.scope(func)
+    local = scope.local
     owned = caller_owned(func, ctx)
-    on_instance = _on_instance(func, ctx)
-    whose = _owners(func, ctx)
+    whose = scope.owners
     effects: list[Effect] = []
     calls: list[CallSite] = []
     changes_self = False
     if isinstance(func, ast.AsyncFunctionDef):
         effects.append(Effect("is `async`", ctx.span(func)))
-    executed = _executed_nodes(func)
+    executed = scope.executed
     for node in executed:
         changed = _changed_object(node, view)
         owner = None if changed is None else whose.receiver(changed)
@@ -242,7 +174,7 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
         ctx.span(func),
         tuple(effects),
         tuple(calls),
-        is_instance_method=on_instance,
+        is_instance_method=ctx.on_instance(func),
         is_async=isinstance(func, ast.AsyncFunctionDef),
         raises=_raises(executed),
         changes_self=changes_self,
@@ -265,70 +197,6 @@ def _changed_object(node: ast.AST, view: SemanticView) -> ast.expr | None:
             return receiver if t is not None and view.judge.is_mutable_container(t) else None
         case _:
             return None
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class _Owners:
-    """Who owns the objects a function's names refer to."""
-
-    own: frozenset[str]
-    """Assigned in the function: values it made (or a parameter it rebound)."""
-    self_name: str | None
-    """`self`, for a method on an instance."""
-    cls_name: str | None
-    """`cls`, for a classmethod: the class is shared."""
-    parameters: frozenset[str]
-
-    @staticmethod
-    def of(func: Function, *, on_instance: bool, is_method: bool) -> "_Owners":
-        params = tuple(p.arg for p in parameters(func))
-        first = params[0] if is_method and params else None
-        # A nested function's body counts as its outer function's, so its parameters are
-        # objects given to the function too.
-        nested = (
-            p.arg
-            for node in ast.walk(func)
-            if isinstance(node, _SCOPES) and node is not func
-            for p in parameters(node)
-        )
-        return _Owners(
-            own=_own_names(func),
-            self_name=first if on_instance else None,
-            cls_name=None if on_instance else first,
-            parameters=frozenset((*params, *nested)),
-        )
-
-    def receiver(self, expr: ast.expr) -> Receiver | None:
-        """Whose object `expr` is, by the name it starts from (`self.items[0]` is self's)."""
-        roots = root_names(expr)
-        if not roots or roots <= self.own:
-            return None  # made here, or an expression strictpy can't trace
-        if self.self_name in roots:
-            return Receiver.SELF
-        if self.cls_name in roots:
-            return Receiver.SHARED
-        if roots & self.parameters:
-            return Receiver.PARAMETER
-        return Receiver.SHARED
-
-
-def _own_names(func: Function) -> frozenset[str]:
-    """Names that hold values the function made itself: those assigned in it, including
-    `except E as name` and names a `match` pattern binds. A parameter is one of them only
-    once rebound (`xs = list(xs)`)."""
-    found: set[str] = set()
-    for node in ast.walk(func):
-        match node:
-            case ast.Name(id=name, ctx=ast.Store()):
-                found.add(name)
-            case ast.ExceptHandler(name=str(name)) | ast.MatchAs(name=str(name)):
-                found.add(name)
-            case ast.MatchStar(name=str(name)) | ast.MatchMapping(rest=str(name)):
-                found.add(name)
-            case _:
-                pass
-    return frozenset(found)
 
 
 def _raises(nodes: tuple[ast.AST, ...]) -> bool:

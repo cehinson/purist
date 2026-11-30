@@ -1,0 +1,256 @@
+"""SUM006 and SUM007: fields that hold one of a few cases. Core.
+
+A `str` field compared with a fixed set of strings, and two optional fields of which only
+one may be set, are both a closed set of cases written in a way the type checker can't
+see. As a `Literal`, an `Enum`, or a union of classes, a typo becomes a type error and every
+`match` on it is checked for exhaustiveness.
+"""
+
+import ast
+from collections.abc import Iterator, Sequence
+from typing import Final
+
+from strictpy.config.model import ALL_ZONES
+from strictpy.model.rules import Level, RuleMeta
+from strictpy.semantic.facts import NamedT
+from strictpy.semantic.view import SemanticView
+from strictpy.syntax.context import FileContext
+from strictpy.syntax.engine import Diagnostics, on, on_typed
+
+SUM006: Final = RuleMeta(
+    id="SUM006",
+    title="A fixed set of strings is a Literal or an Enum",
+    in_tests=False,
+    zones=ALL_ZONES,
+    level=Level.TYPED,
+    why="a `str` field that the code compares with a few known strings is a closed set of "
+    "cases the type checker can't see: a typo is never caught, and no `match` on it is "
+    "checked for a missing case.",
+    fix="type the field as a `Literal` of its values, or an `Enum`.",
+)
+SUM007: Final = RuleMeta(
+    id="SUM007",
+    title="Fields set one at a time are a union",
+    in_tests=False,
+    zones=ALL_ZONES,
+    level=Level.SYNTAX,
+    why="optional fields that must not be set together (or not left out together) are "
+    "cases of a sum type: the class allows combinations that are invalid, and every user "
+    "must check which fields are set.",
+    fix="make each case its own class with its fields required, and use a union of them.",
+)
+
+VALIDATORS: Final = frozenset({"__init__", "__post_init__", "__attrs_post_init__"})
+"""Methods that check a class's fields as it is built; also any decorated `*validator`."""
+SHOWN_LITERALS: Final = 6
+
+
+def string_tests(ctx: FileContext) -> Iterator[tuple[str, str]]:
+    """(field, literal) for each dispatch in the file on a project class's `str` field:
+    an `if`/`elif` chain whose branches compare it with strings, or a `match` with string
+    cases, with two or more strings in all. Picking out values is not dispatch: a filter
+    (`rule.id in {"A", "B"}`) or a test (`assert rule.id == "A"`) looks at a few values of a
+    field that may hold many."""
+    view = ctx.semantic
+    if view is None or ctx.is_test:
+        return
+    for node in ast.walk(ctx.tree):
+        match node:
+            case ast.Match(subject=ast.Attribute() as field, cases=cases):
+                tests = tuple((field, _case_literals(c.pattern)) for c in cases)
+            case ast.If() if not _is_elif(node, ctx):
+                tests = _chain_tests(node)
+            case _:
+                continue
+        branches: dict[str, list[tuple[str, ...]]] = {}
+        for field, literals in tests:
+            name = _declared_str_field(field, view) if literals else None
+            if name is not None:
+                branches.setdefault(name, []).append(literals)
+        for name, found in branches.items():
+            if len(found) >= 2:  # one branch is a filter, two are a dispatch
+                yield from ((name, literal) for literals in found for literal in literals)
+
+
+def _is_elif(node: ast.If, ctx: FileContext) -> bool:
+    parent = ctx.parent(node)
+    return isinstance(parent, ast.If) and parent.orelse == [node]
+
+
+def _chain_tests(node: ast.If) -> tuple[tuple[ast.Attribute, tuple[str, ...]], ...]:
+    """Each branch's test of a field against strings, down an `if`/`elif` chain."""
+    found: list[tuple[ast.Attribute, tuple[str, ...]]] = []
+    current: ast.If | None = node
+    while current is not None:
+        match current.test:
+            case ast.Compare(left=ast.Attribute() as field, ops=ops, comparators=comparators):
+                found.append((field, _compared_literals(ops, comparators)))
+            case _:
+                pass
+        match current.orelse:
+            case [ast.If() as nested]:
+                current = nested
+            case _:
+                current = None
+    return tuple(found)
+
+
+def _compared_literals(
+    ops: Sequence[ast.cmpop], comparators: Sequence[ast.expr]
+) -> tuple[str, ...]:
+    match ops, comparators:
+        case [ast.Eq()], [ast.Constant(value=str(literal))]:
+            return (literal,)
+        case [ast.In()], [ast.Tuple(elts=items) | ast.List(elts=items) | ast.Set(elts=items)]:
+            found = tuple(i.value for i in items if isinstance(i, ast.Constant))
+            strings = tuple(s for s in found if isinstance(s, str))
+            return strings if len(strings) == len(items) else ()
+        case _:
+            return ()
+
+
+def _case_literals(pattern: ast.pattern) -> tuple[str, ...]:
+    match pattern:
+        case ast.MatchValue(value=ast.Constant(value=str(literal))):
+            return (literal,)
+        case ast.MatchOr(patterns=alternatives):
+            return tuple(s for p in alternatives for s in _case_literals(p))
+        case _:
+            return ()
+
+
+def _declared_str_field(field: ast.Attribute, view: SemanticView) -> str | None:
+    """`app.Order.status` for `order.status`, where `Order` (or the base class that
+    declares `status`) is the project's and the field's type is `str`."""
+    if view.type_of(field) != NamedT("builtins.str"):
+        return None
+    owner = view.type_of(field.value)
+    facts = view.class_facts(owner.fullname) if isinstance(owner, NamedT) else None
+    if not isinstance(owner, NamedT) or facts is None:
+        return None  # not an instance: a module's or a class's own attribute
+    judge = view.judge
+    # Base first: a dataclass's facts list its inherited fields too, but the field is
+    # written where it was first declared.
+    for name in reversed((owner.fullname, *facts.ancestors)):
+        declaring = judge.classes.get(name)
+        if declaring is None or declaring.module.split(".", 1)[0] not in judge.first_party:
+            continue
+        variables = (*declaring.fields, *declaring.class_attributes)
+        if any(v.name == field.attr and v.type == NamedT("builtins.str") for v in variables):
+            return f"{name}.{field.attr}"
+    return None
+
+
+def _check_string_field(node: ast.ClassDef, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    fullname = ctx.class_fullname(node)
+    if fullname is None:
+        return ()
+    found = []
+    for statement in node.body:
+        if not isinstance(statement, ast.AnnAssign) or not isinstance(statement.target, ast.Name):
+            continue
+        literals = sorted(view.string_tests.get(f"{fullname}.{statement.target.id}", ()))
+        if len(literals) < 2:
+            continue
+        shown = ", ".join(f'"{s}"' for s in literals[:SHOWN_LITERALS])
+        more = ", ..." if len(literals) > SHOWN_LITERALS else ""
+        what = (
+            f"`{node.name}.{statement.target.id}` is a `str` the code compares with {shown}{more}"
+        )
+        fix = f"type it as `Literal[{shown}{more}]`, or an `Enum`."
+        found.append(ctx.diagnostic(SUM006, statement.annotation, what, fix=fix))
+    return tuple(found)
+
+
+def _is_optional(annotation: ast.expr, ctx: FileContext) -> bool:
+    """`X | None`, `None | X`, `Optional[X]`, or `Union[..., None]`, as written."""
+    match annotation:
+        case ast.BinOp(op=ast.BitOr(), left=left, right=right):
+            return _is_none(left) or _is_none(right) or _is_optional(left, ctx)
+        case ast.Subscript(value=value, slice=inner):
+            name = ctx.qualified_name(value)
+            if name in {"typing.Optional", "typing_extensions.Optional"}:
+                return True
+            members = inner.elts if isinstance(inner, ast.Tuple) else [inner]
+            return name in {"typing.Union", "typing_extensions.Union"} and any(
+                _is_none(m) for m in members
+            )
+        case _:
+            return False
+
+
+def _is_none(expr: ast.expr) -> bool:
+    return isinstance(expr, ast.Constant) and expr.value is None
+
+
+def _none_checked_fields(test: ast.expr, optional: frozenset[str]) -> frozenset[str] | None:
+    """The optional fields a test checks, if the test is made of nothing but checks of
+    whether they are `None` (`self.a is None and self.b is None`, `(self.a is None) !=
+    (self.b is None)`, `not (...)`); None if it tests anything else."""
+    parts: tuple[frozenset[str] | None, ...]
+    match test:
+        case ast.Compare(
+            left=ast.Attribute(value=ast.Name(id="self"), attr=attr),
+            ops=[ast.Is() | ast.IsNot()],
+            comparators=[ast.Constant(value=None)],
+        ) if attr in optional:
+            return frozenset({attr})
+        case ast.Compare(left=left, ops=[ast.Eq() | ast.NotEq()], comparators=[right]):
+            parts = (_none_checked_fields(left, optional), _none_checked_fields(right, optional))
+        case ast.BinOp(left=left, op=ast.BitXor(), right=right):
+            parts = (_none_checked_fields(left, optional), _none_checked_fields(right, optional))
+        case ast.BoolOp(values=values):
+            parts = tuple(_none_checked_fields(v, optional) for v in values)
+        case ast.UnaryOp(op=ast.Not(), operand=operand):
+            parts = (_none_checked_fields(operand, optional),)
+        case _:
+            return None
+    known = tuple(p for p in parts if p is not None)
+    return frozenset[str]().union(*known) if len(known) == len(parts) else None
+
+
+def _validators(node: ast.ClassDef) -> Iterator[ast.FunctionDef]:
+    for statement in node.body:
+        if not isinstance(statement, ast.FunctionDef):
+            continue
+        decorated = any(
+            ast.unparse(d.func if isinstance(d, ast.Call) else d).endswith("validator")
+            for d in statement.decorator_list
+        )
+        if statement.name in VALIDATORS or decorated:
+            yield statement
+
+
+def _check_exclusive_fields(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
+    optional = frozenset(
+        s.target.id
+        for s in node.body
+        if isinstance(s, ast.AnnAssign)
+        and isinstance(s.target, ast.Name)
+        and _is_optional(s.annotation, ctx)
+    )
+    if len(optional) < 2:
+        return ()
+    found = []
+    for method in _validators(node):
+        for check in ast.walk(method):
+            if not isinstance(check, ast.If) or not any(
+                isinstance(s, ast.Raise) for s in check.body
+            ):
+                continue
+            fields = _none_checked_fields(check.test, optional)
+            if fields is None or len(fields) < 2:
+                continue
+            shown = ", ".join(f"`{f}`" for f in sorted(fields))
+            what = (
+                f"`{node.name}` checks which of {shown} are set: they are cases of a union, "
+                "not optional fields"
+            )
+            found.append(ctx.diagnostic(SUM007, check, what))
+    return tuple(found)
+
+
+RULES: Final = (
+    on_typed(SUM006, ast.ClassDef, _check_string_field),
+    on(SUM007, ast.ClassDef, _check_exclusive_fields),
+)

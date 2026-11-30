@@ -724,7 +724,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "mypy", marker = "extra == 'types'", specifier = ">=2.4.1,<2.5" }]
+requires-dist = [{ name = "mypy", marker = "extra == 'types'", specifier = ">=2.4.1" }]
 provides-extras = ["types"]
 
 [package.metadata.requires-dev]

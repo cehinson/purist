@@ -1,7 +1,10 @@
 """The mypy versions the backend is tested with. Core: imports nothing from mypy.
 
 The backend uses mypy's internals (its build, nodes and lookup), which can change in any
-release. `pyproject.toml` pins the `types` extra to this range; a test keeps the two equal.
+release. The `types` extra in `pyproject.toml` asks only for the lowest tested mypy, so a
+project that pins a newer mypy can still install strictpy: with an untested version, strictpy
+warns and tries it, and falls back to the syntax tier if it fails. The development group
+pins the whole tested range. A test keeps both equal to the values here.
 """
 
 import re
@@ -16,6 +19,11 @@ FIRST_UNTESTED_MYPY: Final = (2, 5)
 def mypy_requirement() -> str:
     """The range as a version specifier: `>=2.4.1,<2.5`."""
     return f">={_dotted(LOWEST_MYPY)},<{_dotted(FIRST_UNTESTED_MYPY)}"
+
+
+def mypy_minimum() -> str:
+    """The `types` extra's requirement: `>=2.4.1`."""
+    return f">={_dotted(LOWEST_MYPY)}"
 
 
 def is_supported(version: str) -> bool:

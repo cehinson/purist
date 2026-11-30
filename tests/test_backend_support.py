@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from strictpy import cli
-from strictpy.backends.support import is_supported, mypy_requirement
+from strictpy.backends.support import is_supported, mypy_minimum, mypy_requirement
 
 
 class SupportedRangeTest(unittest.TestCase):
@@ -25,7 +25,9 @@ class SupportedRangeTest(unittest.TestCase):
         project = tomllib.loads(pyproject.read_text(encoding="utf-8"))
         pinned = f"mypy{mypy_requirement()}"
         self.assertEqual(mypy_requirement(), ">=2.4.1,<2.5")
-        self.assertEqual(project["project"]["optional-dependencies"]["types"], [pinned])
+        self.assertEqual(mypy_minimum(), ">=2.4.1")
+        extra = project["project"]["optional-dependencies"]["types"]
+        self.assertEqual(extra, [f"mypy{mypy_minimum()}"])
         self.assertIn(pinned, project["dependency-groups"]["dev"])
 
 

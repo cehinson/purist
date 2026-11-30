@@ -52,6 +52,25 @@ class Eff002Test(RuleTestCase):
             ),
         )
 
+    def test_eff002_repeated_calls_reported_once_per_function(self) -> None:
+        many = "\n".join(f"    shelve.open(key + '{n}')" for n in range(7))
+        found = self._found(
+            "import shelve\n\n"
+            "def one(key: str) -> int:\n"
+            "    shelve.open(key)\n    shelve.open(key)\n    return 1\n\n"
+            f"def many(key: str) -> int:\n{many}\n    return 1\n\n"
+            "def same_line(key: str) -> object:\n    return (shelve.open(key), shelve.open(key))\n"
+        )
+        impure = "`shelve.open(...)` is impure: calls `shelve.open`, which is not known to be pure"
+        self.assertEqual(
+            found,
+            (
+                ("EFF002", f"{impure} (also on line 5)"),
+                ("EFF002", f"{impure} (also on lines 10, 11, 12, 13, 14 and 1 more)"),
+                ("EFF002", impure),
+            ),
+        )
+
     def test_eff002_library_calls_not_on_allowlist_reported(self) -> None:
         found = self._found(
             """

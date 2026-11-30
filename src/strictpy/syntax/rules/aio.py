@@ -7,7 +7,7 @@ from strictpy.config.model import Zone
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.purity import PurityTable, is_blocking_call
 from strictpy.semantic.view import SemanticView
-from strictpy.syntax.callgraph import call_site, local_names
+from strictpy.syntax.callgraph import call_site
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.effects import BLOCKING_CALLS
 from strictpy.syntax.engine import Diagnostics, on_graph
@@ -32,7 +32,8 @@ def _blocking_reason(
     if name in BLOCKING_CALLS:
         return f"calls `{name.removeprefix('builtins.')}()`"
     function = ctx.enclosing_function(call)
-    site = call_site(call, frozenset() if function is None else local_names(function), ctx, view)
+    local = frozenset() if function is None else ctx.scope(function).local
+    site = call_site(call, local, ctx, view)
     if site is None or site.callee is None:
         return None
     path = purity.blocking.get(site.callee)

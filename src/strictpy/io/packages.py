@@ -2,28 +2,59 @@
 
 Libraries are found with `importlib.util.find_spec` on top-level names only, which looks
 on `sys.path` without importing anything, and their files are parsed, never run.
+
+Parsing a large library takes a while, so what was read is kept in a cache file in the
+project (`.strictpy_cache/`). A library is read again when any of its files changes size
+or modification time, which covers upgrades and editable installs.
 """
 
 import ast
+import hashlib
 import importlib.util
+import json
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from types import MappingProxyType
+from typing import Final
+
+CACHE_DIRECTORY: Final = ".strictpy_cache"
+CACHE_FILE: Final = "library-imports.json"
+CACHE_FORMAT: Final = 1
+"""Bumped when what is cached changes, so an old cache is ignored."""
+
+type Modules = tuple[tuple[str, tuple[str, ...]], ...]
+type Entry = tuple[str, Modules]
+"""A library's files' fingerprint, and what each of its modules imports."""
 
 
 def read_library_imports(
-    tops: Iterable[str], first_party: frozenset[str]
+    tops: Iterable[str], first_party: frozenset[str], cache: Path | None = None
 ) -> MappingProxyType[str, tuple[str, ...]]:
     """What each module of the given top-level libraries imports by absolute name
-    (`from a import b` gives `a.b`). The standard library and the project are skipped."""
+    (`from a import b` gives `a.b`). The standard library and the project are skipped.
+    With `cache`, the project directory, libraries read before and unchanged since are
+    taken from its cache file."""
     skip = first_party | frozenset(sys.stdlib_module_names)
+    known = {} if cache is None else _read_cache(cache)
+    entries = {top: _entry(top, known.get(top)) for top in sorted(set(tops) - skip)}
+    if cache is not None and any(known.get(top) != entry for top, entry in entries.items()):
+        _write_cache(cache, {**known, **entries})
     return MappingProxyType(
-        {name: imports for top in sorted(set(tops) - skip) for name, imports in _modules(top)}
+        {name: imports for _, modules in entries.values() for name, imports in modules}
     )
 
 
-def _modules(top: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+def _entry(top: str, cached: Entry | None) -> Entry:
+    sources = _sources(top)
+    key = _fingerprint(path for path, _ in sources)
+    if cached is not None and cached[0] == key:
+        return cached
+    return key, tuple(m for path, roots in sources for m in _module(path, top, roots))
+
+
+def _sources(top: str) -> tuple[tuple[Path, tuple[Path, ...]], ...]:
+    """The library's source files, each with the package directories it may be under."""
     try:
         spec = importlib.util.find_spec(top)
     except (ImportError, ValueError):
@@ -32,17 +63,25 @@ def _modules(top: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
         return ()
     roots = tuple(Path(p) for p in spec.submodule_search_locations or ())
     if roots:
-        files = (f for root in roots for f in sorted(root.rglob("*.py")))
-        return tuple(m for f in files for m in _module(f, top, roots))
+        return tuple((f, roots) for root in roots for f in sorted(root.rglob("*.py")))
     origin = Path(spec.origin) if spec.origin else None
     if origin is None or origin.suffix != ".py":
         return ()  # compiled, or built in: nothing to read
-    return _module(origin, top, ())
+    return ((origin, ()),)
 
 
-def _module(
-    path: Path, top: str, roots: tuple[Path, ...]
-) -> tuple[tuple[str, tuple[str, ...]], ...]:
+def _fingerprint(paths: Iterable[Path]) -> str:
+    digest = hashlib.sha256()
+    for path in paths:
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        digest.update(f"{path}\0{stat.st_size}\0{stat.st_mtime_ns}\n".encode())
+    return digest.hexdigest()
+
+
+def _module(path: Path, top: str, roots: tuple[Path, ...]) -> Modules:
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
@@ -87,3 +126,51 @@ def _is_type_checking(test: ast.expr) -> bool:
             return True
         case _:
             return False
+
+
+def _read_cache(project: Path) -> dict[str, Entry]:
+    """The cached libraries; nothing if the file is missing, unreadable, or old."""
+    try:
+        data = json.loads((project / CACHE_DIRECTORY / CACHE_FILE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("format") != CACHE_FORMAT:
+        return {}
+    libraries = data.get("libraries")
+    if not isinstance(libraries, dict):
+        return {}
+    return {
+        top: entry for top, raw in libraries.items() if (entry := _parse_entry(raw)) is not None
+    }
+
+
+def _parse_entry(raw: object) -> Entry | None:
+    match raw:
+        case {"key": str(key), "modules": dict(modules)}:
+            parsed = tuple(
+                (name, tuple(imports))
+                for name, imports in modules.items()
+                if isinstance(imports, list) and all(isinstance(i, str) for i in imports)
+            )
+            return (key, parsed) if len(parsed) == len(modules) else None
+        case _:
+            return None
+
+
+def _write_cache(project: Path, entries: Mapping[str, Entry]) -> None:
+    """Write the cache, with a `.gitignore` so it is never committed. A cache that can't
+    be written only costs time on the next run."""
+    directory = project / CACHE_DIRECTORY
+    document = {
+        "format": CACHE_FORMAT,
+        "libraries": {
+            top: {"key": key, "modules": {name: list(imports) for name, imports in modules}}
+            for top, (key, modules) in sorted(entries.items())
+        },
+    }
+    try:
+        directory.mkdir(exist_ok=True)
+        (directory / ".gitignore").write_text("# Created by strictpy.\n*\n", encoding="utf-8")
+        (directory / CACHE_FILE).write_text(json.dumps(document), encoding="utf-8")
+    except OSError:
+        return

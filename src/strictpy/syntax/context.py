@@ -1,6 +1,7 @@
 """Per-file facts that rules share: zone, parents, imports, and name resolution. Core."""
 
 import ast
+import dataclasses
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import final
@@ -10,6 +11,7 @@ from strictpy.model.diagnostics import Autofix, Diagnostic, Edit, Span
 from strictpy.model.rules import RuleMeta
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.index import EMPTY_INDEX, ProjectIndex
+from strictpy.syntax.scopes import FunctionScope, function_scope
 
 type FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 type ScopeNode = ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef
@@ -35,6 +37,24 @@ class FileContext:
     """Types for this file; None when the type tier is not running."""
     is_test: bool = False
     """The file is under one of the configured test directories."""
+    scopes: MappingProxyType[ast.AST, FunctionScope] = MappingProxyType({})
+    """Each function's scope, built once (`with_scopes`) for the files the type tier checks."""
+
+    def scope(self, func: FunctionNode) -> FunctionScope:
+        """`func`'s names and the nodes that run with it."""
+        known = self.scopes.get(func)
+        if known is not None:
+            return known
+        return function_scope(
+            func, is_method=self.is_method(func), on_instance=self.on_instance(func)
+        )
+
+    def on_instance(self, func: FunctionNode) -> bool:
+        """A method that runs on an instance: not a staticmethod or classmethod."""
+        return self.is_method(func) and not any(
+            self.qualified_name(decorator) == "builtins.classmethod"
+            for decorator in func.decorator_list
+        )
 
     def parent(self, node: ast.AST) -> ast.AST | None:
         """The node's parent, or None for the module."""
@@ -228,6 +248,16 @@ def build_context(  # noqa: PLR0913
         bound_names=_bound_names(tree),
         index=index,
     )
+
+
+def with_scopes(ctx: FileContext) -> FileContext:
+    """The context with every function's scope worked out once, for rules that ask often."""
+    scopes: dict[ast.AST, FunctionScope] = {
+        node: ctx.scope(node)
+        for node in ast.walk(ctx.tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+    return dataclasses.replace(ctx, scopes=MappingProxyType(scopes))
 
 
 def _import_bindings(ctx: FileContext) -> tuple[tuple[str, str], ...]:

@@ -5,7 +5,7 @@ from typing import Final
 
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.patterns import parameters, root_names
+from strictpy.syntax.scopes import parameters, root_names
 
 EFFECTFUL_CALLS: Final = frozenset(
     {
