@@ -4,7 +4,7 @@ Everything not listed in the config is shell, so a new project gets only the she
 Many of its modules may already be pure, and the call graph knows which. A module is ready
 to be core if every function in it is pure, the core rules find nothing in it, and every
 project module it imports can be core too (LAY001). Modules one or two functions away, or
-with findings as core, are listed with what stops them.
+with findings that being core would add, are listed with what stops them.
 """
 
 import ast
@@ -112,7 +112,7 @@ def _candidate(
 
 
 def _with_core_findings(candidate: Candidate, findings: tuple[Diagnostic, ...]) -> Candidate:
-    """A pure module the core rules would still report on is close, not ready: `6
+    """A pure module that would get new findings as core is close, not ready: `6 more
     findings as core: EFF004 (6)`."""
     if not findings:
         return candidate
@@ -121,7 +121,8 @@ def _with_core_findings(candidate: Candidate, findings: tuple[Diagnostic, ...]) 
         f"{rule} ({n})" for rule, n in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
     )
     noun = "finding" if len(findings) == 1 else "findings"
-    return dataclasses.replace(candidate, blockers=(f"{len(findings)} {noun} as core: {shown}",))
+    blocker = f"{len(findings)} more {noun} as core: {shown}"
+    return dataclasses.replace(candidate, blockers=(blocker,))
 
 
 def _has_code(ctx: FileContext) -> bool:
@@ -179,7 +180,7 @@ def render_suggestion(suggestion: Suggestion, core: tuple[str, ...]) -> str:
         return "No shell module is pure yet.\n"
     lines: list[str] = []
     if suggestion.ready:
-        lines.append("Ready to be core (pure, and no findings as core):")
+        lines.append("Ready to be core (pure, and no more findings as core):")
         lines.extend(f"  {c.module}  ({_count(c.functions)})" for c in suggestion.ready)
     if suggestion.close:
         lines.append("Close; fix these first:")

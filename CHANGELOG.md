@@ -45,7 +45,7 @@ before 1.0, a minor version may add rules or change what a rule reports.
 ### Commands and settings
 
 - `strictpy zones --suggest` lists modules that are ready to be core: pure, and with
-  nothing the core rules would report. Modules that are close come with what to fix.
+  nothing more the core rules would report. Modules that are close come with what to fix.
 - `strictpy check` ends with a summary by rule, showing what `--fix` handles and where a
   rule's findings cluster.
 - New setting `enable` for rules that are off by default.

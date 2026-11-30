@@ -317,9 +317,9 @@ change.
 
 With no config, every module is shell and only the shell rules run. `strictpy zones
 --suggest` uses the call graph to find modules that are pure, then runs the core rules on
-each as if it were core. A module is ready only if they find nothing, so moving it never
-brings a wave of new problems. Modules that are close are listed with what keeps them out:
-the impure calls, or what the core rules would report.
+each as if it were core. A module is ready only if that adds nothing to what it is told
+now, so moving it never brings a wave of new problems. Modules that are close are listed
+with what keeps them out: the impure calls, or what the core rules would add.
 
 The first run says what it couldn't check (the share of calls without types, and the
 packages mypy can't find), and ends with a summary by rule that points out where a rule's

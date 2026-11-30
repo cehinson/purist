@@ -85,19 +85,22 @@ def findings_as_core(
     config: Config,
     rules: tuple[SyntaxRule, ...] = ALL_RULES,
 ) -> tuple[Diagnostic, ...]:
-    """What a module would be told if it were core, after its suppressions. LAY001 (core
-    imports shell) is left out: whether its imports can be core too is a question about
-    the other modules (`suggest_core` answers it)."""
-    as_core = dataclasses.replace(ctx, zone=Zone.CORE)
+    """What a module would be told if it were core, and isn't told now, after its
+    suppressions: what moving it adds. LAY001 (core imports shell) is left out: whether its
+    imports can be core too is a question about the other modules (`suggest_core`)."""
+    suppressions = parse_suppressions(source.text, source.path)
+
+    def told(zone: Zone) -> tuple[Diagnostic, ...]:
+        found = run_syntax_rules(dataclasses.replace(ctx, zone=zone), rules)
+        return apply_suppressions(found, suppressions, KNOWN_IDS)
+
+    now = frozenset((d.rule_id, d.span) for d in told(ctx.zone))
     return tuple(
         diagnostic
-        for diagnostic in apply_suppressions(
-            run_syntax_rules(as_core, rules),
-            parse_suppressions(source.text, source.path),
-            KNOWN_IDS,
-        )
+        for diagnostic in told(Zone.CORE)
         if diagnostic.rule_id not in config.disable | IGNORED_AS_CORE
         and not diagnostic.rule_id.startswith("SUP")
+        and (diagnostic.rule_id, diagnostic.span) not in now
     )
 
 

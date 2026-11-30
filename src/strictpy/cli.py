@@ -256,7 +256,13 @@ def _check(  # noqa: PLR0913
             return _show_fixes(fixes)
         if fixes:
             return _write_fixes(root, fixes, args)
-    told = summary(shown, RULES_BY_ID, baselined=hidden, has_baseline=config.baseline is not None)
+    told = summary(
+        shown,
+        RULES_BY_ID,
+        baselined=hidden,
+        has_baseline=config.baseline is not None,
+        tests=config.tests,
+    )
     output_format = Format(args.format)
     match output_format:
         case Format.TEXT:
