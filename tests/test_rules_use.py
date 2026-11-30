@@ -78,6 +78,38 @@ class Use001Test(RuleTestCase):
                     int(text)
                 except ValueError:
                     pass
+                try:
+                    if text:
+                        float(text)
+                except ValueError:
+                    pass
+                try:
+                    pass
+                finally:
+                    math.ceil(1.5)  # E: USE001
+            """,
+            zone=Zone.SHELL,
+        )
+
+    def test_use001_calls_given_a_function_not_reported(self) -> None:
+        self.assert_typed_marks(
+            """
+            import re
+
+            def run(text: str, found: list[str]) -> None:
+                def record(m: re.Match[str]) -> str:
+                    found.append(m.group(0))
+                    return ""
+
+                re.sub("a", record, text)
+                re.sub("a", lambda m: "", text)
+                re.sub("a", "b", text)  # E: USE001
+
+                def later() -> None:
+                    try:
+                        pass
+                    except ValueError:
+                        re.sub("a", "b", text)  # E: USE001
             """,
             zone=Zone.SHELL,
         )

@@ -38,6 +38,7 @@ class StringFieldsTest(RuleTestCase):
                 tag: str
                 flag: str
                 other: str
+                text: str
                 DEFAULT: ClassVar[str] = "x"  # E: SUM006
 
             class Plain:
@@ -110,6 +111,10 @@ class StringFieldsTest(RuleTestCase):
                         return 16
                     case other:
                         return len(order.tag + other)
+                if order.text == "(":
+                    return 17
+                elif order.text in (")", "]"):
+                    return 17  # punctuation: open text, like a token's
             """,
             zone=Zone.SHELL,
         )

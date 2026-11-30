@@ -33,6 +33,7 @@ class AllowlistTest(unittest.TestCase):
             "ntpath.splitext",
             "_pickle.dumps",
             "sys.intern",
+            "sys.getfilesystemencoding",
             "builtins.ExceptionGroup.__new__",
             "builtins.BaseExceptionGroup.derive",
             "urllib.request.Request.get_full_url",
@@ -48,6 +49,8 @@ class AllowlistTest(unittest.TestCase):
             "posixpath.exists",
             "pickle.loads",
             "urllib.request.urlopen",
+            "sys.exit",
+            "sys.setrecursionlimit",
         ):
             self.assertFalse(allowlist.allows(name), name)
         self.assertTrue(allowlist.allows("vendor.money.Money.add"))

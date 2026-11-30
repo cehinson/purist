@@ -9,6 +9,7 @@ when the outer function does.
 
 import ast
 import dataclasses
+from typing import Final
 
 from strictpy.semantic.facts import (
     AnyT,
@@ -44,6 +45,8 @@ from strictpy.syntax.effects import (
 from strictpy.syntax.ownership import Ownership
 
 type Function = ast.FunctionDef | ast.AsyncFunctionDef
+
+SUPER: Final = "builtins.super"
 
 
 def function_fullname(func: Function, ctx: FileContext) -> str | None:
@@ -81,12 +84,13 @@ def call_site(
     """The graph edge for a call, or None when the call is not an edge.
 
     Calls to parameters, local functions, and Callable-typed values are higher-order: the
-    function itself doesn't decide what runs. Building a value class is always pure.
+    function itself doesn't decide what runs. Building a value class is always pure, and
+    so is `super()`, which only finds the next class: the method called on it is the edge.
     """
     func = call.func
     shown = ast.unparse(func)
     span = ctx.span(call)
-    if isinstance(func, ast.Name) and func.id in local:
+    if isinstance(func, ast.Name) and (func.id in local or ctx.qualified_name(func) == SUPER):
         return None
     definition = view.definition_of(func)
     if definition is not None and "__mypy-" in definition:

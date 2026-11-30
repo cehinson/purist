@@ -2,7 +2,7 @@ import unittest
 
 from strictpy.config.model import Zone
 from strictpy.syntax.rules import imm
-from tests.support import RuleTestCase
+from tests.support import RuleTestCase, run
 
 
 class Imm001Test(RuleTestCase):
@@ -44,6 +44,15 @@ class Imm001Test(RuleTestCase):
             class FromElsewhere(SomeImportedBase):
                 pass
             """,
+        )
+
+    def test_typed_dict_message(self) -> None:
+        found = run(
+            "from typing import TypedDict\nclass Token(TypedDict):\n    level: int\n", self.rules
+        )
+        self.assertEqual(
+            [d.what for d in found],
+            ["core class `Token` is a `TypedDict`, a plain dict at runtime"],
         )
 
     def test_shell_may_have_plain_classes(self) -> None:
@@ -152,6 +161,18 @@ class Imm007Test(RuleTestCase):
                     object.__setattr__(self, "name", name)  # E: IMM007
                     super().__setattr__("name", name)  # E: IMM007
                     object.__setattr__(other, "name", name)
+
+            @dataclass(frozen=True)
+            class Model:
+                x: int = 0
+
+                def __setattr__(self, name, value):
+                    super().__setattr__(name, value)
+
+                def __copy__(self):
+                    new = Model()
+                    object.__setattr__(new, "x", 1)
+                    return new
             """,
         )
 

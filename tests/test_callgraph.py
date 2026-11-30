@@ -121,6 +121,17 @@ class FunctionNodesTest(unittest.TestCase):
         build_calls = [c.callee for c in self.nodes["app.mod.build"].calls]
         self.assertEqual(build_calls, ["app.mod.Ledger.__init__"])  # Order(...) is a value
 
+    def test_super_is_not_an_edge(self) -> None:
+        nodes = nodes_for(
+            """
+            class Failed(Exception):
+                def __init__(self, reason: str) -> None:
+                    super().__init__(reason)
+            """
+        )
+        calls = [c.callee for c in nodes["app.mod.Failed.__init__"].calls]
+        self.assertEqual(calls, ["builtins.BaseException.__init__"])
+
 
 if __name__ == "__main__":
     unittest.main()

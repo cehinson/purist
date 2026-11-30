@@ -2,7 +2,7 @@ import unittest
 
 from strictpy.config.model import Zone
 from strictpy.syntax.rules import res
-from tests.support import RuleTestCase
+from tests.support import RuleTestCase, run_typed
 
 
 class Res001Test(RuleTestCase):
@@ -312,9 +312,31 @@ class Res002Test(RuleTestCase):
                     os.close(fd)
                     print("done")
                 ready = lock.acquire(timeout=1)
+
+            class Guard:
+                def __enter__(self):
+                    lock.acquire()
+                    return self
+
+                def __exit__(self, *exc):
+                    lock.release()
             """,
             zone=Zone.SHELL,
         )
+
+    def test_res002_sqlite3_close_suggests_closing(self) -> None:
+        found = run_typed(
+            "import sqlite3\n"
+            "def count(path: str) -> int:\n"
+            "    conn = sqlite3.connect(path)\n"
+            "    try:\n"
+            "        return 1\n"
+            "    finally:\n"
+            "        conn.close()\n",
+            tuple(rule for rule in res.RULES if rule.meta.id == "RES002"),
+            zone=Zone.SHELL,
+        )
+        self.assertEqual([d.fix for d in found], ["use `with contextlib.closing(conn):` instead."])
 
 
 class Res003Test(RuleTestCase):

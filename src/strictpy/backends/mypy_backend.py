@@ -402,7 +402,7 @@ class _Lowering:
                 return UnionT(tuple(self.type(item) for item in items))
             case LiteralType(fallback=fallback):
                 self.record(fallback.type)
-                return LiteralT(fallback.type.fullname)
+                return LiteralT(fallback.type.fullname, proper.value_repr())
             case CallableType() | Overloaded() if proper.is_type_obj():
                 info = proper.type_object()
                 self.record(info)

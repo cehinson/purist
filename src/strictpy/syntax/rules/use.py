@@ -20,7 +20,7 @@ from strictpy.semantic.facts import (
     UnknownT,
 )
 from strictpy.semantic.properties import TypeJudge
-from strictpy.semantic.purity import Pure, PurityTable
+from strictpy.semantic.purity import CallSite, Pure, PurityTable
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.callgraph import call_site
 from strictpy.syntax.context import FileContext
@@ -62,9 +62,37 @@ USE002: Final = RuleMeta(
 
 
 def _in_try_body(node: ast.stmt, ctx: FileContext) -> bool:
-    """`try: int(text) except ValueError: ...`: called to see whether it raises."""
-    parent = ctx.parent(node)
-    return isinstance(parent, ast.Try | ast.TryStar) and node in parent.body
+    """`try: int(text) except ValueError: ...`, at any depth inside the `try` body: called
+    to see whether it raises."""
+    child: ast.AST = node
+    for ancestor in ctx.ancestors(node):
+        if isinstance(ancestor, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            return False
+        if (
+            isinstance(ancestor, ast.Try | ast.TryStar)
+            and ancestor.handlers
+            and child in ancestor.body
+        ):
+            return True
+        child = ancestor
+    return False
+
+
+def _passes_function(
+    call: ast.Call, ctx: FileContext, view: SemanticView, purity: PurityTable
+) -> bool:
+    """`re.sub(pattern, record, text)`: a function given to the call, unless it is known to
+    be pure, may be what the call is made for."""
+    for argument in (*call.args, *(k.value for k in call.keywords)):
+        if isinstance(argument, ast.Lambda):
+            return True
+        if not isinstance(view.type_of(argument), CallableT):
+            continue
+        definition = view.definition_of(argument)
+        site = CallSite(definition, ast.unparse(argument), ctx.span(argument))
+        if not isinstance(purity.of_call(site), Pure):
+            return True
+    return False
 
 
 def _may_have_effects(call: ast.Call) -> bool:
@@ -131,6 +159,8 @@ def _check_dropped_pure(
     if isinstance(built, TypeObjT) and built.fullname.split(".")[0] in purity.first_party:
         return ()  # building the project's object may register it, or check its arguments
     if _may_have_effects(call) or _inputs_may_change(call, view):
+        return ()
+    if _passes_function(call, ctx, view, purity):
         return ()
     function = ctx.enclosing_function(node)
     local = frozenset() if function is None else ctx.scope(function).local

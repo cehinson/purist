@@ -50,6 +50,7 @@ ENTERING_METHODS: Final = frozenset(
 CLOSING_WRAPPERS: Final = frozenset({"contextlib.closing", "contextlib.aclosing"})
 CLASS_CLOSE_METHODS: Final = frozenset({"close", "aclose", "shutdown"})
 ENTER_METHODS: Final = frozenset({"__enter__", "__aenter__"})
+EXIT_METHODS: Final = frozenset({"__exit__", "__aexit__"})
 LOOKUP_PREFIXES: Final = ("get", "current", "find", "lookup")
 """Functions named like this return an existing resource; they don't open a new one."""
 
@@ -241,9 +242,24 @@ def _check_finally(node: ast.Try | ast.TryStar, ctx: FileContext) -> Diagnostics
         name, method = _release(stmt)
         if name is not None:
             what = f"`{name}.{method}()` in `finally`"
-            fix = f"use `with {name}:` (or `with contextlib.closing({name}):`) instead."
+            if _with_leaves_open(stmt, ctx):
+                # sqlite3: `with conn:` commits or rolls back, and leaves it open.
+                fix = f"use `with contextlib.closing({name}):` instead."
+            else:
+                fix = f"use `with {name}:` (or `with contextlib.closing({name}):`) instead."
             found.append(ctx.diagnostic(RES002, stmt, what, fix=fix))
     return tuple(found)
+
+
+def _with_leaves_open(stmt: ast.stmt, ctx: FileContext) -> bool:
+    """The released object's own `with` doesn't close it (a sqlite3 connection)."""
+    view = ctx.semantic
+    receiver = next(
+        (n.value for n in ast.walk(stmt) if isinstance(n, ast.Attribute)),
+        None,
+    )
+    t = None if view is None or receiver is None else view.type_of(receiver)
+    return view is not None and t is not None and view.judge.with_leaves_open(t)
 
 
 def _check_acquire(node: ast.Expr, ctx: FileContext) -> Diagnostics:
@@ -252,6 +268,9 @@ def _check_acquire(node: ast.Expr, ctx: FileContext) -> Diagnostics:
             pass
         case _:
             return ()
+    function = ctx.enclosing_function(node)
+    if function is not None and function.name in ENTER_METHODS | EXIT_METHODS:
+        return ()  # the class is the context manager: its `__enter__` acquires
     shown = ast.unparse(receiver)
     if _released_in_next_finally(node, shown, ctx):
         return ()  # the `finally` is reported instead

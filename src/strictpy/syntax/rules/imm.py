@@ -11,16 +11,18 @@ from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import CallableT, ClassFacts, NamedT
 from strictpy.semantic.properties import with_reason
 from strictpy.semantic.view import SemanticView
-from strictpy.syntax.classes import classify, local_exception_names, record_decorator
+from strictpy.syntax.classes import (
+    TYPED_DICT_BASES,
+    base_name,
+    classify,
+    local_exception_names,
+    record_decorator,
+)
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.engine import Diagnostics, on, on_typed
 from strictpy.syntax.index import Kind
 from strictpy.syntax.patterns import is_fresh_mutable
 from strictpy.syntax.scopes import parameters
-
-CONSTRUCTION_METHODS: Final = frozenset(
-    {"__init__", "__new__", "__post_init__", "__attrs_post_init__", "__setstate__"}
-)
 
 FIELD_FACTORIES: Final = frozenset(
     {
@@ -87,7 +89,11 @@ IMM007: Final = RuleMeta(
 def _check_core_class(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
     if classify(node, ctx, local_exception_names(ctx.tree, ctx)) is not Kind.PLAIN:
         return ()
-    return (ctx.diagnostic(IMM001, node, f"core class `{node.name}` is a plain class"),)
+    if any(base_name(base, ctx) in TYPED_DICT_BASES for base in node.bases):
+        what = f"core class `{node.name}` is a `TypedDict`, a plain dict at runtime"
+    else:
+        what = f"core class `{node.name}` is a plain class"
+    return (ctx.diagnostic(IMM001, node, what),)
 
 
 def _check_frozen(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
@@ -127,8 +133,8 @@ def _class_assignments(stmt: ast.stmt) -> tuple[tuple[str, ast.expr], ...]:
 
 def _check_setattr(node: ast.Call, ctx: FileContext) -> Diagnostics:
     function = ctx.enclosing_function(node)
-    if function is None or function.name in CONSTRUCTION_METHODS:
-        return ()
+    if function is None or _is_dunder(function.name):
+        return ()  # construction, or the class's own `__setattr__`, `__copy__`, ...
     params = function.args.posonlyargs + function.args.args
     if not params:
         return ()
