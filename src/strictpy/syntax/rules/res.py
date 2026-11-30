@@ -1,4 +1,5 @@
-"""RES: anything with a lifetime is managed by a context manager. Core."""
+"""RES: anything with a lifetime is managed by a context manager, and tasks by a
+`TaskGroup`. Core."""
 
 import ast
 import itertools
@@ -39,6 +40,45 @@ RES003: Final = RuleMeta(
     fix="add `__enter__` returning self and `__exit__` calling `close()` "
     "(`__aenter__`/`__aexit__` for `aclose()`), or subclass `contextlib.AbstractContextManager`.",
 )
+
+RES004: Final = RuleMeta(
+    id="RES004",
+    in_tests=False,
+    title="Tasks are owned by a TaskGroup",
+    zones=ALL_ZONES,
+    level=Level.TYPED,
+    why="a task outlives the code that started it: if that code fails before awaiting it, "
+    "the task runs on unseen, and a task nothing holds may be garbage collected mid-run.",
+    fix="start it with `tg.create_task(...)` inside `async with asyncio.TaskGroup() as tg:`, "
+    "which waits for every task and cancels the rest when one fails.",
+)
+
+TASK_STARTERS: Final = frozenset(
+    {
+        "asyncio.create_task",
+        "asyncio.ensure_future",
+        "asyncio.tasks.create_task",
+        "asyncio.tasks.ensure_future",
+        "asyncio.events.AbstractEventLoop.create_task",
+        "asyncio.base_events.BaseEventLoop.create_task",
+    }
+)
+"""Calls that start a task no `TaskGroup` owns (`TaskGroup.create_task` is not one)."""
+TASK_WAITERS: Final = frozenset(
+    {
+        "asyncio.gather",
+        "asyncio.wait",
+        "asyncio.wait_for",
+        "asyncio.shield",
+        "asyncio.as_completed",
+        "asyncio.tasks.gather",
+        "asyncio.tasks.wait",
+        "asyncio.tasks.wait_for",
+        "asyncio.tasks.shield",
+        "asyncio.tasks.as_completed",
+    }
+)
+"""Functions that wait for the tasks they are given: the caller still owns them."""
 
 RELEASE_METHODS: Final = frozenset(
     {"close", "aclose", "release", "shutdown", "cleanup", "terminate", "unlock"}
@@ -157,22 +197,28 @@ def _check_local(name: str, binding: ast.stmt, ctx: FileContext) -> Diagnostics:
     function = ctx.enclosing_function(binding)
     if function is None:
         return ()  # module level: a framework global or the root's decision
-    uses = tuple(
-        node
-        for node in ast.walk(function)
-        if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Load)
-    )
     if _closed_in_finally(name, function):
         return ()  # RES002 reports the `finally`
-    kinds = {_use_kind(use, function, ctx) for use in uses}
-    if kinds & {"managed", "escapes"}:
+    if not _kept_here(name, function, ctx, task=False):
         return ()
     what = f"`{name}` is opened here but not closed by `with`"
     return (ctx.diagnostic(RES001, binding, what),)
 
 
-def _use_kind(use: ast.Name, function: FunctionNode, ctx: FileContext) -> str:
-    """How one use of a resource local treats it: "managed", "escapes", or "used"."""
+def _kept_here(name: str, function: FunctionNode, ctx: FileContext, *, task: bool) -> bool:
+    """Every use of local `name` keeps it in `function`: nothing manages it or takes it."""
+    uses = tuple(
+        node
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Load)
+    )
+    kinds = {_use_kind(use, function, ctx, task=task) for use in uses}
+    return not kinds & {"managed", "escapes"}
+
+
+def _use_kind(use: ast.Name, function: FunctionNode, ctx: FileContext, *, task: bool) -> str:
+    """How one use of a resource local treats it: "managed", "escapes", or "used". For a
+    `task`, awaiting it or waiting for it with `asyncio.gather` and the like is a use."""
     if ctx.enclosing_function(use) is not function:
         return "escapes"  # captured by a nested function
     in_statement = itertools.takewhile(
@@ -190,6 +236,12 @@ def _use_kind(use: ast.Name, function: FunctionNode, ctx: FileContext) -> str:
         case ast.Compare() | ast.BoolOp() | ast.UnaryOp():
             return "used"  # `conn is not None`, `not conn`: looking at it keeps it here
         case ast.If(test=test) | ast.While(test=test) | ast.IfExp(test=test) if test is use:
+            return "used"
+        case ast.Await() if task:
+            return "used"
+        case ast.Call() | ast.keyword() if (
+            task and isinstance(call, ast.Call) and _waits(call, ctx)
+        ):
             return "used"
         case ast.Call() | ast.keyword() if isinstance(call, ast.Call):
             return _argument_kind(call, ctx)
@@ -304,6 +356,59 @@ def _released_in_next_finally(node: ast.Expr, shown: str, ctx: FileContext) -> b
     )
 
 
+# --- RES004 -----------------------------------------------------------------------------
+
+
+def _check_task(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    """A task started outside a `TaskGroup` and kept by the function that started it:
+    dropped, or held in a local that is only awaited, cancelled or waited for. A task
+    returned, stored or passed on belongs to whoever takes it."""
+    if not _starts_task(node.func, ctx, view):
+        return ()
+    shown = f"{ast.unparse(node.func)}(...)"
+    match ctx.parent(node):
+        case ast.Expr():
+            what = f"the task `{shown}` starts is dropped: nothing waits for it"
+            return (ctx.diagnostic(RES004, node, what),)
+        case (
+            ast.Assign(targets=[ast.Name(id=name)], value=value)
+            | ast.AnnAssign(target=ast.Name(id=name), value=value)
+        ) as binding if value is node:
+            function = ctx.enclosing_function(binding)
+            if function is None or _finished_in_finally(name, function):
+                return ()  # cancelled or awaited on every path: a background task's shape
+            if not _kept_here(name, function, ctx, task=True):
+                return ()
+            what = f"task `{name}` is started outside a `TaskGroup`"
+            return (ctx.diagnostic(RES004, binding, what),)
+        case _:
+            return ()
+
+
+def _finished_in_finally(name: str, function: FunctionNode) -> bool:
+    """`finally: task.cancel()`, `await task` or `await asyncio.gather(task, ...)`."""
+    return any(
+        isinstance(node, ast.Name) and node.id == name
+        for block in ast.walk(function)
+        if isinstance(block, ast.Try | ast.TryStar)
+        for stmt in block.finalbody
+        for node in ast.walk(stmt)
+    )
+
+
+def _starts_task(func: ast.expr, ctx: FileContext, view: SemanticView) -> bool:
+    return any(
+        name in TASK_STARTERS for name in (ctx.qualified_name(func), view.definition_of(func))
+    )
+
+
+def _waits(call: ast.Call, ctx: FileContext) -> bool:
+    """`asyncio.gather(task, ...)` and the like: they wait for the tasks they are given."""
+    view = ctx.semantic
+    definition = None if view is None else view.definition_of(call.func)
+    return any(name in TASK_WAITERS for name in (ctx.qualified_name(call.func), definition))
+
+
 # --- RES003 -----------------------------------------------------------------------------
 
 
@@ -326,4 +431,5 @@ RULES: Final = (
     on(RES002, ast.TryStar, _check_finally),
     on(RES002, ast.Expr, _check_acquire),
     on_typed(RES003, ast.ClassDef, _check_closeable_class),
+    on_typed(RES004, ast.Call, _check_task),
 )

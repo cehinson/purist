@@ -5,10 +5,16 @@ lambdas are folded into the function that defines them: their effects and calls 
 as the outer function's, and calls to them are not edges. A nested function that is only
 defined and returned (a factory or a decorator's wrapper) is not folded: it doesn't run
 when the outer function does.
+
+Decorators change what a call runs. A decorated function calls each decorator's wrapper
+(`retry.<wrapper>`, see `WRAPPER`), and what a project function returns gets a node of its
+own, so a function decorated with `@retry` does what `retry`'s wrapper does. The decorator
+expressions themselves run where the function is defined, not when it is called.
 """
 
 import ast
 import dataclasses
+from collections.abc import Iterator
 from typing import Final
 
 from strictpy.semantic.facts import (
@@ -25,6 +31,7 @@ from strictpy.semantic.facts import (
 )
 from strictpy.semantic.ownership import Owner, Result
 from strictpy.semantic.purity import (
+    WRAPPER,
     CallSite,
     Effect,
     FunctionNode,
@@ -43,10 +50,40 @@ from strictpy.syntax.effects import (
     parameter_mutation,
 )
 from strictpy.syntax.ownership import Ownership
+from strictpy.syntax.scopes import parameters
 
 type Function = ast.FunctionDef | ast.AsyncFunctionDef
 
 SUPER: Final = "builtins.super"
+CACHE_WRAPPER: Final = "functools._lru_cache_wrapper"
+"""The type of a `functools.cache` or `lru_cache` function: calling it runs the function."""
+TRANSPARENT_DECORATORS: Final = frozenset(
+    {
+        "abc.abstractmethod",
+        "builtins.classmethod",
+        "builtins.property",
+        "builtins.staticmethod",
+        "contextlib.asynccontextmanager",
+        "contextlib.contextmanager",
+        "functools._SingleDispatchCallable.register",
+        "functools.cache",
+        "functools.cached_property",
+        "functools.lru_cache",
+        "functools.singledispatch",
+        "functools.singledispatchmethod",
+        "functools.singledispatchmethod.register",
+        "functools.wraps",
+        *(
+            f"{module}.{name}"
+            for module in ("typing", "typing_extensions")
+            for name in ("final", "no_type_check", "overload", "override")
+        ),
+    }
+)
+"""Decorators that leave what a call runs as it is: they cache it, make it a method or a
+property, or only tell the type checker something."""
+PROPERTY_PARTS: Final = frozenset({"getter", "setter", "deleter"})
+"""`@name.setter` on a property: the type checker records nothing for it."""
 
 
 def function_fullname(func: Function, ctx: FileContext) -> str | None:
@@ -75,7 +112,108 @@ def function_nodes(ctx: FileContext) -> tuple[FunctionNode, ...]:
         fullname = function_fullname(node, ctx)
         if fullname is not None:
             found.append(_node(node, fullname, ctx, view))
+            found.extend(_wrapper_nodes(node, fullname, ctx, view))
     return tuple(found)
+
+
+def decorator_sites(func: Function, ctx: FileContext, view: SemanticView) -> tuple[CallSite, ...]:
+    """What else runs when `func` is called: for each decorator, the wrapper it puts around
+    `func`. `@retry` gives `retry.<wrapper>`; `@retry(times=3)` gives
+    `retry.<wrapper>.<wrapper>`, since `retry(times=3)` returns the decorator. Whether the
+    wrapper exists is settled once the whole graph is known (`unwrap`)."""
+    return tuple(
+        site
+        for decorator in func.decorator_list
+        if (site := decorator_site(decorator, ctx, view)) is not None
+    )
+
+
+def decorator_site(decorator: ast.expr, ctx: FileContext, view: SemanticView) -> CallSite | None:
+    target, depth = (decorator.func, 2) if isinstance(decorator, ast.Call) else (decorator, 1)
+    definition = view.definition_of(target)
+    named = (ctx.qualified_name(target), definition)
+    if any(name in TRANSPARENT_DECORATORS for name in named):
+        return None
+    if isinstance(target, ast.Attribute) and target.attr in PROPERTY_PARTS and definition is None:
+        return None
+    shown = f"@{ast.unparse(target)}"
+    span = ctx.span(decorator)
+    if definition is not None:
+        return CallSite(".".join((definition, *(WRAPPER,) * depth)), shown, span)
+    match view.type_of(target):
+        case TypeObjT(fullname=name):
+            # `@Retry`: calls run `Retry.__call__`; `@Retry(3)`: they run what it returns.
+            callee = ".".join((f"{name}.__call__", *(WRAPPER,) * (depth - 1)))
+            return CallSite(callee, shown, span)
+        case (
+            NamedT()
+            | TupleT()
+            | UnionT()
+            | LiteralT()
+            | CallableT()
+            | NoneT()
+            | TypeVarT()
+            | AnyT()
+            | UnknownT()
+            | None
+        ):
+            return CallSite(None, shown, span)
+
+
+def _wrapper_nodes(
+    func: Function, fullname: str, ctx: FileContext, view: SemanticView
+) -> tuple[FunctionNode, ...]:
+    """Nodes for what `func` returns, if it is a decorator: `retry.<wrapper>` for the
+    functions it defines and returns, and `retry.<wrapper>.<wrapper>` for what those
+    return in turn. Calls to the function being decorated, a parameter of an outer level,
+    are not edges: that function is the decorated one's own node."""
+    found: list[FunctionNode] = []
+    level: tuple[Function, ...] = (func,)
+    given = frozenset(p.arg for p in parameters(func))
+    name = fullname
+    for _ in range(2):
+        level = tuple(inner for outer in level for inner in _returned_functions(outer))
+        if not level:
+            break
+        name = f"{name}.{WRAPPER}"
+        parts = tuple(_node(inner, name, ctx, view) for inner in level)
+        found.append(
+            FunctionNode(
+                name,
+                parts[0].span,
+                tuple(effect for part in parts for effect in part.effects),
+                tuple(call for part in parts for call in part.calls if call.shown not in given),
+                is_async=any(part.is_async for part in parts),
+                raises=any(part.raises for part in parts),
+            )
+        )
+        given |= frozenset(p.arg for inner in level for p in parameters(inner))
+    return tuple(found)
+
+
+def _returned_functions(func: Function) -> tuple[Function, ...]:
+    """The functions `func` defines in its own body and returns by name."""
+    own = tuple(_own_nodes(func))
+    returned = frozenset(
+        node.value.id
+        for node in own
+        if isinstance(node, ast.Return) and isinstance(node.value, ast.Name)
+    )
+    return tuple(
+        node
+        for node in own
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name in returned
+    )
+
+
+def _own_nodes(func: Function) -> Iterator[ast.AST]:
+    """The nodes in `func`'s body, with nested functions and classes but not their bodies."""
+    pending: list[ast.AST] = list(func.body)
+    while pending:
+        node = pending.pop()
+        yield node
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef):
+            pending.extend(ast.iter_child_nodes(node))
 
 
 def call_site(
@@ -105,6 +243,9 @@ def call_site(
             return CallSite(f"{name}.__init__", shown, span)
         case CallableT():
             return None
+        case NamedT(fullname=name) if name == CACHE_WRAPPER:
+            cached = _cached_function(func, ctx)
+            return CallSite(cached, shown, span)
         case (
             NamedT()
             | TupleT()
@@ -117,6 +258,20 @@ def call_site(
             | None
         ):
             return CallSite(None, shown, span)
+
+
+def _cached_function(func: ast.expr, ctx: FileContext) -> str | None:
+    """The function a `functools.cache` call runs: one defined at the top of this module, or
+    imported. mypy records the cache's type for the call, not the function."""
+    match func:
+        case ast.Name(id=name) if name not in ctx.imports:
+            defined = any(
+                isinstance(stmt, ast.FunctionDef | ast.AsyncFunctionDef) and stmt.name == name
+                for stmt in ctx.tree.body
+            )
+            return f"{ctx.module}.{name}" if defined else None
+        case _:
+            return ctx.qualified_name(func)
 
 
 def receiver_of(
@@ -148,7 +303,9 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
     changes_self = False
     if isinstance(func, ast.AsyncFunctionDef):
         effects.append(Effect("is `async`", ctx.span(func)))
-    executed = scope.executed
+    decorating = frozenset(node for d in func.decorator_list for node in ast.walk(d))
+    executed = tuple(node for node in scope.executed if node not in decorating)
+    calls.extend(decorator_sites(func, ctx, view))
     for node in executed:
         changed = _changed_object(node, view)
         owner = None if changed is None else ownership.of(changed)

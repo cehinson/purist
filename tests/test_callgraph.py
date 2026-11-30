@@ -90,12 +90,16 @@ class FunctionNodesTest(unittest.TestCase):
                 "app.mod.stamp",
                 "app.mod.build",
                 "app.mod.logged",
+                "app.mod.logged.<wrapper>",
                 "app.mod.runs_helper",
             },
         )
 
     def test_function_nodes_returned_closure_not_folded_into_factory(self) -> None:
         self.assertEqual(self.nodes["app.mod.logged"].effects, ())
+        wrapper = self.nodes["app.mod.logged.<wrapper>"]
+        self.assertEqual([e.what for e in wrapper.effects], ["calls `print()`"])
+        self.assertEqual(wrapper.calls, ())  # `fn()` is the decorated function's own node
         self.assertEqual(
             [e.what for e in self.nodes["app.mod.runs_helper"].effects], ["calls `print()`"]
         )

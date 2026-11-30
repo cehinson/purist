@@ -114,6 +114,110 @@ class Use001Test(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_use001_decorators_count_as_part_of_the_call(self) -> None:
+        self.assert_typed_marks(
+            """
+            import functools
+            import time
+            from collections.abc import Callable
+
+            Fn = Callable[[int], int]
+            ROUTES: dict[str, Fn] = {}
+
+            def slow[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
+                @functools.wraps(fn)
+                def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+                    time.sleep(1)
+                    return fn(*args, **kwargs)
+
+                return wrapper
+
+            def times(n: int) -> Callable[[Fn], Fn]:
+                def decorate(fn: Fn) -> Fn:
+                    def wrapper(x: int) -> int:
+                        time.sleep(n)
+                        return fn(x)
+
+                    return wrapper
+
+                return decorate
+
+            def route(path: str) -> Callable[[Fn], Fn]:
+                def decorate(fn: Fn) -> Fn:
+                    ROUTES[path] = fn
+                    return fn
+
+                return decorate
+
+            def same[F](fn: F) -> F:
+                return fn
+
+            @slow
+            def double(x: int) -> int:
+                return x * 2
+
+            @times(2)
+            def triple(x: int) -> int:
+                return x * 3
+
+            @route("/square")
+            def square(x: int) -> int:
+                return x * x
+
+            @same
+            def cube(x: int) -> int:
+                return x * x * x
+
+            @functools.cache
+            def half(x: int) -> int:
+                return x // 2
+
+            class Box:
+                @property
+                def size(self) -> int:
+                    return 1
+
+                @size.setter
+                def size(self, value: int) -> None:
+                    pass
+
+                @staticmethod
+                def unit() -> int:
+                    return 1
+
+                @functools.cache
+                def area(self) -> int:
+                    return 1
+
+            class Retry:
+                def __init__(self, times: int) -> None:
+                    self.times = times
+
+                def __call__(self, fn: Fn) -> Fn:
+                    return fn
+
+            @Retry(3)
+            def quarter(x: int) -> int:
+                return x // 4
+
+            @(lambda fn: fn)
+            def fifth(x: int) -> int:
+                return x // 5
+
+            def run(box: Box) -> None:
+                double(1)
+                triple(1)
+                square(1)  # E: USE001
+                cube(1)  # E: USE001
+                half(1)  # E: USE001
+                Box.unit()  # E: USE001
+                box.area()  # a cached method: strictpy can't tell which
+                quarter(1)  # E: USE001
+                fifth(1)  # a decorator with no name isn't followed
+            """,
+            zone=Zone.SHELL,
+        )
+
     def test_use001_values_class_methods_and_unknowns(self) -> None:
         self.assert_typed_marks(
             """

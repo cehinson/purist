@@ -94,6 +94,59 @@ class Eff002Test(RuleTestCase):
         )
         self.assertEqual(found, ())
 
+    def test_eff002_impure_decorators_reported(self) -> None:
+        self.assertEqual(
+            self._found(
+                """
+                import atexit
+                import functools
+                from collections.abc import Callable
+
+                import typing_extensions
+
+                def traced(fn: Callable[[int], int]) -> Callable[[int], int]:
+                    def wrapper(x: int) -> int:
+                        print(x)  # EFF001's job, inside the wrapper
+                        return fn(x)
+
+                    return wrapper
+
+                def same[F](fn: F) -> F:
+                    return fn
+
+                @atexit.register
+                def flush() -> int:
+                    return 1
+
+                @same
+                def kept(x: int) -> int:
+                    return x
+
+                @typing_extensions.deprecated("use kept")  # a class on the pure list
+                def old(x: int) -> int:
+                    return x
+
+                @traced
+                def double(x: int) -> int:
+                    return x * 2
+
+                @functools.lru_cache(maxsize=8)
+                def half(x: int) -> int:
+                    return x // 2
+
+                def total(x: int) -> int:
+                    return double(x) + half(x)
+                """
+            ),
+            (
+                (
+                    "EFF002",
+                    "`@atexit.register` is impure: "
+                    "calls `atexit.register`, which is not known to be pure",
+                ),
+            ),
+        )
+
     def _found(self, source: str, config: Config | None = None) -> tuple[tuple[str, str], ...]:
         diagnostics = run_typed(source, self.rules, config=config or DEFAULT_CONFIG)
         return tuple((d.rule_id, d.what) for d in diagnostics)

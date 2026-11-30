@@ -14,7 +14,7 @@ without a separate strongly-connected-components pass.
 """
 
 import dataclasses
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Container, Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
@@ -32,6 +32,11 @@ from strictpy.semantic.ownership import (
     resolve,
     resolve_returns,
 )
+
+WRAPPER: Final = "<wrapper>"
+"""The last part of a decorator's wrapper node. `app.retry.<wrapper>` holds the functions
+`retry` returns, which run each time a function decorated with `@retry` is called;
+`app.retry.<wrapper>.<wrapper>` holds what those return in turn, for `@retry(times=3)`."""
 
 
 @final
@@ -435,15 +440,17 @@ class PurityTable:
         """The verdict for one call site."""
         if site.callee is None:
             return Unknown(f"no type information for `{site.shown}`", site.span)
-        return callee_verdict(
-            site.callee, self.verdicts, self.allowlist, self.first_party, site.span
-        )
+        callee = unwrap(site.callee, self.verdicts)
+        if callee is None:
+            return PURE
+        return callee_verdict(callee, self.verdicts, self.allowlist, self.first_party, site.span)
 
     def explain(self, site: CallSite) -> str:
         """Why a call is impure: the callee's reason chain, or the call itself."""
         verdict = self.of_call(site)
-        if site.callee is not None and site.callee in self.verdicts:
-            return reason_chain(site.callee, self.verdicts)
+        callee = None if site.callee is None else unwrap(site.callee, self.verdicts)
+        if callee is not None and callee in self.verdicts:
+            return reason_chain(callee, self.verdicts)
         match verdict:
             case Impure(reason=reason) | Unknown(reason=reason):
                 return reason
@@ -465,7 +472,7 @@ def build_purity_table(
     calls returned can be judged. Then calls that change a parameter's or shared object
     (`tree.relabel()`) become effects, so every property after that sees them.
     """
-    given = tuple(functions)
+    given = resolve_wrappers(functions)
     returns = MappingProxyType(resolve_returns({node.fullname: node.returns for node in given}))
     raw = tuple(_with_results(node, returns) for node in given)
     changing = methods_changing_self(raw)
@@ -491,6 +498,37 @@ def build_purity_table(
         changing=changing,
         returns=returns,
     )
+
+
+def unwrap(callee: str, known: Container[str]) -> str | None:
+    """What a decorator's call edge (`app.retry.<wrapper>`) stands for, given the functions
+    `known` in the graph: the wrapper's node if the decorator returns functions of its own;
+    None if the decorator is known and returns none (it registers what it is given, or
+    returns it as it is), so the decorator adds nothing to the call; and the decorator
+    itself if it is outside the graph, so a library decorator is judged like any library
+    call. Other callees stay as they are."""
+    if WRAPPER not in callee or callee in known:
+        return callee
+    decorator = callee.split(f".{WRAPPER}", maxsplit=1)[0]
+    return None if decorator in known else decorator
+
+
+def resolve_wrappers(functions: Iterable[FunctionNode]) -> tuple[FunctionNode, ...]:
+    """The functions, with each decorator's call edge resolved by `unwrap`."""
+    nodes = tuple(functions)
+    known = frozenset(node.fullname for node in nodes)
+    return tuple(_unwrapped(node, known) for node in nodes)
+
+
+def _unwrapped(node: FunctionNode, known: frozenset[str]) -> FunctionNode:
+    if not any(call.callee is not None and WRAPPER in call.callee for call in node.calls):
+        return node
+    calls = tuple(
+        call if call.callee is None else dataclasses.replace(call, callee=callee)
+        for call in node.calls
+        if call.callee is None or (callee := unwrap(call.callee, known)) is not None
+    )
+    return dataclasses.replace(node, calls=calls)
 
 
 def _with_results(node: FunctionNode, returns: Mapping[str, Returns | None]) -> FunctionNode:
@@ -600,6 +638,9 @@ def _external(
 
 
 def _short(fullname: str) -> str:
-    """`pkg.module.Class.method` gives `Class.method`; a plain function gives its name."""
+    """`pkg.module.Class.method` gives `Class.method`; a plain function gives its name; a
+    decorator's wrapper gives `@retry`."""
+    if WRAPPER in fullname:
+        return f"@{_short(fullname.split(f'.{WRAPPER}', maxsplit=1)[0])}"
     parts = fullname.split(".")
     return ".".join(parts[-2:]) if len(parts) > 2 and parts[-2][:1].isupper() else parts[-1]

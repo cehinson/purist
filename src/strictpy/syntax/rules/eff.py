@@ -5,6 +5,7 @@ from collections.abc import Callable, Sequence
 from typing import Final
 
 from strictpy.config.model import ALL_ZONES, PURE_ZONES, Zone
+from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import AnyT, CallableT, NamedT
 from strictpy.semantic.ownership import Result
@@ -15,9 +16,10 @@ from strictpy.semantic.purity import (
     Receiver,
     changes_parameter,
     receiver_for,
+    unwrap,
 )
 from strictpy.semantic.view import SemanticView
-from strictpy.syntax.callgraph import call_site, function_fullname, receiver_of
+from strictpy.syntax.callgraph import call_site, decorator_site, function_fullname, receiver_of
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.effects import EFFECTFUL_CALLS, parameter_mutation
 from strictpy.syntax.engine import Diagnostics, on, on_graph, on_typed
@@ -242,8 +244,8 @@ def _check_impure_calls(
     if ctx.qualified_name(node.func) in EFFECTFUL_CALLS:
         return ()  # reported by EFF001
     function = ctx.enclosing_function(node)
-    if function is None:
-        return ()
+    if function is None or node in function.decorator_list:
+        return ()  # a decorator: `_check_impure_decorators`
     outermost = _outermost_function(function, ctx)
     scope = ctx.scope(outermost)
     site = call_site(node, scope.local, ctx, view)
@@ -262,6 +264,23 @@ def _check_impure_calls(
         return ()
     what = f"`{site.shown}(...)` is impure: {purity.explain(site)}"
     return _once_per_function(node, scope, what, ctx)
+
+
+def _check_impure_decorators(
+    node: Function, ctx: FileContext, view: SemanticView, purity: PurityTable
+) -> Diagnostics:
+    """A decorator whose wrapper is impure makes every call of the function impure."""
+    found: list[Diagnostic] = []
+    for decorator in node.decorator_list:
+        site = decorator_site(decorator, ctx, view)
+        if site is None or not isinstance(purity.of_call(site), Impure):
+            continue
+        callee = None if site.callee is None else unwrap(site.callee, purity.verdicts)
+        if callee in purity.pure_zone_functions:
+            continue  # a core/kernel wrapper's own effects are reported inside it
+        what = f"`{site.shown}` is impure: {purity.explain(site)}"
+        found.append(ctx.diagnostic(EFF002, decorator, what))
+    return tuple(found)
 
 
 SHOWN_LINES: Final = 5
@@ -493,6 +512,8 @@ RULES: Final = (
     on_typed(EFF009, ast.ListComp, _check_set_order),
     on_typed(EFF009, ast.Call, _check_set_order),
     on_graph(EFF002, ast.Call, _check_impure_calls),
+    on_graph(EFF002, ast.FunctionDef, _check_impure_decorators),
+    on_graph(EFF002, ast.AsyncFunctionDef, _check_impure_decorators),
     on_graph(EFF007, ast.FunctionDef, _check_cached_io),
     on_graph(EFF007, ast.AsyncFunctionDef, _check_cached_io),
     on_graph(EFF008, ast.FunctionDef, _check_returns_none),

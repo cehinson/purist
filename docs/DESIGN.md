@@ -285,6 +285,19 @@ defined and returned (a factory or a decorator's wrapper), because then it doesn
 when the outer function does. Calls to parameters and other callables passed in are not
 followed: the caller decides what runs.
 
+A decorator changes what a call runs, so calling a decorated function also calls the
+decorator's wrapper:
+
+- A project decorator's wrapper is what it defines and returns (two levels down for a
+  decorator factory, `@retry(times=3)`). It gets a node of its own in the graph.
+- A project decorator that returns the function as it is (it registers it, or does
+  nothing) adds nothing.
+- A library decorator is judged like any library call. `functools.cache`, `property`,
+  `staticmethod`, `overload` and the like leave the call as it is.
+
+The decorator expressions themselves run where the function is defined, not when it is
+called.
+
 Every function then gets a verdict. A direct effect, or a call to a library function that
 is not on the list, makes it **impure**. A call strictpy can't follow, because it has no
 type or goes to project code outside the files being checked, makes it **unknown**. Then

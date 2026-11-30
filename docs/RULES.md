@@ -144,8 +144,13 @@ are reported once, at the first, with the lines of the others.
 Calls strictpy can't judge (no types, or a project function outside the files being
 checked) are never reported. Neither are calls to functions passed in as parameters.
 
+A decorator's wrapper runs on every call, so an impure decorator on a core function is
+reported at the decorator. Decorators that cache, make methods or properties, or only
+inform the type checker (`functools.cache`, `property`, `overload`, ...) change nothing.
+
 ```text
 src/app/domain/pricing.py:14:12  EFF002  `shelve.open(...)` is impure: calls `shelve.open`, which is not known to be pure
+src/app/domain/pricing.py:20:1   EFF002  `@retry` is impure: calls `tenacity.retry`, which is not known to be pure
 ```
 
 ### EFF003 — No `global` or `nonlocal`
@@ -752,10 +757,10 @@ pool.submit(score_all, tuple(orders_list))    # ✅
 
 ## RES: resources
 
-Anything with a lifetime is managed by a context manager. A resource is a context manager
-that also has `close()`, `aclose()`, `shutdown()`, `cleanup()` or `terminate()`: files,
-sockets, HTTP clients, database connections, executors, temporary directories and
-subprocesses.
+Anything with a lifetime is managed by a context manager, and tasks by a `TaskGroup`. A
+resource is a context manager that also has `close()`, `aclose()`, `shutdown()`,
+`cleanup()` or `terminate()`: files, sockets, HTTP clients, database connections,
+executors, temporary directories and subprocesses.
 
 Some objects have `close()` but release themselves: HTTP responses, SQLAlchemy results and
 transactions, client-side cursors, and in-memory buffers. They are not resources. Add your
@@ -801,8 +806,8 @@ def connected(path: str) -> Iterator[Connection]:
 `shutdown`, ...) in a `finally` block, and a bare `lock.acquire()`. A class's own
 `__enter__` may acquire, and its `__exit__` release: that is how a context manager is
 written. In a `@contextmanager` function, `with x: yield x` replaces
-`try: yield x` / `finally: x.close()`. A sqlite3 connection's `with` commits but doesn't close, so its fix is
-`with contextlib.closing(conn):`.
+`try: yield x` / `finally: x.close()`. A sqlite3 connection's `with` commits but doesn't
+close, so its fix is `with contextlib.closing(conn):`.
 
 ```python
 lock.acquire()                      # ❌
@@ -832,6 +837,32 @@ class Client:                       # ✅
         return self
     def __exit__(self, *exc: object) -> None:
         self.close()
+```
+
+### RES004 — Tasks are owned by a TaskGroup
+**Zones:** all, not in tests · **Level:** T
+
+A task outlives the code that started it. If that code fails before awaiting the task,
+the task runs on unseen, and a task nothing holds may be garbage collected mid-run. This
+reports `asyncio.create_task`, `asyncio.ensure_future` and `loop.create_task` when the
+task is dropped, or held in a local that the function only awaits, cancels, or waits for
+with `asyncio.gather` and the like. Not reported:
+
+- a task returned, stored, or passed on: it belongs to whoever takes it;
+- a task cancelled or awaited in a `finally` block: a background task that runs while a
+  `with` block or an app's lifespan does;
+- tests, which start tasks to drive concurrent code step by step.
+
+```python
+asyncio.create_task(notify(user))           # ❌ dropped
+task = asyncio.create_task(fetch(url))      # ❌ keeps running if `other` fails
+result = await other
+page = await task
+
+async with asyncio.TaskGroup() as tg:       # ✅ waits for both, cancels on failure
+    task = tg.create_task(fetch(url))
+    result = await other
+page = task.result()
 ```
 
 ---
