@@ -12,7 +12,7 @@ from strictpy.config.model import PURE_ZONES, Config, ProjectKind, Zone, zone_of
 from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
 from strictpy.semantic.facts import ClassFacts, TypeFacts
-from strictpy.semantic.modules import EFFECT_MODULES
+from strictpy.semantic.modules import EFFECT_MODULES, PATH_IO
 from strictpy.semantic.properties import TypeJudge
 from strictpy.semantic.purity import FunctionNode, IoPath, PurityTable, build_purity_table
 from strictpy.semantic.view import SemanticView
@@ -174,7 +174,7 @@ def analyze_sources(
         nodes,
         allowlist,
         judge.first_party,
-        io_modules=EFFECT_MODULES | config.io_modules,
+        io_modules=EFFECT_MODULES | PATH_IO | config.io_modules,
         pure_zone_functions=frozenset(n.fullname for zone, n in zoned if zone in PURE_ZONES),
     )
     judge = dataclasses.replace(

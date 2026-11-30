@@ -5,12 +5,13 @@ from typing import Final
 
 from strictpy.config.model import Zone
 from strictpy.model.rules import Level, RuleMeta
+from strictpy.semantic.facts import NamedT
 from strictpy.semantic.purity import PurityTable, is_blocking_call
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.callgraph import call_site
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.effects import BLOCKING_CALLS
-from strictpy.syntax.engine import Diagnostics, on_graph
+from strictpy.syntax.engine import Diagnostics, on_graph, on_typed
 
 AIO001: Final = RuleMeta(
     id="AIO001",
@@ -56,4 +57,63 @@ def _check_blocking(
     return (ctx.diagnostic(AIO001, node, what),)
 
 
-RULES: Final = (on_graph(AIO001, ast.Call, _check_blocking),)
+AIO002: Final = RuleMeta(
+    id="AIO002",
+    title="No threading lock held across `await`",
+    zones=frozenset({Zone.SHELL, Zone.ROOT}),
+    level=Level.TYPED,
+    why="while one task waits with the lock held, any other task that asks for it blocks "
+    "the whole event loop, which can never get back to the task holding it: a deadlock.",
+    fix="use `asyncio.Lock` with `async with`, or release the lock before awaiting.",
+)
+THREAD_LOCKS: Final = frozenset(
+    {
+        "_thread.LockType",
+        "_thread.RLock",
+        "_thread.lock",
+        "threading.BoundedSemaphore",
+        "threading.Condition",
+        "threading.Semaphore",
+        "threading._RLock",
+        "multiprocessing.synchronize.BoundedSemaphore",
+        "multiprocessing.synchronize.Condition",
+        "multiprocessing.synchronize.Lock",
+        "multiprocessing.synchronize.RLock",
+        "multiprocessing.synchronize.Semaphore",
+    }
+)
+
+
+def _check_lock_across_await(node: ast.With, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    if not isinstance(ctx.enclosing_scope(node), ast.AsyncFunctionDef) or not _awaits(node):
+        return ()
+    return tuple(
+        ctx.diagnostic(
+            AIO002,
+            item.context_expr,
+            f"`with {ast.unparse(item.context_expr)}:` holds a threading lock across `await`",
+        )
+        for item in node.items
+        if isinstance(t := view.type_of(item.context_expr), NamedT) and t.fullname in THREAD_LOCKS
+    )
+
+
+def _awaits(node: ast.With) -> bool:
+    """An `await`, `async for` or `async with` in the block, outside nested functions."""
+    pending: list[ast.AST] = list(node.body)
+    while pending:
+        inner = pending.pop()
+        match inner:
+            case ast.Await() | ast.AsyncFor() | ast.AsyncWith():
+                return True
+            case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.Lambda() | ast.ClassDef():
+                pass
+            case _:
+                pending.extend(ast.iter_child_nodes(inner))
+    return False
+
+
+RULES: Final = (
+    on_graph(AIO001, ast.Call, _check_blocking),
+    on_typed(AIO002, ast.With, _check_lock_across_await),
+)

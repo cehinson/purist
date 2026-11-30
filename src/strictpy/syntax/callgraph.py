@@ -352,6 +352,20 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
         changes_self=changes_self,
         returns=ownership.returns,
         result_changes=tuple(results),
+        cleans_up=isinstance(func, ast.AsyncFunctionDef) and _cleans_up_after_yield(func),
+    )
+
+
+def _cleans_up_after_yield(func: Function) -> bool:
+    """A `yield` inside `with`, `async with`, or the body of a `try` with a `finally`."""
+    own = tuple(_own_nodes(func))
+    return any(
+        isinstance(inner, ast.Yield)
+        for node in own
+        if isinstance(node, ast.With | ast.AsyncWith)
+        or (isinstance(node, ast.Try | ast.TryStar) and node.finalbody)
+        for stmt in node.body
+        for inner in ast.walk(stmt)
     )
 
 

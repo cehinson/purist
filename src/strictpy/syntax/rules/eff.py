@@ -508,7 +508,220 @@ def _check_set_order(
     return (ctx.diagnostic(EFF009, node, what),)
 
 
+EFF010: Final = RuleMeta(
+    id="EFF010",
+    title="Properties and dunder methods don't wait on I/O",
+    in_tests=False,
+    zones=ALL_ZONES,
+    level=Level.GRAPH,
+    why="reading an attribute, printing an object or comparing two looks free, so it ends "
+    "up in loops, logs and `if` tests: a file read, query or subprocess hidden there runs "
+    "once per item (N+1 queries).",
+    fix="make it a method named for what it does (`load_owner()`), or load the value up "
+    "front and pass it in.",
+)
+IMPLICIT_DUNDERS: Final = frozenset(
+    {
+        "__bool__",
+        "__contains__",
+        "__eq__",
+        "__format__",
+        "__ge__",
+        "__gt__",
+        "__hash__",
+        "__le__",
+        "__len__",
+        "__lt__",
+        "__ne__",
+        "__repr__",
+        "__str__",
+    }
+)
+"""Methods Python calls for you: in `print`, `==`, `in`, `if obj:`, `len()`, dict keys."""
+
+
+def _check_hidden_io(
+    node: Function, ctx: FileContext, view: SemanticView, purity: PurityTable
+) -> Diagnostics:
+    is_property = _is_property(node, ctx)
+    if not ctx.is_method(node) or not (is_property or node.name in IMPLICIT_DUNDERS):
+        return ()
+    fullname = function_fullname(node, ctx)
+    path = None if fullname is None else purity.blocking.get(fullname)
+    if path is None:
+        return ()  # reading the clock or the environment is cheap: only waiting counts
+    shown = f"property `{node.name}`" if is_property else f"`{node.name}`"
+    return (ctx.diagnostic(EFF010, node, f"{shown} waits on I/O: {path.shown()}"),)
+
+
+def _is_property(node: Function, ctx: FileContext) -> bool:
+    """`@property`, or its `@name.setter` or `@name.deleter`."""
+    return any(
+        ctx.qualified_name(d) == "builtins.property"
+        or (isinstance(d, ast.Attribute) and d.attr in {"setter", "deleter"})
+        for d in node.decorator_list
+    )
+
+
+EFF011: Final = RuleMeta(
+    id="EFF011",
+    title="No resizing a collection while looping over it",
+    zones=ALL_ZONES,
+    level=Level.TYPED,
+    why="a list changed under its loop skips or repeats items without an error; a dict or "
+    "set raises `RuntimeError` on the next step.",
+    fix="loop over a copy (`for x in list(xs):`), or build the result "
+    "(`xs = [x for x in xs if keep(x)]`).",
+)
+RESIZING_METHODS: Final = frozenset(
+    {
+        "add",
+        "append",
+        "appendleft",
+        "clear",
+        "difference_update",
+        "discard",
+        "extend",
+        "extendleft",
+        "insert",
+        "intersection_update",
+        "pop",
+        "popitem",
+        "popleft",
+        "remove",
+        "setdefault",
+        "symmetric_difference_update",
+        "update",
+    }
+)
+VIEW_METHODS: Final = frozenset({"items", "keys", "values"})
+LIST_APPENDS: Final = frozenset({"append", "extend"})
+
+
+def _check_resized_while_looping(
+    node: ast.For | ast.AsyncFor, ctx: FileContext, view: SemanticView
+) -> Diagnostics:
+    looped = _looped_collection(node.iter)
+    t = None if looped is None else view.type_of(looped)
+    if looped is None or t is None or not view.judge.is_mutable_container(t):
+        return ()
+    shown = ast.unparse(looped)
+    # A list loop goes by index, so items appended at the end are reached in turn: a
+    # worklist. Dicts, sets and deques raise on any change of size.
+    appends = isinstance(t, NamedT) and t.fullname == "builtins.list"
+    return tuple(
+        ctx.diagnostic(EFF011, change, f"{what} while the loop goes over `{shown}`")
+        for change, what in _resizes(node, shown, ctx)
+        if not (appends and isinstance(change, ast.Call) and _appends(change))
+    )
+
+
+def _appends(call: ast.Call) -> bool:
+    return isinstance(call.func, ast.Attribute) and call.func.attr in LIST_APPENDS
+
+
+def _looped_collection(it: ast.expr) -> ast.expr | None:
+    """`xs` in `for x in xs:` and `for k, v in d.items():`; None for anything else, such
+    as a copy (`list(xs)`, `xs[:]`)."""
+    match it:
+        case ast.Name() | ast.Attribute():
+            return it
+        case ast.Call(func=ast.Attribute(value=value, attr=attr), args=[], keywords=[]) if (
+            attr in VIEW_METHODS and isinstance(value, ast.Name | ast.Attribute)
+        ):
+            return value
+        case _:
+            return None
+
+
+def _resizes(
+    loop: ast.For | ast.AsyncFor, shown: str, ctx: FileContext
+) -> tuple[tuple[ast.AST, str], ...]:
+    """Changes to the size of `shown` in the loop's body that the loop keeps going after."""
+    found: list[tuple[ast.AST, str]] = []
+    for stmt in loop.body:
+        for node in ast.walk(stmt):
+            match node:
+                case ast.Call(func=ast.Attribute(value=receiver, attr=method)) if (
+                    method in RESIZING_METHODS and ast.unparse(receiver) == shown
+                ):
+                    what = f"`{shown}.{method}()` resizes `{shown}`"
+                case ast.Delete(targets=targets) if any(
+                    isinstance(t, ast.Subscript) and ast.unparse(t.value) == shown for t in targets
+                ):
+                    what = f"`del {shown}[...]` resizes `{shown}`"
+                case _:
+                    continue
+            if not _stops_after(node, loop, ctx):
+                found.append((node, what))
+    return tuple(found)
+
+
+def _stops_after(node: ast.AST, loop: ast.For | ast.AsyncFor, ctx: FileContext) -> bool:
+    """The change is followed by `break`, `return` or `raise` in its block: the loop
+    doesn't take another step (`xs.remove(x); break`)."""
+    current: ast.AST = node
+    ancestors = ctx.ancestors(node)
+    for ancestor in ancestors[: ancestors.index(loop) + 1]:
+        body = next(
+            (
+                block
+                for field in ("body", "orelse", "finalbody")
+                if isinstance(block := getattr(ancestor, field, None), list) and current in block
+            ),
+            None,
+        )
+        if body is not None and any(
+            isinstance(stmt, ast.Break | ast.Return | ast.Raise)
+            for stmt in body[body.index(current) :]
+        ):
+            return True
+        current = ancestor
+    return False
+
+
+EFF012: Final = RuleMeta(
+    id="EFF012",
+    title="Methods don't hand out private mutable state",
+    in_tests=False,
+    opt_in=True,
+    zones=ALL_ZONES,
+    level=Level.TYPED,
+    why="returning `self._items` lets every caller change the object's state behind its "
+    "back, and the class can no longer keep its own rules.",
+    fix="return a copy or a read-only view: `tuple(self._items)`, "
+    "`MappingProxyType(self._items)`, `frozenset(self._ids)`.",
+)
+
+
+def _check_private_state(node: ast.Return, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    function = ctx.enclosing_function(node)
+    if function is None or not ctx.on_instance(function) or function.name.startswith("_"):
+        return ()
+    positional = (*function.args.posonlyargs, *function.args.args)
+    match node.value:
+        case ast.Attribute(value=ast.Name(id=owner), attr=attr) if (
+            positional
+            and owner == positional[0].arg
+            and attr.startswith("_")
+            and not attr.startswith("__")
+        ):
+            pass
+        case _:
+            return ()
+    t = view.type_of(node.value)
+    if t is None or not view.judge.is_mutable_container(t):
+        return ()
+    what = f"`{function.name}` hands out `{ast.unparse(node.value)}`, which callers can change"
+    return (ctx.diagnostic(EFF012, node, what),)
+
+
 RULES: Final = (
+    on_graph(EFF010, ast.FunctionDef, _check_hidden_io),
+    on_graph(EFF010, ast.AsyncFunctionDef, _check_hidden_io),
+    on_typed(EFF011, ast.For, _check_resized_while_looping),
+    on_typed(EFF011, ast.AsyncFor, _check_resized_while_looping),
+    on_typed(EFF012, ast.Return, _check_private_state),
     on_typed(EFF009, ast.ListComp, _check_set_order),
     on_typed(EFF009, ast.Call, _check_set_order),
     on_graph(EFF002, ast.Call, _check_impure_calls),

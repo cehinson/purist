@@ -291,6 +291,56 @@ names = ", ".join(tags)            # ❌ a different order on each run
 names = ", ".join(sorted(tags))    # ✅
 ```
 
+### EFF010 — Properties and dunder methods don't wait on I/O
+**Zones:** all, not in tests · **Level:** G
+
+Reading an attribute, printing an object, or comparing two looks free. So properties and
+the methods Python calls for you (`__repr__`, `__str__`, `__eq__`, `__hash__`,
+`__bool__`, `__len__`, `__contains__`, ...) end up in loops, logs and `if` tests, and a
+query hidden there runs once per item. This reports properties, their setters, and those
+methods when they wait on files, the network, a database or a process, directly or
+through what they call. Cheap reads, like the clock or an environment variable, are fine.
+
+```python
+@property
+def owner(self) -> User:                        # ❌ a query for each order in a loop
+    return self.session.get(User, self.owner_id)
+
+def load_owner(self) -> User: ...               # ✅ the name says what it costs
+```
+
+### EFF011 — No resizing a collection while looping over it
+**Zones:** all · **Level:** T
+
+A list that loses or gains items before the current one skips or repeats items without
+an error. A dict, set or deque raises `RuntimeError` on the next step. This reports
+`remove`, `pop`, `insert`, `clear` and `del xs[i]` on the list being looped over, and any
+change of size (`add`, `discard`, `update`, `pop`, ...) to the dict, set or deque,
+including through `.items()`, `.keys()` and `.values()`. Appending to a list is fine: the
+loop reaches the new items in turn, which is how a worklist runs. So are changing a value
+in place, a loop over a copy, and a change followed by `break` or `return`.
+
+```python
+for user in users:
+    if user.inactive:
+        users.remove(user)                       # ❌ skips the next user
+users = [u for u in users if not u.inactive]     # ✅
+```
+
+### EFF012 — Methods don't hand out private mutable state
+**Zones:** all, not in tests · **Level:** T · off by default
+
+A public method or property that returns `self._items` lets every caller change the
+object's state, and the class can't keep its own rules. Return a copy or a read-only
+view.
+
+```python
+def items(self) -> list[Item]:
+    return self._items                           # ❌ callers can append to the cart
+def items(self) -> tuple[Item, ...]:
+    return tuple(self._items)                    # ✅
+```
+
 ---
 
 ## IMM: immutability
@@ -865,6 +915,52 @@ async with asyncio.TaskGroup() as tg:       # ✅ waits for both, cancels on fai
 page = task.result()
 ```
 
+### RES005 — Threads and processes are joined
+**Zones:** all, not in tests · **Level:** T
+
+A thread or process that nothing joins outlives the code that started it: its errors go
+unseen, and Python waits for it at exit. This reports a `threading.Thread` or
+`multiprocessing.Process` (or a subclass) that is started and dropped, or kept in a local
+that is never joined. One that is returned, stored, or passed on belongs to whoever takes
+it. A daemon (`daemon=True`) is not waited for on purpose and is not reported.
+
+```python
+Thread(target=poll).start()                # ❌ errors unseen, exit waits for it
+with ThreadPoolExecutor() as pool:         # ✅ waits for the work, raises its errors
+    pool.submit(poll)
+```
+
+### RES006 — Async generators that clean up are closed
+**Zones:** all, not in tests · **Level:** G
+
+Leaving an `async for` early (`break`, `return`, `raise`) leaves the async generator
+paused at its `yield`. Its `finally` blocks and `async with` exits run later, when it is
+garbage collected, maybe in another task, or never. This reports early exits from a loop
+straight over one of the project's async generators that has a `yield` inside `with`,
+`async with` or `try`/`finally`.
+
+```python
+async for row in stream_rows(conn):        # ❌ `return` leaves the connection busy
+    return row
+
+async with contextlib.aclosing(stream_rows(conn)) as rows:   # ✅ closed on the way out
+    async for row in rows:
+        return row
+```
+
+### RES007 — No `__del__` without a context manager
+**Zones:** all, not in tests · **Level:** S
+
+`__del__` runs when the garbage collector gets to the object: late, on any thread, maybe
+not at all at exit, and an exception in it is only printed. Release in `__exit__`, or
+register the cleanup with `weakref.finalize(self, ...)`. A `__del__` in a class that also
+has `__exit__` or `close()` is a backstop for callers who forget, and is fine.
+
+```python
+def __del__(self) -> None:                 # ❌
+    self.conn.close()
+```
+
 ---
 
 ## USE: results are used
@@ -898,6 +994,24 @@ match withdraw(account, amount):      # ✅
     case Insufficient(short=s): ...
 ```
 
+### USE003 — One-pass iterators are used once
+**Zones:** all · **Level:** T
+
+A generator, `map`, `filter`, `zip` or other iterator is used up by the first pass over
+it. A second pass sees nothing, with no error. This reports a local iterator read again
+after an earlier read in the same block or statement, or read inside a loop that runs
+more than once. Reading it means a `for` loop, a comprehension, `*it`, `yield from`, or
+`list`, `tuple`, `set`, `sorted`, `sum`, `min`, `max`, `any`, `all` or `str.join`.
+`next(it)` reads only one item and doesn't count. An explicit `it = iter(xs)` is a cursor
+made to be advanced from several places, and files can be rewound: neither is checked.
+
+```python
+rows = map(parse, lines)
+count = len(list(rows))
+for row in rows: ...                 # ❌ empty: list() used it up
+rows = [parse(line) for line in lines]   # ✅ a list can be read twice
+```
+
 ---
 
 ## AIO: async
@@ -914,6 +1028,21 @@ any number of the project's plain functions. The message shows the chain. Work h
 async def handler(request: Request) -> Response:
     config = load_config()                          # ❌ load_config → open()
     config = await asyncio.to_thread(load_config)   # ✅
+```
+
+### AIO002 — No threading lock held across `await`
+**Zones:** shell, root · **Level:** T
+
+While one task waits with a `threading` lock held, any other task that asks for the same
+lock blocks the whole event loop, which then never gets back to the task holding it: a
+deadlock. This reports `with` on a `threading` or `multiprocessing` lock, semaphore or
+condition whose block awaits.
+
+```python
+with self._lock:                 # ❌ threading.Lock
+    data = await fetch()
+async with self._lock:           # ✅ asyncio.Lock
+    data = await fetch()
 ```
 
 ---
