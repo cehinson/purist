@@ -56,6 +56,16 @@ class Err005Test(RuleTestCase):
             source.replace("# E: ERR005, ERR005", "").replace("# E: ERR005", "")
         )
 
+    def test_err005_on_lines_with_non_ascii_characters(self) -> None:
+        source = """
+            from collections.abc import Mapping
+
+            def price(table: Mapping[str, int], text: str) -> str:
+                total = table["café"] + int("→" + text)  # E: ERR005, ERR005
+                return f"Total → {table['日本語']} €"  # E: ERR005
+            """
+        self.assert_typed_marks(source, config=ENABLED)
+
     def test_err005_messages_name_the_exception(self) -> None:
         from tests.support import run_typed  # noqa: PLC0415
 

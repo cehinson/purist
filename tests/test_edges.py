@@ -169,7 +169,7 @@ class TypedEdgesTest(RuleTestCase):
                 make().items = []  # E: EFF005
 
             def unicode_line(xs: list[int]) -> None:
-                xs.append(1)  # →: mypy gives no types on this line, so nothing is claimed
+                xs.append(1)  # →: types work on lines with non-ASCII characters  # E: EFF004
             """,
         )
 
