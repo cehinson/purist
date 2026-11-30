@@ -262,15 +262,15 @@ def test_check_unresolved_imports_warned_by_why(
     )
     _, _, err = run_cli(root, monkeypatch, capsys, "check")
     assert (
-        "mypy can't see some imported packages (not installed: no_such_package_xyz; "
-        "installed without type information: sortedcontainers)" in err
+        "mypy can't find 1 imported package: no_such_package_xyz. 1 package installed "
+        "without type information: sortedcontainers (add their stubs, `types-...`)." in err
     )
     for command in ("baseline", "check"):
         (root / "src" / "app" / "store.py").write_text("import json\n", encoding="utf-8")
         _, _, err = run_cli(root, monkeypatch, capsys, command)
-        assert "can't see" not in err
+        assert "can't find" not in err
     _, _, err = run_cli(root, monkeypatch, capsys, "check", "--fast")
-    assert "can't see" not in err
+    assert "can't find" not in err
 
 
 def test_check_unresolved_project_packages_not_warned(
@@ -280,10 +280,16 @@ def test_check_unresolved_project_packages_not_warned(
     root = make_project(tmp_path, 'core = ["app", "ghost.domain"]\n')
     (root / "src" / "app" / "uses.py").write_text("import ghost.domain\n", encoding="utf-8")
     _, _, err = run_cli(root, monkeypatch, capsys, "check")
-    assert "can't see" not in err
+    assert "can't find" not in err
 
 
-def test_unresolved_warning_names_only_the_reasons_present() -> None:
-    assert "not installed: a, b)" in cli.unresolved_warning(("a", "b"), ())
-    only_untyped = cli.unresolved_warning((), ("c",))
-    assert "(installed without type information: c)" in only_untyped
+def test_check_test_fixtures_on_the_path_are_not_missing_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Tests put `tests/apps` on sys.path and import `site_app`: it is the project's own.
+    root = make_project(tmp_path)
+    (root / "tests" / "apps").mkdir(parents=True)
+    (root / "tests" / "apps" / "site_app.py").write_text("X = 1\n", encoding="utf-8")
+    (root / "tests" / "test_apps.py").write_text("import site_app\n", encoding="utf-8")
+    _, _, err = run_cli(root, monkeypatch, capsys, "check")
+    assert "site_app" not in err

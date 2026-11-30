@@ -39,8 +39,8 @@ from strictpy.output.formats import (
     render_rule_list,
     render_sarif,
     render_text,
-    summary,
 )
+from strictpy.output.notes import coverage_note, summary
 from strictpy.semantic.allowlist import Allowlist
 from strictpy.semantic.backend import TypeBackend
 from strictpy.semantic.facts import TypeFacts
@@ -104,12 +104,11 @@ def _run(args: argparse.Namespace) -> int:
             return EXIT_CLEAN
         case "baseline":
             facts = _type_facts(files, root, config, fast=args.fast)
-            _warn_unresolved(facts, sources, config)
+            _note_coverage(facts, sources, config)
             config = _with_inferred_io(root, config, sources, fast=facts is None)
             return _baseline(root, config, sources, facts, dry_run=args.dry_run)
         case _:
             facts = _type_facts(files, root, config, fast=args.fast)
-            _warn_unresolved(facts, sources, config)
             config = _with_inferred_io(root, config, sources, fast=facts is None)
             return _check(
                 root, config, sources=sources, read_errors=read_errors, facts=facts, args=args
@@ -125,9 +124,9 @@ def _suggest(
     if facts is None:
         sys.stderr.write("strictpy: --suggest needs mypy, to tell which functions are pure\n")
         return EXIT_ERROR
-    _warn_unresolved(facts, sources, config)
     config = _with_inferred_io(root, config, sources, fast=False)
     analysis = analyze_sources(sources, config, facts, _allowlist(config, facts))
+    _note_coverage(facts, sources, config, analysis.untyped_calls())
     sys.stdout.write(render_suggestion(suggest_core(analysis), config.core))
     return EXIT_CLEAN
 
@@ -174,49 +173,27 @@ def _with_inferred_io(
     )
 
 
-def _warn_unresolved(facts: TypeFacts | None, sources: tuple[Source, ...], config: Config) -> None:
-    """Say which imported packages mypy could not see: rules that need types are blind to
-    them, so their absence must not look like a clean result."""
+def _note_coverage(
+    facts: TypeFacts | None,
+    sources: tuple[Source, ...],
+    config: Config,
+    calls: UntypedCalls | None = None,
+) -> None:
+    """Say what the type tier couldn't see, so a quiet result isn't taken for a checked
+    one: the share of calls it has types for, and the imported packages mypy can't find,
+    split by why. Names that are the project's own modules (test fixtures put on the path
+    by the tests) are no package anyone can install."""
     if facts is None:
         return
-    project = config.first_party | frozenset(s.module.split(".", maxsplit=1)[0] for s in sources)
-    unresolved = sorted(facts.unresolved - project)
-    if not unresolved:
-        return
+    own = config.first_party | frozenset(part for s in sources for part in s.module.split("."))
+    unresolved = sorted(facts.unresolved - own)
     installed = tuple(name for name in unresolved if importlib.util.find_spec(name) is not None)
-    absent = tuple(name for name in unresolved if name not in installed)
-    sys.stderr.write(unresolved_warning(absent, installed))
-
-
-def unresolved_warning(absent: Sequence[str], untyped: Sequence[str]) -> str:
-    """The warning for packages mypy could not see, split by why."""
-    parts = (
-        *((f"not installed: {', '.join(absent)}",) if absent else ()),
-        *((f"installed without type information: {', '.join(untyped)}",) if untyped else ()),
-    )
-    return (
-        f"strictpy: mypy can't see some imported packages ({'; '.join(parts)}). Rules that "
-        "need types say nothing about code that uses them. Install them where strictpy "
-        "runs, or add their stubs (`types-...`).\n"
-    )
-
-
-UNTYPED_SHOWN: Final = 0.05
-"""Below this share of untyped calls, the warning would be noise: a few calls on lines the
-backend skips, or values typed `Any` on purpose."""
-UNTYPED_MODULES_SHOWN: Final = 3
-
-
-def _warn_untyped(calls: UntypedCalls) -> None:
-    """Say how much of the code the type tier couldn't follow, so a clean result isn't
-    mistaken for a checked one."""
-    if calls.share < UNTYPED_SHOWN:
-        return
-    worst = ", ".join(f"{m} ({n})" for m, n in calls.by_module[:UNTYPED_MODULES_SHOWN])
     sys.stderr.write(
-        f"strictpy: no types for {calls.untyped} of {calls.total} calls "
-        f"({calls.share:.0%}), most in {worst}. Rules that need types skip them. Install the "
-        "project's dependencies where strictpy runs, and type-check with `strict = true`.\n"
+        coverage_note(
+            untyped_share=None if calls is None else calls.share,
+            missing=tuple(name for name in unresolved if name not in installed),
+            without_types=installed,
+        )
     )
 
 
@@ -245,8 +222,7 @@ def _check(  # noqa: PLR0913
     args: argparse.Namespace,
 ) -> int:
     analysis = analyze_sources(sources, config, facts, _allowlist(config, facts))
-    if facts is not None:
-        _warn_untyped(analysis.untyped_calls())
+    _note_coverage(facts, sources, config, analysis.untyped_calls())
     diagnostics = (*read_errors, *check_analysis(analysis, config, facts))
     baseline = (
         None
@@ -280,18 +256,18 @@ def _check(  # noqa: PLR0913
             return _show_fixes(fixes)
         if fixes:
             return _write_fixes(root, fixes, args)
-    fixable = sum(d.autofix is not None for d in shown)
+    told = summary(shown, RULES_BY_ID, baselined=hidden, has_baseline=config.baseline is not None)
     output_format = Format(args.format)
     match output_format:
         case Format.TEXT:
-            sys.stdout.write(render_text(shown) + summary(len(shown), hidden, fixable))
+            sys.stdout.write(render_text(shown) + told)
         case Format.JSON:
             sys.stdout.write(render_json(shown))
         case Format.SARIF:
             sys.stdout.write(render_sarif(shown, RULES_BY_ID, _version()))
         case Format.HOOK:
             if shown:
-                sys.stderr.write(render_text(shown) + summary(len(shown), hidden, fixable))
+                sys.stderr.write(render_text(shown) + told)
                 return EXIT_ERROR
             return EXIT_CLEAN
     return EXIT_VIOLATIONS if shown else EXIT_CLEAN

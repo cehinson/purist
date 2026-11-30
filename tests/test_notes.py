@@ -1,0 +1,88 @@
+"""What a run says besides its findings: the summary and the coverage note."""
+
+import unittest
+from typing import Final
+
+from strictpy.catalog import RULES_BY_ID
+from strictpy.model.diagnostics import Autofix, Diagnostic, Edit, Span
+from strictpy.output.notes import coverage_note, summary
+
+FIX: Final = Autofix((Edit(Span("a.py", 1, 0, 1, 0), "x"),), frozenset())
+
+
+def _found(rule: str, path: str, *, fixable: bool = False) -> Diagnostic:
+    span = Span(path, 1, 0, 1, 1)
+    return Diagnostic(rule, span, "what", "why", "fix", autofix=FIX if fixable else None)
+
+
+class SummaryTest(unittest.TestCase):
+    def test_clean(self) -> None:
+        self.assertEqual(summary((), RULES_BY_ID), "All checks passed.\n")
+        self.assertEqual(
+            summary((), RULES_BY_ID, baselined=3), "All checks passed. (3 more in the baseline)\n"
+        )
+
+    def test_few_findings_one_line(self) -> None:
+        one = (_found("EFF001", "a.py", fixable=True),)
+        self.assertEqual(
+            summary(one, RULES_BY_ID), "Found 1 problem. 1 fixable with `strictpy check --fix`.\n"
+        )
+        two = (_found("EFF001", "a.py"), _found("EFF001", "b.py"))
+        self.assertEqual(summary(two, RULES_BY_ID), "Found 2 problems in 2 files.\n")
+
+    def test_table_by_rule_with_clusters(self) -> None:
+        found = (
+            *(_found("MOD002", f"src/m{i}.py", fixable=True) for i in range(30)),
+            *(_found("MOD003", f"tests/data/s{i}/x.py") for i in range(24)),
+            *(_found("MOD003", "src/a.py") for _ in range(6)),
+            _found("EFF001", "src/a.py", fixable=True),
+            _found("EFF001", "src/b.py"),
+            _found("XYZ999", "src/a.py"),
+        )
+        text = summary(found, RULES_BY_ID, has_baseline=False)
+        lines = text.splitlines()
+        self.assertEqual(
+            lines[0], "Found 63 problems in 56 files. 31 fixable with `strictpy check --fix`."
+        )
+        self.assertEqual(lines[1], "")
+        self.assertRegex(
+            lines[2], r"^  MOD002      30  Module-level constants are Final +all fixable$"
+        )
+        self.assertRegex(lines[3], r"^  MOD003      30  .+  24 in tests/data/$")
+        self.assertRegex(lines[4], r"^  EFF001       2  .+  1 fixable$")
+        self.assertEqual(lines[5], "  XYZ999       1")
+        self.assertIn("set `baseline` in [tool.strictpy] and run `strictpy baseline`", text)
+        self.assertNotIn("strictpy baseline", summary(found, RULES_BY_ID))
+
+
+class CoverageNoteTest(unittest.TestCase):
+    def test_nothing_worth_saying(self) -> None:
+        self.assertEqual(coverage_note(untyped_share=0.04, missing=(), without_types=()), "")
+        self.assertEqual(coverage_note(untyped_share=None, missing=(), without_types=()), "")
+
+    def test_share_and_packages(self) -> None:
+        names = tuple(f"p{i}" for i in range(10))
+        note = coverage_note(untyped_share=0.25, missing=names, without_types=("lib",))
+        self.assertEqual(
+            note,
+            "strictpy: types for 75% of calls. mypy can't find 10 imported packages: p0, p1, "
+            "p2, p3, p4, p5, p6, p7, …. 1 package installed without type information: lib "
+            "(add their stubs, `types-...`). Install the project's dependencies where "
+            "strictpy runs to check the rest.\n",
+        )
+
+    def test_low_share_still_names_packages(self) -> None:
+        note = coverage_note(untyped_share=0.01, missing=("a",), without_types=())
+        self.assertNotIn("% of calls", note)
+        self.assertIn("mypy can't find 1 imported package: a.", note)
+        stubs = coverage_note(untyped_share=None, missing=(), without_types=("b", "c"))
+        self.assertEqual(
+            stubs,
+            "strictpy: 2 packages installed without type information: b, c (add their stubs, "
+            "`types-...`). Install the project's dependencies where strictpy runs to check "
+            "the rest.\n",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -97,13 +97,8 @@ def test_render_suggestion_with_only_ready_or_only_close_modules() -> None:
     )
 
 
-def test_untyped_calls_warning_only_when_many(capsys: pytest.CaptureFixture[str]) -> None:
-    cli._warn_untyped(UntypedCalls(100, 4, (("a", 4),)))
-    assert capsys.readouterr().err == ""
-    cli._warn_untyped(UntypedCalls(100, 10, (("a", 6), ("b", 3), ("c", 1), ("d", 1))))
-    err = capsys.readouterr().err
-    assert err.startswith("strictpy: no types for 10 of 100 calls (10%), most in a (6), b (3), ")
-    assert "c (1). Rules that need types skip them." in err
+def test_untyped_share_counts() -> None:
+    assert UntypedCalls(100, 10, (("a", 10),)).share == 0.1
     assert UntypedCalls(0, 0, ()).share == 0.0
 
 
@@ -124,7 +119,11 @@ def test_untyped_calls_counted_per_module(
     )
     monkeypatch.chdir(tmp_path)
     cli.main(["check", "app"])
-    assert "no types for 2 of 3 calls (67%), most in app.uses (2)" in capsys.readouterr().err
+    assert capsys.readouterr().err == (
+        "strictpy: types for 33% of calls. mypy can't find 1 imported package: "
+        "not_installed_q. Install the project's dependencies where strictpy runs to check "
+        "the rest.\n"
+    )
 
 
 def test_suggest_needs_the_type_tier(
