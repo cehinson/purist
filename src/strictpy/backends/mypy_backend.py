@@ -67,6 +67,7 @@ from mypy.types import (
     get_proper_type,
 )
 
+from strictpy.backends.columns import mypy_spans, source_lines
 from strictpy.io.files import relative_display
 from strictpy.model.diagnostics import Diagnostic, Span
 from strictpy.semantic.facts import (
@@ -140,7 +141,7 @@ class MypyBackend:
         inexhaustive = _inexhaustive_matches(errors, sources, root)
         modules = {
             name: dataclasses.replace(
-                lowering.module(tree, result.types, texts[name].splitlines()),
+                lowering.module(tree, result.types, texts[name]),
                 inexhaustive_matches=inexhaustive.get(name, frozenset()),
             )
             for name, tree in result.files.items()
@@ -284,18 +285,26 @@ class _Lowering:
         self._pending: set[str] = set()
         self._aliases: set[str] = set()
 
-    def module(
-        self, tree: MypyFile, types: Mapping[Expression, Type], lines: list[str]
-    ) -> ModuleTypes:
+    def module(self, tree: MypyFile, types: Mapping[Expression, Type], text: str) -> ModuleTypes:
         expressions: dict[SpanKey, TypeRef] = {}
         definitions: dict[SpanKey, str] = {}
-        for expr in get_subexpressions(tree):
+        lines = source_lines(text)
+        spanned = tuple(
+            ((expr.line, expr.column, expr.end_line, expr.end_column), expr)
+            for expr in get_subexpressions(tree)
+            if expr.end_line is not None and expr.end_column is not None
+        )
+        translated = mypy_spans(text, ((key, type(expr).__name__) for key, expr in spanned))
+        for mypy_key, expr in spanned:
             found = types.get(expr)
-            if found is None or expr.end_line is None or expr.end_column is None:
+            if found is None:
                 continue
-            if not (_is_ascii(lines, expr.line) and _is_ascii(lines, expr.end_line)):
-                continue  # see _is_ascii
-            key = (expr.line, expr.column, expr.end_line, expr.end_column)
+            if _is_ascii(lines, mypy_key[0]) and _is_ascii(lines, mypy_key[2]):
+                key = mypy_key
+            elif (ast_key := translated.get(mypy_key)) is not None:
+                key = ast_key
+            else:
+                continue  # an expression that doesn't line up with one `ast` has
             expressions.setdefault(key, self.type(found))
             target = _definition(found)
             if target is not None:
@@ -480,14 +489,9 @@ class _Lowering:
         return Signature(params=params, returns=self.type(callable_type.ret_type))
 
 
-def _is_ascii(lines: list[str], line: int) -> bool:
-    """Whether a line is plain ASCII.
-
-    On lines with non-ASCII characters, mypy's columns match neither `ast`'s byte offsets
-    nor character offsets, so a span key could point at the wrong expression. Types on
-    those lines are dropped: rules see no type there, which hides problems but never
-    invents them.
-    """
+def _is_ascii(lines: tuple[str, ...], line: int) -> bool:
+    """Whether a line is plain ASCII, where mypy's columns are `ast`'s. On other lines they
+    are neither bytes nor characters, and `mypy_spans` translates them."""
     return 0 < line <= len(lines) and lines[line - 1].isascii()
 
 

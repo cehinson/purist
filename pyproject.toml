@@ -46,6 +46,7 @@ build-backend = "uv_build"
 
 [tool.strictpy]
 core = [
+    "strictpy.backends.columns",
     "strictpy.backends.support",
     "strictpy.catalog",
     "strictpy.check",

@@ -256,20 +256,39 @@ class MypyBackendTest(unittest.TestCase):
             },
         )
 
-    def test_analyze_non_ascii_lines_get_no_types(self) -> None:
+    def test_analyze_non_ascii_lines_get_types_on_ast_spans(self) -> None:
         source = (
-            "def f(xs: tuple[str, ...]) -> str:\n"
-            '    head = "→" + xs[0].upper()\n'
-            "    return head.lower()\n"
+            "def total(xs: list[int]) -> int:\n"
+            "    return sum(xs)\n"
+            "def label(xs: list[int]) -> str:\n"
+            '    a = f"Total → {total(xs)} €"\n'
+            '    b = "café" + str(total(xs))  # naïve\n'
+            '    c = total(xs) + len("日本語") + total(xs)\n'
+            '    d = "😀" + str(total([1, 2])) + "→"\n'
+            "    return a + b + str(c) + d\n"
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "uni.py").write_text(source, encoding="utf-8")
             facts = MypyBackend().analyze((root / "uni.py",), root)
         module = facts.modules["uni"]
-        lines = {key[0] for key in module.expressions}
-        self.assertNotIn(2, lines)  # mypy's columns are unreliable on this line
-        self.assertIn("builtins.str.lower", module.definitions.values())
+        calls = [
+            node
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Call) and node.lineno > 3
+        ]
+        self.assertEqual(len(calls), 9)
+        for call in calls:
+            assert call.end_lineno is not None and call.end_col_offset is not None
+            key = (call.lineno, call.col_offset, call.end_lineno, call.end_col_offset)
+            name = ast.unparse(call.func)
+            expected = "builtins.str" if name == "str" else "builtins.int"
+            self.assertEqual(module.expressions.get(key), NamedT(expected), ast.unparse(call))
+            func = call.func
+            assert func.end_lineno is not None and func.end_col_offset is not None
+            if name == "total":
+                callee = (func.lineno, func.col_offset, func.end_lineno, func.end_col_offset)
+                self.assertEqual(module.definitions.get(callee), "uni.total")
 
     def test_analyze_recursive_alias_terminates(self) -> None:
         source = (
