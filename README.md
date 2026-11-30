@@ -170,7 +170,6 @@ pre-commit installs hooks in a separate environment where mypy can't see your pa
 make install   # set up .venv
 make check     # lint, tests with full coverage, and strictpy on itself
 make versions  # tests on every supported Python
-make corpus    # compare findings on 25 open-source projects with main
 make release   # build the package and test it in a fresh environment
 ```
 
