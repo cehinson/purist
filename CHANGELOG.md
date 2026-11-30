@@ -35,6 +35,15 @@ before 1.0, a minor version may add rules or change what a rule reports.
   no longer blocks purity; reading `sys.getfilesystemencoding()` and similar is pure.
 - Messages show literal values (`Literal['a', 'b', and 3 more]`), and the fix for a
   sqlite3 connection closed in `finally` is `contextlib.closing`.
+- Decorators count as part of a call. Calling a decorated function runs the decorator's
+  wrapper, so a pure body under `@retry` that sleeps or logs to a file is no longer
+  called pure (USE001, PAR001, `zones --suggest`), and EFF002 reports an impure decorator
+  on a core function. Decorators that cache, make methods or properties, or only inform
+  the type checker change nothing. Calls to `functools.cache` functions are now judged
+  by the function itself; they were unknown before.
+- New rule RES004: tasks are owned by a `TaskGroup`. A task started with
+  `asyncio.create_task` and dropped, or held only by the function that started it, keeps
+  running when that function fails.
 - RES001 reports a resource opened in a `@contextmanager` or `@asynccontextmanager`
   function and not closed by `with`: what such a function yields is only lent to the
   caller's `with` block.

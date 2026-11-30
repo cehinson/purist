@@ -18,7 +18,7 @@ from typing import Final, final
 from strictpy.check import Analysis, findings_as_core
 from strictpy.config.model import Config, Zone, is_within
 from strictpy.model.diagnostics import Diagnostic
-from strictpy.semantic.purity import Pure, Verdict, reason_chain
+from strictpy.semantic.purity import WRAPPER, Pure, Verdict, reason_chain
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.engine import run_syntax_rules
 from strictpy.syntax.rules import lay
@@ -108,7 +108,8 @@ def _candidate(
     blockers = tuple(
         reason_chain(name, verdicts) for name in names if not isinstance(verdicts.get(name), Pure)
     )
-    return Candidate(module, len(names), blockers)
+    functions = sum(WRAPPER not in name for name in names)  # a wrapper is part of its decorator
+    return Candidate(module, functions, blockers)
 
 
 def _with_core_findings(candidate: Candidate, findings: tuple[Diagnostic, ...]) -> Candidate:

@@ -458,5 +458,85 @@ class Res003Test(RuleTestCase):
         )
 
 
+class Res004Test(RuleTestCase):
+    rules = res.RULES
+
+    def test_res004_tasks_are_owned_by_a_task_group(self) -> None:
+        self.assert_typed_marks(
+            """
+            import asyncio
+            from collections.abc import Coroutine
+            from typing import Any
+
+            Job = Coroutine[Any, Any, int]
+
+            class Worker:
+                def __init__(self) -> None:
+                    self.tasks: set[asyncio.Task[int]] = set()
+
+                def start(self, job: Job) -> None:
+                    task = asyncio.create_task(job)
+                    self.tasks.add(task)
+
+            async def dropped(job: Job) -> None:
+                asyncio.create_task(job)  # E: RES004
+
+            async def ensured(job: Job) -> None:
+                asyncio.ensure_future(job)  # E: RES004
+
+            async def on_loop(job: Job) -> None:
+                asyncio.get_running_loop().create_task(job)  # E: RES004
+
+            async def awaited(job: Job, other: Job) -> int:
+                task = asyncio.create_task(job)  # E: RES004
+                first = await other
+                return first + await task
+
+            async def gathered(job: Job, other: Job) -> list[int]:
+                one = asyncio.create_task(job)  # E: RES004
+                two: asyncio.Task[int] = asyncio.create_task(other)  # E: RES004
+                if one.done():
+                    two.cancel()
+                return await asyncio.gather(one, two)
+
+            async def grouped(job: Job, other: Job) -> int:
+                async with asyncio.TaskGroup() as tg:
+                    one = tg.create_task(job)
+                    tg.create_task(other)
+                return one.result()
+
+            def handed_back(job: Job) -> asyncio.Task[int]:
+                return asyncio.create_task(job)
+
+            def handed_off(job: Job, worker: Worker) -> None:
+                task = asyncio.create_task(job)
+                worker.tasks.add(task)
+
+            async def directly(job: Job) -> int:
+                return await asyncio.create_task(job)
+
+            async def background(job: Job, other: Job) -> int:
+                task = asyncio.create_task(job)
+                try:
+                    return await other
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+            """,
+            zone=Zone.SHELL,
+        )
+
+    def test_res004_tests_not_checked(self) -> None:
+        found = run_typed(
+            "import asyncio\n"
+            "async def test_waits() -> None:\n"
+            "    asyncio.create_task(asyncio.sleep(0))\n",
+            res.RULES,
+            zone=Zone.SHELL,
+            is_test=True,
+        )
+        self.assertEqual(found, ())
+
+
 if __name__ == "__main__":
     unittest.main()
