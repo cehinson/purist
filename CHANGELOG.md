@@ -29,6 +29,10 @@ before 1.0, a minor version may add rules or change what a rule reports.
   a clean result.
 - EFF002 reports repeated calls to the same function once per function, listing the other
   lines.
+- EFF004, EFF002 and purity follow objects through aliases, loops, shallow copies,
+  containers and what calls return (`store.find(key).name = "x"`), for project functions
+  by their code and for library functions by their type signatures.
+- Lines with non-ASCII characters get type information. Before, typed rules skipped them.
 
 ### Commands and settings
 

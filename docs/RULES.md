@@ -122,8 +122,11 @@ pure functions, or in `pure_functions`.
 An effect is I/O, `global`, changing a parameter, or changing something that outlives the
 call: a module-level value, a class attribute, or an imported module's state. Calling a
 method that changes its own object counts when that object is a parameter or shared
-state: `tree.relabel()` changes the caller's tree. strictpy follows names, not aliases, so
-`node = self.head; node.value = 1` goes unseen.
+state: `tree.relabel()` changes the caller's tree.
+
+strictpy follows an object through aliases, loops, shallow copies, containers and what
+calls return (see EFF004), so `node = self.head; node.value = 1` makes the method one that
+changes `self`.
 
 To give one report per problem, EFF002 reports only calls that leave core and kernel. A
 core function's own effects are reported inside it. Repeated calls to the same function
@@ -156,8 +159,7 @@ def bump(counter: int) -> int:
 
 Callers don't expect the data they pass in to change. This covers assigning to an
 attribute or item, deleting one, and calling a method like `append`, `pop`, `update` or
-`sort` on a mutable container. A parameter the function rebinds (`xs = list(xs)`) is a
-local copy. `self` and `**kwargs` are not parameters here.
+`sort` on a mutable container. `self` and `**kwargs` are not parameters here.
 
 ```python
 def normalize(xs: list[float]) -> None:
@@ -166,6 +168,38 @@ def normalize(xs: list[float]) -> None:
 def normalize(xs: Sequence[float]) -> tuple[float, ...]:
     return tuple(sorted(xs))                      # ✅
 ```
+
+The change doesn't have to go through the parameter's name. strictpy follows the object:
+
+- aliases: `same = order; same.paid = True`;
+- loops: `for line in order.lines: line.count = 0`, including `enumerate`, `zip` and
+  `.items()`;
+- shallow copies: `list(xs)`, `xs[:]`, `xs.copy()` and `copy.copy(x)` make a new outer
+  object, but the objects inside are still the caller's. `copy.deepcopy` shares nothing;
+- containers: `[order]` is a new list holding the caller's order;
+- what calls return: `store.find(key).name = "x"` changes the caller's store when `find`
+  returns part of it. For project functions strictpy reads their code; for library
+  functions, their type signatures (`heapq.heappop`, `dict.get`, `next`, `min`).
+
+```python
+def mark_paid(orders: list[Order]) -> None:
+    for order in orders:
+        order.paid = True                         # ❌ the caller's orders
+
+def own_copy(order: Order) -> Order:
+    lines = list(order.lines)
+    lines.append(Line("fee"))                     # ✅ a new list
+    return dataclasses.replace(order, lines=tuple(lines))
+```
+
+When a name may hold objects from different owners (`x = a if flag else Item()`), or
+strictpy can't tell where a value came from, the value counts as the function's own. That
+can hide a change, never invent one. What is still not followed:
+
+- one value holding parts from different owners, like `[self.a, param.b]`;
+- library functions without type annotations, and objects passed through callbacks or
+  registries inside libraries;
+- order: a name's bindings are combined without regard to which comes first.
 
 ### EFF005 — Local mutable values don't escape
 **Zones:** core · **Level:** S
