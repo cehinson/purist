@@ -8,6 +8,7 @@ from strictpy.config.model import (
     ProjectKind,
     RaisePolicy,
     Zone,
+    is_test_path,
     zone_of,
 )
 
@@ -37,6 +38,30 @@ class ZoneOfTest(unittest.TestCase):
 
     def test_first_party(self) -> None:
         self.assertEqual(self.config.first_party, frozenset({"app"}))
+
+
+class IsTestPathTest(unittest.TestCase):
+    def test_by_convention(self) -> None:
+        for path in (
+            "tests/test_app.py",
+            "tests/helpers.py",
+            "mkdocs/tests/build_tests.py",
+            "src/pkg/test/fixtures.py",
+            "pkg/test_util.py",
+            "pkg/util_test.py",
+            "conftest.py",
+            "pkg/conftest.py",
+        ):
+            self.assertTrue(is_test_path(path, ("tests",)), path)
+
+    def test_production_code(self) -> None:
+        for path in ("src/pkg/testing.py", "pkg/contest.py", "pkg/attest.py", "testsuite.py"):
+            self.assertFalse(is_test_path(path, ("tests",)), path)
+
+    def test_configured_directories(self) -> None:
+        self.assertTrue(is_test_path("checks/unit/a.py", ("checks/",)))
+        self.assertTrue(is_test_path("checks", ("checks",)))
+        self.assertFalse(is_test_path("checksum.py", ("checks",)))
 
 
 class ParseConfigTest(unittest.TestCase):

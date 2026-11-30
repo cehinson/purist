@@ -51,7 +51,8 @@ class Config:
     """Entry-point modules: the wiring module, plus e.g. `__main__`."""
     core_tests: tuple[str, ...] = ()
     tests: tuple[str, ...] = ("tests",)
-    """Test directories. Rules about object design skip them (`RuleMeta.in_tests`)."""
+    """Test directories, besides those found by convention (`is_test_path`). Rules about
+    production design skip test files (`RuleMeta.in_tests`)."""
     immutable_types: frozenset[str] = frozenset()
     """Third-party classes to treat as deeply immutable, by full name."""
     pure_functions: tuple[str, ...] = ()
@@ -96,6 +97,23 @@ class ConfigError:
 
 
 type ConfigResult = Config | ConfigError
+
+
+TEST_DIRECTORIES: Final = frozenset({"tests", "test"})
+
+
+def is_test_path(path: str, tests: tuple[str, ...]) -> bool:
+    """True for a test file, by its project-relative POSIX path: under one of the `tests`
+    directories, under any directory named `tests` or `test`, or named the way pytest
+    finds tests (`test_*.py`, `*_test.py`, `*_tests.py`, `conftest.py`)."""
+    *directories, name = path.split("/")
+    return (
+        any(path == t.rstrip("/") or path.startswith(t.rstrip("/") + "/") for t in tests)
+        or any(directory in TEST_DIRECTORIES for directory in directories)
+        or name == "conftest.py"
+        or name.startswith("test_")
+        or name.endswith(("_test.py", "_tests.py"))
+    )
 
 
 def is_within(module: str, prefix: str) -> bool:

@@ -146,6 +146,7 @@ TYPE_FORMS: Final = frozenset(
 
 MOD001: Final = RuleMeta(
     id="MOD001",
+    in_tests=False,
     title="Module-level values are immutable",
     zones=ALL_ZONES,
     level=Level.SYNTAX,
@@ -154,6 +155,7 @@ MOD001: Final = RuleMeta(
 )
 MOD002: Final = RuleMeta(
     id="MOD002",
+    in_tests=False,
     title="Module-level constants are Final",
     zones=ALL_ZONES,
     level=Level.SYNTAX,
@@ -481,8 +483,7 @@ def _check_typed_module_values(
             # is wider than what is stored.
             t = view.type_of(value) or variable.type
             reason = view.judge.mutable_reason(t, framework_ok=ctx.zone not in PURE_ZONES)
-            # A test module's `runner = CliRunner()` is a tool; a shared list leaks between tests.
-            if reason is None or (ctx.is_test and not view.judge.is_mutable_container(t)):
+            if reason is None:
                 continue
             what = f"module-level `{name}` has mutable type `{view.judge.describe(t)}`"
             found.append(ctx.diagnostic(MOD001_TYPED, stmt, with_reason(what, reason)))
