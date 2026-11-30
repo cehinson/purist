@@ -39,6 +39,7 @@ before 1.0, a minor version may add rules or change what a rule reports.
 
 ### Packaging
 
+- Licensed under the Apache License 2.0.
 - The `types` extra needs only `mypy>=2.4.1`, so projects that pin their own mypy can
   install strictpy. A mypy outside the tested range gets a warning.
 
