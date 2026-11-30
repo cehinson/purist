@@ -264,6 +264,23 @@ effectful calls (`print`, `open`, `datetime.now`), `global`, `await`, changing a
 and changing something that outlives the call. Each call records whose object it runs on:
 the function's own, a parameter, or shared state. Building a value is not a call.
 
+Whose object a change affects comes from an ownership model. Every value has an owner
+(`self`, a parameter, shared state, or the function itself) and a count of how many outer
+layers the function built new:
+
+```text
+self.head                    self's, 0 new layers  → node.value = 1 changes self
+nodes = [self.head]          self's, 1 new layer   → nodes.append(x) changes only nodes
+nodes[0]                     self's, 0 new layers  → nodes[0].value = 1 changes self
+c = copy.copy(self.x)        self's, 1 new layer   → c.y.z = 1 changes self
+```
+
+A name's owner combines all the places it is bound. If they disagree, the name counts as
+the function's own. Each function also gets a summary of what it returns relative to its
+parameters (`find` returns part of `self`). A change to what a project call returned is
+judged once those summaries are known for the whole project. Library functions get the
+same summary from their type signatures.
+
 A nested function counts as part of the function that defines it, unless it is only
 defined and returned (a factory or a decorator's wrapper), because then it doesn't run
 when the outer function does. Calls to parameters and other callables passed in are not
@@ -285,11 +302,14 @@ change.
 
 ### Limits
 
-On lines with non-ASCII characters, mypy's column numbers don't match `ast`'s, so strictpy
-drops type facts on those lines. strictpy follows names, not aliases:
-`node = self.head; node.value = 1` changes `self` without being seen. Compiled libraries
-have no source to read, so their I/O is known only from the built-in list and
-`io_modules`.
+- On lines with non-ASCII characters, mypy's column numbers are neither bytes nor
+  characters. strictpy pairs mypy's expressions with `ast`'s by where they start, their
+  kind and their nesting, and drops the types of any that don't line up.
+- The ownership model loses track of a value made of parts with different owners
+  (`[self.a, param.b]`), of objects passed through library code without annotations, and
+  of the order of bindings. In each case the value counts as the function's own.
+- Compiled libraries have no source to read, so their I/O is known only from the built-in
+  list and `io_modules`.
 
 ---
 
