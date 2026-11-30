@@ -4,7 +4,7 @@ from typing import Final
 
 from strictpy.config.model import ProjectKind, Zone
 from strictpy.syntax.rules import sumtypes
-from tests.support import DEFAULT_CONFIG, RuleTestCase
+from tests.support import DEFAULT_CONFIG, RuleTestCase, run_typed
 
 TYPED: Final = tuple(rule for rule in sumtypes.RULES if rule.meta.id != "SUM004")
 
@@ -180,6 +180,24 @@ def flag(on: bool) -> str:
     return "?"
 """,
             zone=Zone.SHELL,
+        )
+
+    def test_sum002_message_shows_the_literal_values(self) -> None:
+        source = (
+            "from typing import Literal\n"
+            "def code(kind: Literal['a', 'b', 'c', 'd', 'e'] | None) -> int:\n"
+            "    if kind == 'a':\n        return 1\n"
+            "    elif kind == 'b':\n        return 2\n"
+            "    return 0\n"
+            "def one(kind: Literal['a']) -> int:\n"
+            "    if kind == 'a':\n        return 1\n"
+            "    elif kind is None:\n        return 2\n"
+            "    return 0\n"
+        )
+        found = run_typed(source, self.rules, zone=Zone.SHELL)
+        self.assertEqual(
+            [d.what.rpartition(" of closed type ")[2] for d in found],
+            ["`Literal['a', 'b', 'c', and 2 more] | None`", "`Literal['a']`"],
         )
 
 

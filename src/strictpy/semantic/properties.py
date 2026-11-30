@@ -474,9 +474,9 @@ class TypeJudge:
             case TupleT(items=items):
                 return f"tuple[{', '.join(self.describe(i) for i in items)}]"
             case UnionT(members=members):
-                return " | ".join(self.describe(m) for m in members)
-            case LiteralT(fallback=name):
-                return f"Literal[{_short(name)}]"
+                return self._spell_union(members)
+            case LiteralT(fallback=name, value=value):
+                return f"Literal[{_short(name)}]" if value is None else _literal((value,))
             case CallableT():
                 return "Callable"
             case TypeObjT(fullname=name):
@@ -489,6 +489,12 @@ class TypeJudge:
                 return "Any"
             case UnknownT(description=description):
                 return description
+
+    def _spell_union(self, members: tuple[TypeRef, ...]) -> str:
+        """`Literal['a', 'b', and 3 more] | None`: the literals together, first."""
+        values = tuple(m.value for m in members if isinstance(m, LiteralT) and m.value)
+        others = (self.describe(m) for m in members if not (isinstance(m, LiteralT) and m.value))
+        return " | ".join((*((_literal(values),) if values else ()), *others))
 
     def _first_culprit(
         self, types: tuple[TypeRef, ...], seen: frozenset[str], *, ok: _Lenience
@@ -594,3 +600,13 @@ def with_reason(message: str, reason: str) -> str:
 def _short(fullname: str) -> str:
     """The last part of a dotted name: `typing.Mapping` gives `Mapping`."""
     return fullname.rsplit(".", maxsplit=1)[-1]
+
+
+SHOWN_LITERALS: Final = 3
+
+
+def _literal(values: tuple[str, ...]) -> str:
+    """`Literal['a', 'b', 'c', and 12 more]`."""
+    shown = ", ".join(values[:SHOWN_LITERALS])
+    more = f", and {len(values) - SHOWN_LITERALS} more" if len(values) > SHOWN_LITERALS else ""
+    return f"Literal[{shown}{more}]"

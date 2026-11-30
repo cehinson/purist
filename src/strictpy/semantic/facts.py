@@ -49,6 +49,8 @@ class LiteralT:
     """A literal value. `fallback` is its class (`builtins.int`, or the enum for a member)."""
 
     fallback: str
+    value: str | None = None
+    """How it is written: `'websocket.send'`, `3`, `Color.RED`."""
 
 
 @final
