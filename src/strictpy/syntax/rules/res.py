@@ -8,9 +8,11 @@ from typing import Final
 from strictpy.config.model import ALL_ZONES, Zone
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
+from strictpy.semantic.facts import NamedT
+from strictpy.semantic.purity import PurityTable
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext, FunctionNode
-from strictpy.syntax.engine import Diagnostics, on, on_typed
+from strictpy.syntax.engine import Diagnostics, on, on_graph, on_typed
 
 RES001: Final = RuleMeta(
     id="RES001",
@@ -53,6 +55,41 @@ RES004: Final = RuleMeta(
     "which waits for every task and cancels the rest when one fails.",
 )
 
+RES005: Final = RuleMeta(
+    id="RES005",
+    in_tests=False,
+    title="Threads and processes are joined",
+    zones=ALL_ZONES,
+    level=Level.TYPED,
+    why="a thread or process nothing joins outlives the code that started it: its errors "
+    "go unseen, and at exit it is waited for, or killed mid-work if it is a daemon.",
+    fix="submit the work to `with ThreadPoolExecutor() as pool:` (or `ProcessPoolExecutor`), "
+    "or keep the thread and `join()` it.",
+)
+RES006: Final = RuleMeta(
+    id="RES006",
+    in_tests=False,
+    title="Async generators that clean up are closed",
+    zones=ALL_ZONES,
+    level=Level.GRAPH,
+    why="leaving an `async for` early leaves the generator suspended at its `yield`: its "
+    "`finally` and `async with` exits run later, when it is garbage collected, maybe in "
+    "another task or never.",
+    fix="`async with contextlib.aclosing(gen(...)) as items:` then `async for item in items:`.",
+)
+RES007: Final = RuleMeta(
+    id="RES007",
+    in_tests=False,
+    title="No `__del__` without a context manager",
+    zones=ALL_ZONES,
+    level=Level.SYNTAX,
+    why="`__del__` runs when the garbage collector gets to it: late, on any thread, not at "
+    "all at exit, and an exception in it is only printed.",
+    fix="release in `__exit__` (a context manager), or register cleanup with "
+    "`weakref.finalize(self, ...)`.",
+)
+
+THREAD_CLASSES: Final = frozenset({"threading.Thread", "multiprocessing.process.BaseProcess"})
 TASK_STARTERS: Final = frozenset(
     {
         "asyncio.create_task",
@@ -409,6 +446,121 @@ def _waits(call: ast.Call, ctx: FileContext) -> bool:
     return any(name in TASK_WAITERS for name in (ctx.qualified_name(call.func), definition))
 
 
+# --- RES005 -----------------------------------------------------------------------------
+
+
+def _check_thread(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    """A thread or process started and dropped, or kept in a local nothing joins."""
+    t = view.type_of(node)
+    facts = view.class_facts(t.fullname) if isinstance(t, NamedT) else None
+    if facts is None or not THREAD_CLASSES & set(facts.ancestors):
+        return ()
+    kind = "process" if "multiprocessing.process.BaseProcess" in facts.ancestors else "thread"
+    if _daemon_keyword(node):
+        return ()  # `daemon=True` says on purpose: don't wait for it
+    match ctx.parent(node):
+        case ast.Attribute(attr="start", value=value) if value is node:
+            what = f"the {kind} `{ast.unparse(node.func)}(...)` starts is never joined"
+            return (ctx.diagnostic(RES005, node, what),)
+        case (
+            ast.Assign(targets=[ast.Name(id=name)], value=value)
+            | ast.AnnAssign(target=ast.Name(id=name), value=value)
+        ) as binding if value is node:
+            function = ctx.enclosing_function(binding)
+            if function is None or _joins(name, function) or _made_daemon(name, function):
+                return ()
+            if not _kept_here(name, function, ctx, task=False):
+                return ()
+            what = f"{kind} `{name}` is started here but never joined"
+            return (ctx.diagnostic(RES005, binding, what),)
+        case _:
+            return ()
+
+
+def _daemon_keyword(call: ast.Call) -> bool:
+    return any(
+        k.arg == "daemon" and isinstance(k.value, ast.Constant) and k.value.value is True
+        for k in call.keywords
+    )
+
+
+def _made_daemon(name: str, function: FunctionNode) -> bool:
+    """`thread.daemon = True`."""
+    return any(
+        isinstance(node, ast.Assign)
+        and isinstance(node.value, ast.Constant)
+        and node.value.value is True
+        and any(
+            isinstance(t, ast.Attribute)
+            and t.attr == "daemon"
+            and isinstance(t.value, ast.Name)
+            and t.value.id == name
+            for t in node.targets
+        )
+        for node in ast.walk(function)
+    )
+
+
+def _joins(name: str, function: FunctionNode) -> bool:
+    return any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "join"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == name
+        for node in ast.walk(function)
+    )
+
+
+# --- RES006 -----------------------------------------------------------------------------
+
+
+def _check_early_exit(
+    node: ast.AsyncFor, ctx: FileContext, view: SemanticView, purity: PurityTable
+) -> Diagnostics:
+    """`async for` straight over a call to an async generator that cleans up after a
+    `yield`, with a `break`, `return` or `raise` in the loop."""
+    if not isinstance(node.iter, ast.Call):
+        return ()
+    callee = view.definition_of(node.iter.func)
+    if callee not in purity.cleaning_generators or not _leaves_early(node):
+        return ()
+    shown = f"{ast.unparse(node.iter.func)}(...)"
+    what = f"the loop over `{shown}` can stop early, leaving the generator's cleanup to the GC"
+    return (ctx.diagnostic(RES006, node.iter, what),)
+
+
+def _leaves_early(loop: ast.AsyncFor) -> bool:
+    """A `break` of this loop, or a `return` or `raise`, in its body."""
+    pending: list[ast.AST] = list(loop.body)
+    while pending:
+        node = pending.pop()
+        match node:
+            case ast.Break() | ast.Return() | ast.Raise():
+                return True
+            case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.Lambda() | ast.ClassDef():
+                pass
+            case ast.For() | ast.AsyncFor() | ast.While():
+                # Their `break`s leave them, not this loop.
+                pending.extend(n for n in ast.walk(node) if isinstance(n, ast.Return | ast.Raise))
+            case _:
+                pending.extend(ast.iter_child_nodes(node))
+    return False
+
+
+# --- RES007 -----------------------------------------------------------------------------
+
+
+def _check_finalizer(node: ast.FunctionDef, ctx: FileContext) -> Diagnostics:
+    cls = ctx.parent(node)
+    if node.name != "__del__" or not isinstance(cls, ast.ClassDef):
+        return ()
+    own = {s.name for s in cls.body if isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef)}
+    if own & (EXIT_METHODS | CLASS_CLOSE_METHODS):
+        return ()  # a backstop for callers who forget: `with` or `close()` is the way in
+    return (ctx.diagnostic(RES007, node, "`__del__` releases what a context manager should"),)
+
+
 # --- RES003 -----------------------------------------------------------------------------
 
 
@@ -432,4 +584,7 @@ RULES: Final = (
     on(RES002, ast.Expr, _check_acquire),
     on_typed(RES003, ast.ClassDef, _check_closeable_class),
     on_typed(RES004, ast.Call, _check_task),
+    on_typed(RES005, ast.Call, _check_thread),
+    on_graph(RES006, ast.AsyncFor, _check_early_exit),
+    on(RES007, ast.FunctionDef, _check_finalizer),
 )

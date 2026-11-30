@@ -80,6 +80,56 @@ their own with `io_modules`.
 Core may not import them (LAY003), and a class holding an object from one of them, or
 whose methods call into one, is a service (`TypeJudge.is_service`).
 """
+PATH_IO: Final = frozenset(
+    f"pathlib.Path.{method}"
+    for method in (
+        "absolute",
+        "chmod",
+        "copy",
+        "copy_into",
+        "exists",
+        "expanduser",
+        "glob",
+        "group",
+        "hardlink_to",
+        "is_block_device",
+        "is_char_device",
+        "is_dir",
+        "is_fifo",
+        "is_file",
+        "is_junction",
+        "is_mount",
+        "is_socket",
+        "is_symlink",
+        "iterdir",
+        "lchmod",
+        "lstat",
+        "mkdir",
+        "move",
+        "move_into",
+        "open",
+        "owner",
+        "read_bytes",
+        "read_text",
+        "readlink",
+        "rename",
+        "replace",
+        "resolve",
+        "rglob",
+        "rmdir",
+        "samefile",
+        "stat",
+        "symlink_to",
+        "touch",
+        "unlink",
+        "walk",
+        "write_bytes",
+        "write_text",
+    )
+)
+"""The `pathlib.Path` methods that touch the file system. Paths are values and
+`pathlib` is not an effect module, so these are listed one by one: building and joining
+paths stays pure, reading the disk is I/O."""
 BLOCKING_MODULES: Final = frozenset(
     {
         "boto3",
@@ -94,11 +144,24 @@ BLOCKING_MODULES: Final = frozenset(
         "os.wait",
         "os.waitpid",
         "paramiko",
-        "pathlib.Path.open",
-        "pathlib.Path.read_bytes",
-        "pathlib.Path.read_text",
-        "pathlib.Path.write_bytes",
-        "pathlib.Path.write_text",
+        *(
+            f"pathlib.Path.{method}"
+            for method in (
+                "copy",
+                "copy_into",
+                "glob",
+                "iterdir",
+                "move",
+                "move_into",
+                "open",
+                "read_bytes",
+                "read_text",
+                "rglob",
+                "walk",
+                "write_bytes",
+                "write_text",
+            )
+        ),
         "pika",
         "poplib",
         "psycopg2",

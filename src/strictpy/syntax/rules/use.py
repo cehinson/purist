@@ -2,9 +2,12 @@
 value is only handled if the caller looks at it. Core."""
 
 import ast
+import itertools
+from collections.abc import Iterator
 from typing import Final
 
 from strictpy.config.model import ALL_ZONES
+from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import (
     AnyT,
@@ -227,7 +230,168 @@ def _check_dropped_outcome(node: ast.Expr, ctx: FileContext, view: SemanticView)
     return (ctx.diagnostic(USE002, call, what),)
 
 
+USE003: Final = RuleMeta(
+    id="USE003",
+    title="One-pass iterators are used once",
+    zones=ALL_ZONES,
+    level=Level.TYPED,
+    why="a generator, `map`, `filter` or `zip` is used up by the first pass over it; the "
+    "second sees nothing, with no error.",
+    fix="make it a list (`rows = list(...)`) if it is needed twice, or build it again.",
+)
+ITERATORS: Final = frozenset({"typing.Iterator", "collections.abc.Iterator"})
+REWINDABLE: Final = frozenset({"typing.IO", "io.IOBase", "_io._IOBase"})
+"""Files iterate once too, but `seek(0)` starts them again."""
+CONSUMERS: Final = frozenset(
+    {
+        f"builtins.{name}"
+        for name in (
+            "all",
+            "any",
+            "dict",
+            "frozenset",
+            "list",
+            "max",
+            "min",
+            "set",
+            "sorted",
+            "sum",
+            "tuple",
+        )
+    }
+)
+"""Functions that read their argument to the end (or, for `any` and `all`, part of it)."""
+type Function = ast.FunctionDef | ast.AsyncFunctionDef
+
+
+def _check_iterator_reuse(node: Function, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    own = tuple(_own_nodes(node))
+    stores: dict[str, list[ast.AST]] = {}
+    for inner in own:
+        if isinstance(inner, ast.Name) and isinstance(inner.ctx, ast.Store | ast.Del):
+            stores.setdefault(inner.id, []).append(inner)
+    found: list[Diagnostic] = []
+    for inner in own:
+        match inner:
+            case (
+                ast.Assign(targets=[ast.Name(id=name)], value=value)
+                | ast.AnnAssign(target=ast.Name(id=name), value=ast.expr() as value)
+            ) if (
+                len(stores.get(name, ())) == 1
+                and not _is_cursor(value, ctx)
+                and _is_iterator(view.type_of(value), view)
+            ):
+                found.extend(_reuses(name, inner, own, ctx))
+            case _:
+                pass
+    return tuple(found)
+
+
+def _own_nodes(func: Function) -> Iterator[ast.AST]:
+    """The nodes in `func`'s body, without the bodies of nested functions and classes."""
+    pending: list[ast.AST] = list(func.body)
+    while pending:
+        node = pending.pop(0)
+        yield node
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef):
+            pending.extend(ast.iter_child_nodes(node))
+
+
+def _is_cursor(value: ast.expr, ctx: FileContext) -> bool:
+    """`it = iter(xs)`: made an iterator on purpose, to be advanced from more than one
+    place (an inner loop resuming where the outer one stopped)."""
+    return isinstance(value, ast.Call) and ctx.qualified_name(value.func) == "builtins.iter"
+
+
+def _is_iterator(t: TypeRef | None, view: SemanticView) -> bool:
+    if not isinstance(t, NamedT):
+        return False
+    facts = view.class_facts(t.fullname)
+    names = (t.fullname,) if facts is None else facts.ancestors
+    if any(name in REWINDABLE for name in names):
+        return False
+    return any(name in ITERATORS or name == "typing.Generator" for name in names)
+
+
+def _reuses(
+    name: str, binding: ast.stmt, own: tuple[ast.AST, ...], ctx: FileContext
+) -> tuple[Diagnostic, ...]:
+    """Uses of iterator `name` that come after another use in the same block, or that run
+    again on each pass of a loop the binding is outside of."""
+    uses = sorted(
+        (n for n in own if isinstance(n, ast.Name) and n.id == name and _consumes(n, ctx)),
+        key=lambda n: (n.lineno, n.col_offset),
+    )
+    found: list[Diagnostic] = []
+    for index, use in enumerate(uses):
+        earlier = next((u for u in uses[:index] if _before_in_block(u, use, ctx)), None)
+        if earlier is not None:
+            what = f"`{name}` is a one-pass iterator, already used up on line {earlier.lineno}"
+            found.append(ctx.diagnostic(USE003, use, what))
+        elif _repeats(use, binding, ctx):
+            what = f"`{name}` is a one-pass iterator, used up by the loop's first pass"
+            found.append(ctx.diagnostic(USE003, use, what))
+    return tuple(found)
+
+
+def _consumes(use: ast.Name, ctx: FileContext) -> bool:
+    """`for x in it`, `[... for x in it]`, `*it`, `yield from it`, `list(it)`, `", ".join(it)`."""
+    parent = ctx.parent(use)
+    match parent:
+        case ast.For(iter=it) | ast.AsyncFor(iter=it) | ast.comprehension(iter=it) if it is use:
+            return True
+        case ast.Starred() | ast.YieldFrom():
+            return True
+        case ast.Call(func=func, args=args) if use in args:
+            consumer = ctx.qualified_name(func) in CONSUMERS
+            return consumer or (isinstance(func, ast.Attribute) and func.attr == "join")
+        case _:
+            return False
+
+
+def _statement(node: ast.AST, ctx: FileContext) -> ast.AST:
+    """The statement `node` is in; for a loop's iterable, the loop."""
+    return next((a for a in ctx.ancestors(node) if isinstance(a, ast.stmt)), node)
+
+
+def _before_in_block(first: ast.Name, second: ast.Name, ctx: FileContext) -> bool:
+    """`first` runs before `second` whenever `second` runs: in the same statement, or in
+    an earlier statement of the same block."""
+    a, b = _statement(first, ctx), _statement(second, ctx)
+    if a is b:
+        return True
+    parent = ctx.parent(a)
+    if parent is not ctx.parent(b):
+        return False
+    return any(
+        isinstance(block, list) and a in block and b in block and block.index(a) < block.index(b)
+        for block in (getattr(parent, f, None) for f in ("body", "orelse", "finalbody"))
+    )
+
+
+def _repeats(use: ast.Name, binding: ast.stmt, ctx: FileContext) -> bool:
+    """`use` is inside a loop body that doesn't contain the binding: each pass after the
+    first finds the iterator empty."""
+    binding_loops = {a for a in ctx.ancestors(binding) if isinstance(a, ast.For | ast.While)}
+    child: ast.AST = use
+    in_function = itertools.takewhile(
+        lambda a: not isinstance(a, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda),
+        ctx.ancestors(use),
+    )
+    for ancestor in in_function:
+        if (
+            isinstance(ancestor, ast.For | ast.While)
+            and ancestor not in binding_loops
+            and child in ancestor.body
+        ):
+            return True
+        child = ancestor
+    return False
+
+
 RULES: Final = (
+    on_typed(USE003, ast.FunctionDef, _check_iterator_reuse),
+    on_typed(USE003, ast.AsyncFunctionDef, _check_iterator_reuse),
     on_graph(USE001, ast.Expr, _check_dropped_pure),
     on_typed(USE002, ast.Expr, _check_dropped_outcome),
 )

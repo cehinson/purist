@@ -136,6 +136,9 @@ class FunctionNode:
     """What its result is made of, relative to its parameters; None for a new value."""
     result_changes: tuple[ResultChange, ...] = ()
     """Changes to values project calls returned, judged in `build_purity_table`."""
+    cleans_up: bool = False
+    """An async generator with a `yield` inside `with`, `async with` or `try`/`finally`:
+    leaving its loop early puts that cleanup off until garbage collection."""
 
 
 def spread_to_callers[T](
@@ -426,6 +429,8 @@ class PurityTable:
     returns: MappingProxyType[str, Returns | None] = MappingProxyType({})
     """What each of the project's functions returns, relative to its parameters, with the
     project calls it returns resolved (`resolve_returns`)."""
+    cleaning_generators: frozenset[str] = frozenset()
+    """The project's async generators that clean up after a `yield` (`cleans_up`)."""
 
     def resolve(self, owner: Owner) -> Owner:
         """`owner`, with a project call's result replaced by what the call returns."""
@@ -497,6 +502,7 @@ def build_purity_table(
         checking=raising_functions(nodes),
         changing=changing,
         returns=returns,
+        cleaning_generators=frozenset(node.fullname for node in given if node.cleans_up),
     )
 
 

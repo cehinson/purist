@@ -41,6 +41,21 @@ before 1.0, a minor version may add rules or change what a rule reports.
   on a core function. Decorators that cache, make methods or properties, or only inform
   the type checker change nothing. Calls to `functools.cache` functions are now judged
   by the function itself; they were unknown before.
+- `pathlib.Path` methods that touch the file system (`read_text`, `exists`, `glob`,
+  `mkdir`, ...) count as I/O. Before, only the five that read or write a file counted, and
+  only as blocking: a class reading its config with `path.read_text()` was not a service,
+  and a cached function doing so was not reported by EFF007.
+- New rules for common Python bugs:
+  - EFF010: properties and dunder methods don't wait on I/O (N+1 queries behind
+    attributes).
+  - EFF011: no resizing a list, dict or set while looping over it.
+  - EFF012 (off by default): methods don't hand out private mutable state.
+  - RES005: threads and processes are joined, or handed to an executor.
+  - RES006: async generators that clean up are closed with `aclosing` when a loop over
+    them can stop early.
+  - RES007: no `__del__` without a context manager.
+  - AIO002: no `threading` lock held across `await`.
+  - USE003: one-pass iterators (generators, `map`, `zip`, ...) are read once.
 - New rule RES004: tasks are owned by a `TaskGroup`. A task started with
   `asyncio.create_task` and dropped, or held only by the function that started it, keeps
   running when that function fails.

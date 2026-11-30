@@ -310,7 +310,9 @@ Which library modules do I/O comes from a built-in list, the `io_modules` settin
 libraries themselves: strictpy reads, without importing, the installed source of each
 library the project imports, and a module that imports `socket`, `subprocess` or a similar
 module counts as doing I/O. What it reads is cached per library until the library's files
-change.
+change. `pathlib` is not on the list, because paths are values: building and joining them
+is pure. Its methods that touch the file system (`read_text`, `exists`, `glob`, `mkdir`,
+...) are I/O one by one.
 
 ### Limits
 
