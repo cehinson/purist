@@ -48,6 +48,9 @@ ENTERING_METHODS: Final = frozenset(
 )
 """`ExitStack` methods that take over closing what they are given."""
 CLOSING_WRAPPERS: Final = frozenset({"contextlib.closing", "contextlib.aclosing"})
+CONTEXT_MANAGER_DECORATORS: Final = frozenset(
+    {"contextlib.contextmanager", "contextlib.asynccontextmanager"}
+)
 CLASS_CLOSE_METHODS: Final = frozenset({"close", "aclose", "shutdown"})
 ENTER_METHODS: Final = frozenset({"__enter__", "__aenter__"})
 EXIT_METHODS: Final = frozenset({"__exit__", "__aexit__"})
@@ -190,8 +193,19 @@ def _use_kind(use: ast.Name, function: FunctionNode, ctx: FileContext) -> str:
             return "used"
         case ast.Call() | ast.keyword() if isinstance(call, ast.Call):
             return _argument_kind(call, ctx)
+        case ast.Yield() if _lends(function, ctx):
+            return "used"  # the `with` block borrows it; the function still closes it
         case _:
             return "escapes"  # returned, yielded, stored, compared, ...
+
+
+def _lends(function: FunctionNode, ctx: FileContext) -> bool:
+    """A `@contextmanager` or `@asynccontextmanager` function: what it yields is lent to
+    the `with` block, and comes back to be closed when the block ends."""
+    return any(
+        ctx.qualified_name(decorator) in CONTEXT_MANAGER_DECORATORS
+        for decorator in function.decorator_list
+    )
 
 
 def _argument_kind(call: ast.Call, ctx: FileContext) -> str:

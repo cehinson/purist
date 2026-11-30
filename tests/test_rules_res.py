@@ -123,6 +123,73 @@ class Res001Test(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_res001_context_manager_functions(self) -> None:
+        self.assert_typed_marks(
+            """
+            import contextlib
+            import sqlite3
+            import threading
+            from collections.abc import AsyncIterator, Iterator
+            from contextlib import asynccontextmanager, contextmanager
+            from pathlib import Path
+            from typing import IO
+
+            lock = threading.Lock()
+
+            @contextmanager
+            def opened(path: Path) -> Iterator[IO[str]]:
+                with open(path) as f:
+                    yield f
+
+            @contextlib.contextmanager
+            def connected(path: str) -> Iterator[sqlite3.Connection]:
+                conn = sqlite3.connect(path)
+                with contextlib.closing(conn):
+                    yield conn
+
+            @contextmanager
+            def leaky(path: Path) -> Iterator[IO[str]]:
+                f = open(path)  # E: RES001
+                yield f
+                f.close()
+
+            @contextmanager
+            def by_hand(path: Path) -> Iterator[IO[str]]:
+                f = open(path)
+                try:
+                    yield f
+                finally:
+                    f.close()  # E: RES002
+
+            @contextmanager
+            def locked() -> Iterator[None]:
+                with lock:
+                    yield
+
+            @asynccontextmanager
+            async def async_opened(path: Path) -> AsyncIterator[IO[str]]:
+                with open(path) as f:
+                    yield f
+
+            @asynccontextmanager
+            async def async_leaky(path: Path) -> AsyncIterator[IO[str]]:
+                f = open(path)  # E: RES001
+                yield f
+
+            def lines(path: Path) -> Iterator[IO[str]]:
+                f = open(path)
+                yield f
+
+            def use(path: Path) -> str:
+                with opened(path) as f:
+                    return f.read()
+
+            def unentered(path: Path) -> None:
+                opened(path)
+            """,
+            zone=Zone.SHELL,
+        )
+
     def test_res001_awaited_and_callable_resources(self) -> None:
         self.assert_typed_marks(
             """

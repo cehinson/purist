@@ -15,7 +15,6 @@ settings are in the [README](../README.md#settings), and changes are in the
 6. [Running strictpy](#6-running-strictpy)
 7. [Other tools](#7-other-tools)
 8. [Testing strictpy](#8-testing-strictpy)
-9. [Decisions on edge cases](#9-decisions-on-edge-cases)
 
 ---
 
@@ -422,29 +421,3 @@ strictpy checks its own code and tests with all its rules.
 A rule change is judged on real open-source projects: every report that disappears should
 have been wrong, and every new one should be right.
 
----
-
-## 9. Decisions on edge cases
-
-| Case | Decision | Why |
-|---|---|---|
-| Iterators and generators returned from core | Allowed, if what they yield is immutable. | Each call makes a new one the caller owns, and laziness is how pure code handles large data. |
-| `functools.cache` in core | Allowed. | The cache can't be seen from outside, so results stay pure. |
-| Exception objects | Exempt from the immutability rules. | Python sets attributes on them, and core raises only for bugs anyway. |
-| `pathlib.Path` in core | Allowed as a value. Its I/O methods are effects. | Working with paths is pure; touching the disk is not. |
-| Failure results | A union of the domain's own classes. No shipped `Result` type. | `Rejected(reason)` reads better than `Err(...)`, and keeps each failure typed. |
-| Validation in `__post_init__` | May raise `ValueError`. | It protects the class's invariants. Parsing untrusted input returns a union instead. |
-| Values and services | Decided from the code, with no marker. | One less thing to forget. |
-| Libraries | `kind = "library"` relaxes the rules that assume the project builds its own objects. | A library's users are its composition root, and extend it by subclassing. |
-| `ValueError` for bad arguments in core | Reported by default. | Only then does a core function's type show every way it can fail. `raise_policy = "preconditions"` allows Python's usual way. |
-| Protocols in core | Allowed as value interfaces. Core can't take a Protocol defined in the shell. | Structural types for values are useful; services in core are not. |
-| Unknown library types | Mutable, unless listed in `immutable_types`. | Safe by default, and cheap to override. |
-| Library functions | Impure, unless on the list. | Same reason. Only missing types make a call unknown, and unknown is never reported. |
-| `Any` | Neither mutable nor immutable. Never reported. | A report must be provable. |
-| Framework objects at module level (routers, apps, tables, loggers) | Allowed in the shell. | Frameworks need them there, and they are declarations: built on import and only read after. |
-| A service built from a resource the function opens (`with engine.begin() as c: Repo(c)`) | Allowed. | The root can't build what doesn't exist yet. |
-| A catch-all in the shell that logs the traceback or re-raises | Allowed. | Cleanup code and loops over items need it, and nothing is hidden. |
-| Test code | Checked, except for rules about object design. | Shared mutable state and import-time effects make tests flaky, so those rules stay. |
-| Objects that release themselves (HTTP responses, database results) | Not resources. | They have `close()`, but reading them releases them. |
-| `with sqlite3.connect()` | Reported. | It commits but doesn't close. |
-| Strings dispatched on as a fixed set | Reported: use a `Literal` or an `Enum`. | Then a typo is a type error, and every `match` on it is checked for a missing case. |

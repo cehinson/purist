@@ -771,6 +771,9 @@ to a service doesn't count, because services borrow what the root owns. Lookups 
 `get_current_context()` return a resource someone else owns and are not reported.
 `with sqlite3.connect()` commits but does not close; use `contextlib.closing`.
 
+A `@contextmanager` or `@asynccontextmanager` function only lends what it yields: the
+`with` block that uses it ends, and the function must close it. Yield from inside a `with`.
+
 ```python
 text = open(path).read()            # ❌ use Path(path).read_text()
 pool = ThreadPoolExecutor()         # ❌ never shut down
@@ -778,6 +781,17 @@ pool.submit(job)
 
 with ThreadPoolExecutor() as pool:  # ✅
     pool.submit(job)
+
+@contextmanager
+def connected(path: str) -> Iterator[Connection]:
+    conn = sqlite3.connect(path)    # ❌ an exception in the `with` block skips the close
+    yield conn
+    conn.close()
+
+@contextmanager
+def connected(path: str) -> Iterator[Connection]:
+    with contextlib.closing(sqlite3.connect(path)) as conn:  # ✅
+        yield conn
 ```
 
 ### RES002 — No manual close or release
@@ -786,7 +800,8 @@ with ThreadPoolExecutor() as pool:  # ✅
 `with` closes on every path, including exceptions. This reports `x.close()` (or `release`,
 `shutdown`, ...) in a `finally` block, and a bare `lock.acquire()`. A class's own
 `__enter__` may acquire, and its `__exit__` release: that is how a context manager is
-written. A sqlite3 connection's `with` commits but doesn't close, so its fix is
+written. In a `@contextmanager` function, `with x: yield x` replaces
+`try: yield x` / `finally: x.close()`. A sqlite3 connection's `with` commits but doesn't close, so its fix is
 `with contextlib.closing(conn):`.
 
 ```python
