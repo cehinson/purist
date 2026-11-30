@@ -1,21 +1,25 @@
 """EFF: effects. Core and kernel code is deterministic and does not leak mutable state. Core."""
 
 import ast
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Final
 
 from strictpy.config.model import ALL_ZONES, PURE_ZONES, Zone
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import AnyT, CallableT, NamedT
-from strictpy.semantic.purity import Impure, Pure, PurityTable, Receiver
+from strictpy.semantic.ownership import Result
+from strictpy.semantic.purity import (
+    Impure,
+    Pure,
+    PurityTable,
+    Receiver,
+    changes_parameter,
+    receiver_for,
+)
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.callgraph import call_site, function_fullname, receiver_of
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.effects import (
-    EFFECTFUL_CALLS,
-    caller_owned,
-    parameter_mutation,
-)
+from strictpy.syntax.effects import EFFECTFUL_CALLS, parameter_mutation
 from strictpy.syntax.engine import Diagnostics, on, on_graph, on_typed
 from strictpy.syntax.flow import Finding, State, Tracker, analyze
 from strictpy.syntax.patterns import direct_names, is_copy_of, is_fresh_mutable
@@ -189,13 +193,35 @@ EFF004: Final = RuleMeta(
 
 
 def _check_parameter_mutation(node: Function, ctx: FileContext, view: SemanticView) -> Diagnostics:
-    owned = caller_owned(node, ctx)
-    if not owned:
-        return ()
+    ownership = ctx.scope(node).ownership
+
+    def changes(expr: ast.expr) -> bool:
+        return changes_parameter(ownership.of(expr))
+
+    return _parameter_mutations(node, changes, ctx, view)
+
+
+def _check_result_mutation(
+    node: Function, ctx: FileContext, view: SemanticView, purity: PurityTable
+) -> Diagnostics:
+    """EFF004 for changes to what a project function returned (`store.find(k).name = x`),
+    once the call graph tells what it returns."""
+    ownership = ctx.scope(node).ownership
+
+    def changes(expr: ast.expr) -> bool:
+        owner = ownership.of(expr)
+        return isinstance(owner.base, Result) and changes_parameter(purity.resolve(owner))
+
+    return _parameter_mutations(node, changes, ctx, view)
+
+
+def _parameter_mutations(
+    node: Function, changes: Callable[[ast.expr], bool], ctx: FileContext, view: SemanticView
+) -> Diagnostics:
     return tuple(
         ctx.diagnostic(EFF004, inner, f"{what}, mutating a parameter")
         for inner in ast.walk(node)
-        if (what := parameter_mutation(inner, owned, ctx, view)) is not None
+        if (what := parameter_mutation(inner, changes, view)) is not None
     )
 
 
@@ -223,7 +249,8 @@ def _check_impure_calls(
     site = call_site(node, scope.local, ctx, view)
     if site is None:
         return ()
-    receiver = receiver_of(node, outermost, ctx, view)
+    owner = receiver_of(node, outermost, ctx, view)
+    receiver = None if owner is None else receiver_for(purity.resolve(owner))
     if site.callee in purity.changing and receiver in {Receiver.PARAMETER, Receiver.SHARED}:
         # Changing `self` is no effect inside the method, so the call is where it shows.
         whose = "an object it was given" if receiver is Receiver.PARAMETER else "shared state"
@@ -474,6 +501,8 @@ RULES: Final = (
     on(EFF003, ast.Nonlocal, _check_global),
     on_typed(EFF004, ast.FunctionDef, _check_parameter_mutation),
     on_typed(EFF004, ast.AsyncFunctionDef, _check_parameter_mutation),
+    on_graph(EFF004, ast.FunctionDef, _check_result_mutation),
+    on_graph(EFF004, ast.AsyncFunctionDef, _check_result_mutation),
     on(EFF005, ast.FunctionDef, _check_escape),
     on(EFF005, ast.AsyncFunctionDef, _check_escape),
     on(EFF005, ast.Lambda, _check_lambda_escape),

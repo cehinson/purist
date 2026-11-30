@@ -10,6 +10,7 @@ from types import MappingProxyType
 from typing import final
 
 from strictpy.model.diagnostics import Diagnostic
+from strictpy.semantic.ownership import Returns
 
 
 @final
@@ -223,3 +224,7 @@ class TypeFacts:
     unresolved: frozenset[str] = frozenset()
     """Top-level packages the checked files import that the backend could not find. Their
     classes and functions have no types, so rules that need types say nothing about them."""
+    returns: MappingProxyType[str, tuple[Returns, ...]] = MappingProxyType({})
+    """Library functions the checked files call whose result may point into an argument,
+    by their declared signatures, one per overload: `heapq.heappop` returns an item of its
+    first argument, `copy.copy` a copy of it."""

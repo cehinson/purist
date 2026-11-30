@@ -300,7 +300,9 @@ class _ProjectFacts:
 
 def semantic_view(module: str, facts: TypeFacts | None, judge: TypeJudge) -> SemanticView | None:
     types = None if facts is None else facts.modules.get(module)
-    return None if types is None else SemanticView(types, judge)
+    if facts is None or types is None:
+        return None
+    return SemanticView(types, judge, library_returns=facts.returns)
 
 
 def source_zone(source: Source, config: Config) -> Zone:
