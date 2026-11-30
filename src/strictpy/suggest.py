@@ -1,21 +1,23 @@
 """Suggest modules for the core zone. Core.
 
 Everything not listed in the config is shell, so a new project gets only the shell rules.
-Many of its modules may already be pure, and the call graph knows which. A module can be
-core if every function in it is pure, it imports no I/O modules and has no `async`, and
-every project module it imports can be core too (LAY001). Modules one or two functions
-away are listed with what stops them.
+Many of its modules may already be pure, and the call graph knows which. A module is ready
+to be core if every function in it is pure, the core rules find nothing in it, and every
+project module it imports can be core too (LAY001). Modules one or two functions away, or
+with findings as core, are listed with what stops them.
 """
 
 import ast
 import dataclasses
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, final
 
-from strictpy.check import Analysis
-from strictpy.config.model import Zone, is_within
+from strictpy.check import Analysis, findings_as_core
+from strictpy.config.model import Config, Zone, is_within
+from strictpy.model.diagnostics import Diagnostic
 from strictpy.semantic.purity import Pure, Verdict, reason_chain
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.engine import run_syntax_rules
@@ -48,24 +50,31 @@ class Suggestion:
     """The ready modules as `core` entries: a package when all of it is ready."""
 
 
-def suggest_core(analysis: Analysis) -> Suggestion:
+def suggest_core(analysis: Analysis, config: Config) -> Suggestion:
     """Which shell modules could be core."""
-    shell = {
-        ctx.module: ctx
-        for _, ctx in analysis.files
+    sources = {
+        ctx.module: (source, ctx)
+        for source, ctx in analysis.files
         if ctx.zone is Zone.SHELL
         and not ctx.is_test
         and ctx.module.rsplit(".", 1)[-1] not in NOT_CORE
     }
+    shell = {module: ctx for module, (_, ctx) in sources.items()}
     by_module: dict[str, list[str]] = {}
     for module, node in analysis.functions:
         by_module.setdefault(module, []).append(node.fullname)
     verdicts = analysis.purity.verdicts
-    found = {
+    pure = {
         module: _candidate(module, tuple(by_module.get(module, ())), verdicts)
         for module, ctx in shell.items()
         # Without types a module has no call graph, so nothing shows it is pure.
         if ctx.semantic is not None and _has_code(ctx) and not _layer_problems(ctx)
+    }
+    found = {
+        module: candidate
+        if candidate.blockers
+        else _with_core_findings(candidate, findings_as_core(*sources[module], config))
+        for module, candidate in pure.items()
     }
     ready = frozenset(m for m, c in found.items() if not c.blockers)
     every = frozenset(ctx.module for _, ctx in analysis.files)
@@ -100,6 +109,19 @@ def _candidate(
         reason_chain(name, verdicts) for name in names if not isinstance(verdicts.get(name), Pure)
     )
     return Candidate(module, len(names), blockers)
+
+
+def _with_core_findings(candidate: Candidate, findings: tuple[Diagnostic, ...]) -> Candidate:
+    """A pure module the core rules would still report on is close, not ready: `6
+    findings as core: EFF004 (6)`."""
+    if not findings:
+        return candidate
+    counts = Counter(d.rule_id for d in findings)
+    shown = ", ".join(
+        f"{rule} ({n})" for rule, n in sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    )
+    noun = "finding" if len(findings) == 1 else "findings"
+    return dataclasses.replace(candidate, blockers=(f"{len(findings)} {noun} as core: {shown}",))
 
 
 def _has_code(ctx: FileContext) -> bool:
@@ -157,10 +179,10 @@ def render_suggestion(suggestion: Suggestion, core: tuple[str, ...]) -> str:
         return "No shell module is pure yet.\n"
     lines: list[str] = []
     if suggestion.ready:
-        lines.append("Pure already; these could be core:")
+        lines.append("Ready to be core (pure, and no findings as core):")
         lines.extend(f"  {c.module}  ({_count(c.functions)})" for c in suggestion.ready)
     if suggestion.close:
-        lines.append("Close; what keeps these in the shell:")
+        lines.append("Close; fix these first:")
         for candidate in suggestion.close:
             lines.append(f"  {candidate.module}")
             lines.extend(f"    {blocker}" for blocker in candidate.blockers)
@@ -171,4 +193,6 @@ def render_suggestion(suggestion: Suggestion, core: tuple[str, ...]) -> str:
 
 
 def _count(functions: int) -> str:
+    if functions == 0:
+        return "classes only"
     return "1 function" if functions == 1 else f"{functions} functions"

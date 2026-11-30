@@ -5,7 +5,7 @@ import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import final
+from typing import Final, final
 
 from strictpy.catalog import KNOWN_IDS
 from strictpy.config.model import PURE_ZONES, Config, ProjectKind, Zone, zone_of
@@ -25,6 +25,8 @@ from strictpy.syntax.engine import SyntaxRule, parse_source, run_syntax_rules
 from strictpy.syntax.index import ProjectIndex, build_index
 from strictpy.syntax.rules import ALL_RULES
 from strictpy.syntax.rules.variants import string_tests
+
+IGNORED_AS_CORE: Final = frozenset({"LAY001"})
 
 
 @final
@@ -75,6 +77,28 @@ def check_analysis(
     )
     type_errors = () if facts is None or "MYPY" in config.disable else facts.type_errors
     return tuple(sorted((*analysis.failures, *type_errors, *found), key=sort_key))
+
+
+def findings_as_core(
+    source: Source,
+    ctx: FileContext,
+    config: Config,
+    rules: tuple[SyntaxRule, ...] = ALL_RULES,
+) -> tuple[Diagnostic, ...]:
+    """What a module would be told if it were core, after its suppressions. LAY001 (core
+    imports shell) is left out: whether its imports can be core too is a question about
+    the other modules (`suggest_core` answers it)."""
+    as_core = dataclasses.replace(ctx, zone=Zone.CORE)
+    return tuple(
+        diagnostic
+        for diagnostic in apply_suppressions(
+            run_syntax_rules(as_core, rules),
+            parse_suppressions(source.text, source.path),
+            KNOWN_IDS,
+        )
+        if diagnostic.rule_id not in config.disable | IGNORED_AS_CORE
+        and not diagnostic.rule_id.startswith("SUP")
+    )
 
 
 @final
