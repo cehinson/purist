@@ -23,6 +23,9 @@ PROJECT: Final = MappingProxyType(
             "@dataclass(frozen=True)\nclass Price:\n    amount: int\n"
         ),
         "app/uses_os.py": "import os\n\ndef cwd() -> int:\n    return 1\n",
+        "app/collect.py": (
+            "def names(n: int) -> list[str]:\n    found = [str(n)]\n    return found\n"
+        ),
         "app/orders.py": (
             "def show(n: int) -> None:\n    print(n)\n\n"
             "def double(n: int) -> int:\n    return n * 2\n"
@@ -61,12 +64,14 @@ def test_suggest_lists_pure_modules_and_what_keeps_others_out(
     assert cli.main(["zones", "--suggest"]) == 0
     assert capsys.readouterr().out == textwrap.dedent(
         """\
-        Pure already; these could be core:
-          app.models  (0 functions)
+        Ready to be core (pure, and no findings as core):
+          app.models  (classes only)
           app.pricing  (1 function)
           domain  (1 function)
           domain.rules  (1 function)
-        Close; what keeps these in the shell:
+        Close; fix these first:
+          app.collect
+            2 findings as core: EFF005 (1), IMM004 (1)
           app.orders
             show: calls `print()`
 
@@ -88,12 +93,12 @@ def test_suggest_with_nothing_pure(
 def test_render_suggestion_with_only_ready_or_only_close_modules() -> None:
     ready = Suggestion((Candidate("app.a", 2),), (), ("app.a",))
     assert render_suggestion(ready, ()) == (
-        "Pure already; these could be core:\n  app.a  (2 functions)\n\n"
+        "Ready to be core (pure, and no findings as core):\n  app.a  (2 functions)\n\n"
         'In [tool.strictpy]:\n  core = ["app.a"]\n'
     )
     close = Suggestion((), (Candidate("app.b", 1, ("f: calls `print()`",)),), ())
     assert render_suggestion(close, ()) == (
-        "Close; what keeps these in the shell:\n  app.b\n    f: calls `print()`\n"
+        "Close; fix these first:\n  app.b\n    f: calls `print()`\n"
     )
 
 

@@ -127,7 +127,7 @@ def _suggest(
     config = _with_inferred_io(root, config, sources, fast=False)
     analysis = analyze_sources(sources, config, facts, _allowlist(config, facts))
     _note_coverage(facts, sources, config, analysis.untyped_calls())
-    sys.stdout.write(render_suggestion(suggest_core(analysis), config.core))
+    sys.stdout.write(render_suggestion(suggest_core(analysis, config), config.core))
     return EXIT_CLEAN
 
 
