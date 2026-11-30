@@ -50,7 +50,9 @@ def string_tests(ctx: FileContext) -> Iterator[tuple[str, str]]:
     an `if`/`elif` chain whose branches compare it with strings, or a `match` with string
     cases, with two or more strings in all. Picking out values is not dispatch: a filter
     (`rule.id in {"A", "B"}`) or a test (`assert rule.id == "A"`) looks at a few values of a
-    field that may hold many."""
+    field that may hold many. Neither is a dispatch whose fallback uses the value itself
+    (`if token.value == "true": ... else: Name(token.value)`): the strings are special
+    cases of a field that is open."""
     view = ctx.semantic
     if view is None or ctx.is_test:
         return
@@ -58,14 +60,22 @@ def string_tests(ctx: FileContext) -> Iterator[tuple[str, str]]:
         match node:
             case ast.Match(subject=ast.Attribute() as field, cases=cases):
                 tests = tuple((field, _case_literals(c.pattern)) for c in cases)
+                fallback = tuple(s for c in cases if not _case_literals(c.pattern) for s in c.body)
             case ast.If() if not _is_elif(node, ctx):
                 tests = _chain_tests(node)
+                fallback = _chain_else(node)
             case _:
                 continue
+        reads = frozenset(
+            ast.unparse(n)
+            for statement in fallback
+            for n in ast.walk(statement)
+            if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load)
+        )
         branches: dict[str, list[tuple[str, ...]]] = {}
         for field, literals in tests:
             name = _declared_str_field(field, view) if literals else None
-            if name is not None:
+            if name is not None and ast.unparse(field) not in reads:
                 branches.setdefault(name, []).append(literals)
         for name, found in branches.items():
             if len(found) >= 2:  # one branch is a filter, two are a dispatch
@@ -93,6 +103,17 @@ def _chain_tests(node: ast.If) -> tuple[tuple[ast.Attribute, tuple[str, ...]], .
             case _:
                 current = None
     return tuple(found)
+
+
+def _chain_else(node: ast.If) -> tuple[ast.stmt, ...]:
+    """The final `else` of an `if`/`elif` chain; empty if there is none."""
+    current = node
+    while True:
+        match current.orelse:
+            case [ast.If() as nested]:
+                current = nested
+            case rest:
+                return tuple(rest)
 
 
 def _compared_literals(

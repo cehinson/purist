@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install format lint test versions mypy-latest corpus selfcheck check
+.PHONY: help install format lint test versions mypy-latest corpus selfcheck check release
 
 # strictpy supports Python 3.12 and newer. `make versions` runs the tests on each one.
 PYTHONS := 3.12 3.13 3.14 3.15
@@ -50,4 +50,16 @@ corpus: ## Check 25 pinned open-source projects with BASE (default main) and thi
 selfcheck: ## Run strictpy on its own source and tests
 	uv run strictpy check src tests
 
-check: lint test selfcheck ## Run everything CI runs
+check: lint test selfcheck ## Run lint, tests and selfcheck
+
+VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+release: check ## Build the package, install it in a fresh environment and run it
+	rm -rf dist
+	uv build -q
+	@tmp=$$(mktemp -d); \
+	uv venv -q $$tmp/venv && \
+	VIRTUAL_ENV=$$tmp/venv uv pip install -q dist/*.whl && \
+	$$tmp/venv/bin/strictpy --version && \
+	$$tmp/venv/bin/strictpy check --fast src > /dev/null; \
+	status=$$?; rm -rf $$tmp; exit $$status
+	@echo "Built dist/ for $(VERSION). To release: git tag v$(VERSION) && git push origin v$(VERSION)"

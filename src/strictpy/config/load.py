@@ -35,7 +35,7 @@ _LIST_KEYS: Final = frozenset(
 _STRING_KEYS: Final = frozenset({"baseline"})
 _INTEGER_KEYS: Final = frozenset({"suppression_budget"})
 _CHOICE_KEYS: Final = frozenset({"kind", "raise_policy"})
-_KNOWN_KEYS: Final = _LIST_KEYS | _STRING_KEYS | _INTEGER_KEYS | _CHOICE_KEYS
+KNOWN_KEYS: Final = _LIST_KEYS | _STRING_KEYS | _INTEGER_KEYS | _CHOICE_KEYS
 
 
 def find_pyproject(start: Path) -> Path | None:
@@ -64,7 +64,7 @@ def load_config(pyproject: Path) -> ConfigResult:
 
 def parse_config(raw: Mapping[str, object]) -> ConfigResult:
     """Validate a raw `[tool.strictpy]` table."""
-    unknown = sorted(set(raw) - _KNOWN_KEYS)
+    unknown = sorted(set(raw) - KNOWN_KEYS)
     if unknown:
         return ConfigError(f"unknown key(s) in [tool.strictpy]: {', '.join(unknown)}")
     lists = _list_values(raw)
