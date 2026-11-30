@@ -19,6 +19,7 @@ ENUM_BASES: Final = frozenset(
 )
 PROTOCOL_BASES: Final = frozenset({"typing.Protocol", "typing_extensions.Protocol"})
 NAMED_TUPLE_BASES: Final = frozenset({"typing.NamedTuple", "typing_extensions.NamedTuple"})
+TYPED_DICT_BASES: Final = frozenset({"typing.TypedDict", "typing_extensions.TypedDict"})
 PYDANTIC_BASES: Final = frozenset({"pydantic.BaseModel", "pydantic.main.BaseModel"})
 CONFIG_DICTS: Final = frozenset({"pydantic.ConfigDict", "pydantic.config.ConfigDict"})
 NEUTRAL_BASES: Final = frozenset(
@@ -27,8 +28,7 @@ NEUTRAL_BASES: Final = frozenset(
         "typing.Generic",
         "typing_extensions.Generic",
         "abc.ABC",
-        "typing.TypedDict",
-        "typing_extensions.TypedDict",
+        *TYPED_DICT_BASES,
         "builtins.dict",
         "builtins.list",
         "builtins.set",

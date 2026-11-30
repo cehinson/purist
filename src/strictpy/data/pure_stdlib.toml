@@ -27,6 +27,9 @@ pure = [
     "builtins.list.*", "builtins.dict.*", "builtins.set.*", "builtins.bytearray.*",
     "builtins.BaseException.*", "builtins.BaseExceptionGroup.*", "builtins.ExceptionGroup.*",
     "sys.intern",
+    # Python's own settings, fixed for the life of the process
+    "sys.getdefaultencoding", "sys.getfilesystemencoding", "sys.getfilesystemencodeerrors",
+    "sys.getrecursionlimit", "sys.getsizeof",
 
     # Pure modules (and their C implementations)
     "_hashlib.*", "_operator.*", "_collections.*", "_functools.*",

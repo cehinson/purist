@@ -48,9 +48,10 @@ SHOWN_LITERALS: Final = 6
 def string_tests(ctx: FileContext) -> Iterator[tuple[str, str]]:
     """(field, literal) for each dispatch in the file on a project class's `str` field:
     an `if`/`elif` chain whose branches compare it with strings, or a `match` with string
-    cases, with two or more strings in all. Picking out values is not dispatch: a filter
-    (`rule.id in {"A", "B"}`) or a test (`assert rule.id == "A"`) looks at a few values of a
-    field that may hold many. Neither is a dispatch whose fallback uses the value itself
+    cases, with two or more strings in all, each a word. Picking out values is not
+    dispatch: a filter (`rule.id in {"A", "B"}`) or a test (`assert rule.id == "A"`) looks
+    at a few values of a field that may hold many. Neither is a dispatch whose fallback
+    uses the value itself
     (`if token.value == "true": ... else: Name(token.value)`): the strings are special
     cases of a field that is open."""
     view = ctx.semantic
@@ -78,8 +79,15 @@ def string_tests(ctx: FileContext) -> Iterator[tuple[str, str]]:
             if name is not None and ast.unparse(field) not in reads:
                 branches.setdefault(name, []).append(literals)
         for name, found in branches.items():
-            if len(found) >= 2:  # one branch is a filter, two are a dispatch
+            if len(found) >= 2 and all(_names_a_kind(s) for literals in found for s in literals):
+                # one branch is a filter, two are a dispatch
                 yield from ((name, literal) for literals in found for literal in literals)
+
+
+def _names_a_kind(literal: str) -> bool:
+    """`"active"`, `"websocket.send"`: a word. Punctuation (`"("`, `","`) is a piece of open
+    text, like a token's."""
+    return any(character.isalpha() for character in literal)
 
 
 def _is_elif(node: ast.If, ctx: FileContext) -> bool:
