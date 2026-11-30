@@ -35,6 +35,9 @@ before 1.0, a minor version may add rules or change what a rule reports.
   no longer blocks purity; reading `sys.getfilesystemencoding()` and similar is pure.
 - Messages show literal values (`Literal['a', 'b', and 3 more]`), and the fix for a
   sqlite3 connection closed in `finally` is `contextlib.closing`.
+- RES001 reports a resource opened in a `@contextmanager` or `@asynccontextmanager`
+  function and not closed by `with`: what such a function yields is only lent to the
+  caller's `with` block.
 - EFF002 reports repeated calls to the same function once per function, listing the other
   lines.
 - EFF004, EFF002 and purity follow objects through aliases, loops, shallow copies,
