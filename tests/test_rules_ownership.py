@@ -231,6 +231,31 @@ def rename(store: Store, key: str, items: list[Item]) -> None:
 """
         )
 
+    def test_eff004_properties_are_calls(self) -> None:
+        self.assert_typed_marks(
+            """
+            from dataclasses import dataclass, field
+
+            @dataclass
+            class Song:
+                name: str
+                tags: list[str] = field(default_factory=list)
+
+                @property
+                def json(self) -> dict[str, object]:
+                    return {"name": self.name}
+
+                @property
+                def labels(self) -> list[str]:
+                    return self.tags
+
+            def tag(song: Song) -> None:
+                data = song.json
+                data["name"] = "x"
+                song.labels.append("x")  # E: EFF004
+            """
+        )
+
     def test_eff004_changes_to_what_library_calls_return(self) -> None:
         self.assert_typed_marks(
             STORE

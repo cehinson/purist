@@ -96,7 +96,7 @@ from strictpy.semantic.facts import (
     UnknownT,
     Variable,
 )
-from strictpy.semantic.ownership import SAME, Binds, Owner, Parameter, Returns
+from strictpy.semantic.ownership import LIMIT, SAME, Binds, Owner, Parameter, Returns
 
 MYPY_RULE_ID: Final = "MYPY"
 EXHAUSTIVE: Final = "exhaustive-match"
@@ -593,18 +593,21 @@ def _result_variables(t: Type) -> tuple[TypeVarType, ...]:
     return tuple(found)
 
 
-def _depth(t: Type, variable: TypeVarType) -> int | None:
+def _depth(t: Type, variable: TypeVarType, budget: int = LIMIT) -> int | None:
     """How many layers into a value of type `t` a `variable` is: 0 for `T`, 1 for
-    `list[T]`; None if it isn't there; `TAKES_FUNCTION` inside a callable or `type[T]`."""
+    `list[T]`; None if it isn't there; `TAKES_FUNCTION` inside a callable or `type[T]`.
+    Only `budget` levels down, so a recursive alias (`Json = list[Json] | ...`) ends."""
+    if budget == 0:
+        return None
     proper = get_proper_type(t)
     match proper:
         case TypeVarType(id=found) if found == variable.id:
             return 0
         case Instance(args=parts) | TupleType(items=parts):
-            inner = _depths(parts, variable)
+            inner = _depths(parts, variable, budget - 1)
             return inner if inner is None or inner == TAKES_FUNCTION else inner + 1
         case UnionType(items=parts):
-            return _depths(parts, variable)
+            return _depths(parts, variable, budget - 1)
         case CallableType(ret_type=made) | TypeType(item=made):
             # A function passed in may make a `T`; one that only takes `T`s (a sort key)
             # can't. `type[T]` makes them.
@@ -614,8 +617,8 @@ def _depth(t: Type, variable: TypeVarType) -> int | None:
             return None
 
 
-def _depths(parts: Sequence[Type], variable: TypeVarType) -> int | None:
-    found = tuple(depth for part in parts if (depth := _depth(part, variable)) is not None)
+def _depths(parts: Sequence[Type], variable: TypeVarType, budget: int) -> int | None:
+    found = tuple(depth for part in parts if (depth := _depth(part, variable, budget)) is not None)
     if TAKES_FUNCTION in found:
         return TAKES_FUNCTION
     return min(found, default=None)
