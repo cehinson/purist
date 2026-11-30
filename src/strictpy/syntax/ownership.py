@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final, final
 
-from strictpy.semantic.facts import TypeObjT
+from strictpy.semantic.facts import NamedT, TypeObjT
 from strictpy.semantic.ownership import (
     IMMUTABLE,
     OWN,
@@ -72,7 +72,10 @@ class Owners:
         match expr:
             case ast.Name(id=name):
                 return self.names.get(name, SHARED)  # not bound here: a global or builtin
-            case ast.Attribute(value=value):
+            case ast.Attribute(value=value, attr=attr):
+                getter = self._property(value, attr)
+                if getter is not None:  # runs code, which may build a new value
+                    return Owner(Result(getter, Operands(receiver=self.of(value))))
                 return self.of(value).inside()
             case ast.Subscript(value=value, slice=ast.Slice()):
                 return self.of(value).copied()
@@ -136,6 +139,17 @@ class Owners:
         if view is not None and t is not None and view.judge.is_mutable_container(t):
             return IMMUTABLE  # no new value: joins to the name's other bindings
         return OWN
+
+    def _property(self, value: ast.expr, attr: str) -> str | None:
+        """`Class.attr` when `value.attr` is a property (or another method) of `value`'s
+        class rather than a stored attribute. What it returns is that method's to say: for
+        a project class, its code; otherwise it counts as new."""
+        view = self.view
+        t = None if view is None else view.type_of(value)
+        if view is None or not isinstance(t, NamedT):
+            return None
+        facts = view.class_facts(t.fullname)
+        return f"{t.fullname}.{attr}" if facts is not None and attr in facts.methods else None
 
     def _container(self, elements: Sequence[ast.expr], *, new: bool) -> Owner:
         parts = (
@@ -241,7 +255,7 @@ def ownership(  # noqa: PLR0913
     names = _solve((*found, *others), shared, view, qualified)
     owners = Owners(names, view, qualified)
     binds = Binds.INSTANCE if on_instance else Binds.CLASS if is_method else Binds.FUNCTION
-    results = _returned(func)
+    results = _returned(func, nodes)
     returns = None if results is None else returned((owners.of(r) for r in results), binds)
     return Ownership(owners, returns)
 
@@ -419,25 +433,20 @@ def _solve(
     return MappingProxyType(dict.fromkeys(names, OWN))  # pragma: no cover - LIMIT bounds it
 
 
-def _returned(func: Function) -> tuple[ast.expr, ...] | None:
-    """The values `func` itself returns; None if it is a generator or a coroutine, whose
-    result is always new."""
+def _returned(func: Function, nodes: Sequence[ast.AST]) -> tuple[ast.expr, ...] | None:
+    """The values `func` itself returns, not its nested functions; None if it is a
+    generator or a coroutine, whose result is always new."""
     if isinstance(func, ast.AsyncFunctionDef):
         return None
-    own = _own_nodes(func)
+    exits = tuple(n for n in nodes if isinstance(n, ast.Return | ast.Yield | ast.YieldFrom))
+    nested = tuple(n for n in nodes if isinstance(n, SCOPES) and n is not func)
+    inner = frozenset(id(n) for scope in nested for n in ast.walk(scope))
+    own = tuple(n for n in exits if id(n) not in inner)
     if any(isinstance(node, ast.Yield | ast.YieldFrom) for node in own):
         return None
     return tuple(
         node.value for node in own if isinstance(node, ast.Return) and node.value is not None
     )
-
-
-def _own_nodes(func: Function) -> tuple[ast.AST, ...]:
-    """`func`'s nodes, without those of functions nested in it."""
-    found: list[ast.AST] = [func]
-    for node in found:  # breadth first; `found` grows as it goes
-        found.extend(child for child in ast.iter_child_nodes(node) if not isinstance(child, SCOPES))
-    return tuple(found)
 
 
 def _new(owner: Owner) -> Owner:

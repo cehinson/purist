@@ -302,6 +302,8 @@ class MypyBackendTest(unittest.TestCase):
             "def deep(d: dict[str, tuple[int, T]]) -> T:\n    return d['k'][1]\n"
             "def named(**kw: T) -> T:\n    return kw['k']\n"
             "def first_made(fs: list[Callable[[], T]], x: T) -> T:\n    return x\n"
+            "type Nested[V] = list[Nested[V]] | V\n"
+            "def flat(x: Nested[T]) -> T:\n    raise ValueError\n"
         )
         source = (
             "import copy, heapq\n"
@@ -313,6 +315,7 @@ class MypyBackendTest(unittest.TestCase):
             "    helper.untyped(h)\n    helper.build(int)\n    helper.made(lambda: 1, 2)\n"
             "    helper.keyed(h, key=abs)\n    helper.deep({'k': (1, h)})\n"
             "    helper.named(k=h)\n    helper.first_made([lambda: 1], 2)\n"
+            "    helper.flat([1])\n"
         )
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -327,6 +330,10 @@ class MypyBackendTest(unittest.TestCase):
         self.assertEqual(
             returns["helper.deep"],
             (Returns((Owner(Parameter("d", 0), Layers(-2, 0)),), positional=(1, 1)),),
+        )
+        self.assertEqual(  # a recursive alias: as deep as it goes, the nearest `T` counts
+            returns["helper.flat"],
+            (Returns((Owner(Parameter("x", 0), Layers(0, 1)),), positional=(1, 1)),),
         )
         made = (
             "helper.untyped",
