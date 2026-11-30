@@ -35,15 +35,15 @@ class TestCodeTest(RuleTestCase):
         class RacedSweeps(Sweeps):{sum}
             pass
 
-        LIMIT = 3  # E: MOD002
+        LIMIT = 3{mod}
         """
 
-    def test_test_doubles_may_keep_state_and_subclass(self) -> None:
-        source = self.SOURCE.format(imm="", sum="")
+    def test_test_doubles_and_test_data_may_keep_state_and_subclass(self) -> None:
+        source = self.SOURCE.format(imm="", sum="", mod="")
         self.assert_marks(source, zone=Zone.SHELL, is_test=True)
 
     def test_same_code_outside_tests_is_reported(self) -> None:
-        source = self.SOURCE.format(imm="  # E: IMM002", sum="  # E: SUM004")
+        source = self.SOURCE.format(imm="  # E: IMM002", sum="  # E: SUM004", mod="  # E: MOD002")
         self.assert_marks(source, zone=Zone.SHELL)
 
 

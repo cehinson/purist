@@ -39,6 +39,7 @@ ERR002: Final = RuleMeta(
 )
 ERR003: Final = RuleMeta(
     id="ERR003",
+    in_tests=False,
     title="No import fallbacks",
     zones=NOT_ROOT,
     level=Level.SYNTAX,
@@ -47,6 +48,7 @@ ERR003: Final = RuleMeta(
 )
 ERR004: Final = RuleMeta(
     id="ERR004",
+    in_tests=False,
     title="No catch-alls in the shell",
     zones=frozenset({Zone.SHELL}),
     level=Level.SYNTAX,

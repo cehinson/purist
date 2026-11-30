@@ -31,6 +31,7 @@ RES002: Final = RuleMeta(
 )
 RES003: Final = RuleMeta(
     id="RES003",
+    in_tests=False,
     title="Classes that close are context managers",
     zones=ALL_ZONES,
     level=Level.TYPED,

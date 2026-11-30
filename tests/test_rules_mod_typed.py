@@ -34,7 +34,7 @@ class Mod001TypedTest(RuleTestCase):
             zone=Zone.SHELL,
         )
 
-    def test_mod001_tests_report_only_shared_containers(self) -> None:
+    def test_mod001_test_data_is_not_reported(self) -> None:
         self.assert_typed_marks(
             """
             from typing import Final
@@ -46,8 +46,10 @@ class Mod001TypedTest(RuleTestCase):
                 pass
 
             runner: Final = Runner()
-            SETTINGS: Final = load()  # E: MOD001
-            NAMES: Final = ["a"]  # E: MOD001
+            SETTINGS: Final = load()
+            NAMES: Final = ["a"]
+            CASES = [("a", 1), ("b", 2)]
+            LIMIT = 3
             """,
             zone=Zone.SHELL,
             is_test=True,

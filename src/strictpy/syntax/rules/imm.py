@@ -67,6 +67,7 @@ IMM002: Final = RuleMeta(
 )
 IMM006: Final = RuleMeta(
     id="IMM006",
+    in_tests=False,
     title="Class attributes are immutable",
     zones=ALL_ZONES,
     level=Level.SYNTAX,

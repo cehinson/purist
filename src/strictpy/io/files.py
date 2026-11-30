@@ -4,7 +4,7 @@ from pathlib import Path, PurePosixPath
 from typing import Final
 
 from strictpy.check import Source
-from strictpy.config.model import Config
+from strictpy.config.model import Config, is_test_path
 from strictpy.model.diagnostics import Diagnostic, Span
 
 SKIPPED_DIRECTORIES: Final = frozenset(
@@ -52,7 +52,7 @@ def load_sources(
                 is_package=is_package,
                 is_core_test=_under(display, config.core_tests),
                 text=text,
-                is_test=_under(display, config.tests),
+                is_test=is_test_path(display, config.tests),
             )
         )
     return tuple(sources), tuple(errors)
