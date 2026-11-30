@@ -18,5 +18,3 @@ wheels/
 # Editor settings
 .idea/
 
-# make corpus report
-corpus-diff.txt
