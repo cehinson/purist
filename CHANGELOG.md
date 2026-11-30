@@ -25,8 +25,16 @@ before 1.0, a minor version may add rules or change what a rule reports.
   modules) and calls to methods that change an object the function was given.
 - Which libraries do I/O is also worked out from their installed source. The result is
   cached in `.strictpy_cache/`.
-- strictpy warns when mypy can't see an imported package, so missing types don't look like
-  a clean result.
+- One note says what the type tier couldn't see: the share of calls with types, and the
+  imported packages mypy can't find. Missing types don't look like a clean result.
+- Test files are found by convention too: any `tests` or `test` directory, `test_*.py`,
+  `*_test.py`, `*_tests.py` and `conftest.py`. Rules about production design skip them,
+  now including MOD001, MOD002, IMM006, ERR003, ERR004 and RES003.
+- Fewer false positives: USE001 in `try` bodies and for calls given a function; IMM007 in
+  a class's own dunder methods; RES002 in `__enter__`; SUM006 for punctuation; `super()`
+  no longer blocks purity; reading `sys.getfilesystemencoding()` and similar is pure.
+- Messages show literal values (`Literal['a', 'b', and 3 more]`), and the fix for a
+  sqlite3 connection closed in `finally` is `contextlib.closing`.
 - EFF002 reports repeated calls to the same function once per function, listing the other
   lines.
 - EFF004, EFF002 and purity follow objects through aliases, loops, shallow copies,
@@ -36,7 +44,10 @@ before 1.0, a minor version may add rules or change what a rule reports.
 
 ### Commands and settings
 
-- `strictpy zones --suggest` lists modules that are already pure and could be core.
+- `strictpy zones --suggest` lists modules that are ready to be core: pure, and with
+  nothing the core rules would report. Modules that are close come with what to fix.
+- `strictpy check` ends with a summary by rule, showing what `--fix` handles and where a
+  rule's findings cluster.
 - New setting `enable` for rules that are off by default.
 - A pre-commit hook, `strictpy-fast`.
 - Files named on the command line are skipped if `exclude` covers them.

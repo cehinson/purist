@@ -41,7 +41,22 @@ uv add --dev "strictpy[types] @ git+ssh://git@github.com/cehinson/strictpy"
    uv run strictpy check
    ```
 
-2. List modules that are already pure:
+   It first says what it couldn't check, then ends with a summary by rule. Where a rule's
+   findings sit in one folder, the summary says so: often test data to add to `exclude`.
+
+   ```text
+   strictpy: types for 75% of calls. mypy can't find 3 imported packages: click, jinja2,
+   yaml. Install the project's dependencies where strictpy runs to check the rest.
+   ...
+   Found 412 problems in 57 files. 120 fixable with `strictpy check --fix`.
+
+     MOD002     120  Module-level constants are Final          all fixable
+     MOD003      64  No side effects at import time            47 in tests/scripts/
+     ...
+   ```
+
+2. List modules that are ready to be core: pure, and with nothing the core rules would
+   report. Modules that are close are listed with what to fix first.
 
    ```sh
    uv run strictpy zones --suggest
@@ -55,7 +70,7 @@ uv add --dev "strictpy[types] @ git+ssh://git@github.com/cehinson/strictpy"
    composition_root = ["myapp.main"]
    ```
 
-4. On an existing codebase, record current problems with `strictpy baseline`. After that, only new problems fail.
+4. On an existing codebase, set `baseline = "strictpy-baseline.json"` and record current problems with `strictpy baseline`. After that, only new problems fail.
 
 ## Zones
 
@@ -101,7 +116,7 @@ Settings go in `[tool.strictpy]` in `pyproject.toml`.
 | `core` | `[]` | Modules in the core zone. |
 | `kernel` | `[]` | Modules in the kernel zone. |
 | `composition_root` | `[]` | Entry-point modules. |
-| `tests` | `["tests"]` | Test directories. Rules about object design skip them. |
+| `tests` | `["tests"]` | More test directories, besides `tests/`, `test/` and `test_*.py` files anywhere. Rules about production design skip tests. |
 | `core_tests` | `[]` | Test directories for core code. These may not use mocks. |
 | `kind` | `"application"` | Set to `"library"` for a library. |
 | `raise_policy` | depends on `kind` | `"preconditions"` lets core raise `ValueError` and `TypeError` for bad arguments. |

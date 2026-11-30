@@ -46,6 +46,9 @@ def test_rules_doc_gives_each_rule_its_level_and_opt_in() -> None:
         assert level is not None, rule_id
         assert meta.level.value in re.findall(r"\b[STG]\b", level.group(1)), rule_id
         assert ("off by default" in section) == meta.opt_in, rule_id
+        zones = re.search(r"\*\*Zones:\*\* ([^·\n]+)", section)
+        assert zones is not None, rule_id
+        assert ("not in tests" in zones.group(1)) == (not meta.in_tests), rule_id
 
 
 def test_readme_lists_every_setting() -> None:

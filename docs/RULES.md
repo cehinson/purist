@@ -10,9 +10,18 @@ graph of the whole project, which also comes from mypy.
 Some rules are off by default. They are correct, but report more than most projects will
 act on. Turn them on with `enable = ["ERR005"]`.
 
-Test code is checked too. Rules marked "not in tests" are about object design, which test
-code breaks on purpose: fakes keep state, test doubles subclass real classes, and tests
-wire concrete objects. A test suite's `conftest.py` counts as its composition root.
+Test code is checked too, for what makes a test wrong or flaky: leaks, effects at import
+time, races. Rules marked "not in tests" are about how production code should be designed,
+which test code breaks on purpose: fakes keep state, test doubles subclass real classes,
+tests wire concrete objects, keep data at module level, catch `Exception` to look at it,
+and skip when an optional package is missing. A test suite's `conftest.py` counts as its
+composition root.
+
+A file is test code if it is:
+
+- under a directory named `tests` or `test`, anywhere in the project;
+- named `test_*.py`, `*_test.py`, `*_tests.py` or `conftest.py`;
+- under one of the directories in the `tests` setting, for other layouts.
 
 A type strictpy can't read, or `Any`, never counts as mutable or impure. When a type is
 mutable because of something inside it, the message names that part.
@@ -354,7 +363,7 @@ def total(items: Sequence[Item]) -> Money: ...   # ✅
 ```
 
 ### IMM006 — Class attributes are immutable and `Final`
-**Zones:** all · **Level:** S (literals), T (other values)
+**Zones:** all, not in tests · **Level:** S (literals), T (other values)
 
 A mutable class attribute is state shared by every instance. Field declarations are not
 state and are skipped: descriptors such as ORM columns, field factories
@@ -370,9 +379,9 @@ class Registry:
 ### IMM007 — `object.__setattr__` only while constructing
 **Zones:** all · **Level:** S
 
-It is the only way to set a derived field on a frozen class. Anywhere but in `__init__`,
-`__new__`, `__post_init__`, `__attrs_post_init__` or `__setstate__`, it breaks
-immutability.
+It is the only way to set a derived field on a frozen class. Anywhere but in the class's
+own dunder methods (`__init__`, `__post_init__`, `__setstate__`, `__copy__`, its own
+`__setattr__`, ...), it breaks immutability.
 
 ```python
 def __post_init__(self) -> None:
@@ -389,10 +398,9 @@ def rename(self, name: str) -> None:
 Importing a module does nothing, and module-level values are constants.
 
 ### MOD001 — Module-level values are deeply immutable
-**Zones:** all · **Level:** T (S for literals)
+**Zones:** all, not in tests · **Level:** T (S for literals)
 
-A mutable module-level value is a global variable. In tests, only shared mutable
-containers are reported, since tests that change them affect each other.
+A mutable module-level value is a global variable.
 
 In the shell, objects a framework expects at module level are allowed: FastAPI and Flask
 apps and routers, Typer and Click commands, Celery apps, SQLAlchemy tables, loggers,
@@ -405,7 +413,7 @@ DEFAULT_HEADERS: Final = MappingProxyType({"Accept": "json"})  # ✅
 ```
 
 ### MOD002 — Module-level constants are `Final`
-**Zones:** all · **Level:** S
+**Zones:** all, not in tests · **Level:** S
 
 Without `Final`, a constant can be reassigned and becomes a global. `strictpy check --fix`
 adds `Final` and its import. Type aliases get their own message, since `Final` would stop
@@ -598,7 +606,7 @@ A `str` field that the code dispatches on, in an `if`/`elif` chain or a `match` 
 more string cases, is a closed set of cases the type checker can't see. A typo is never
 caught, and no `match` on it is checked for a missing case. A single comparison, or a
 filter like `rule.id in {"A", "B"}`, is not dispatch and doesn't count. Neither does test
-code.
+code, nor strings without a letter: a token's text compared with `"("` is open text.
 
 ```python
 @dataclass(frozen=True)
@@ -669,7 +677,7 @@ def withdraw(acct: Account, amt: Money) -> Withdrawn | Insufficient:
 ```
 
 ### ERR003 — No import fallbacks
-**Zones:** all but root · **Level:** S
+**Zones:** all but root, not in tests · **Level:** S
 
 A fallback import makes the program behave differently depending on what is installed. A
 handler that raises a clearer error is fine. With `kind = "library"`, an optional extra
@@ -683,7 +691,7 @@ except ImportError:
 ```
 
 ### ERR004 — No catch-alls in the shell
-**Zones:** shell · **Level:** S
+**Zones:** shell, not in tests · **Level:** S
 
 Catch what you can handle. The one catch-all for crash reports belongs at the entry point.
 A catch-all that re-raises, or logs the traceback, is allowed: cleanup code and loops over
@@ -776,7 +784,10 @@ with ThreadPoolExecutor() as pool:  # ✅
 **Zones:** all · **Level:** S
 
 `with` closes on every path, including exceptions. This reports `x.close()` (or `release`,
-`shutdown`, ...) in a `finally` block, and a bare `lock.acquire()`.
+`shutdown`, ...) in a `finally` block, and a bare `lock.acquire()`. A class's own
+`__enter__` may acquire, and its `__exit__` release: that is how a context manager is
+written. A sqlite3 connection's `with` commits but doesn't close, so its fix is
+`with contextlib.closing(conn):`.
 
 ```python
 lock.acquire()                      # ❌
@@ -790,7 +801,7 @@ with lock:                          # ✅
 ```
 
 ### RES003 — Classes that close are context managers
-**Zones:** all · **Level:** T
+**Zones:** all, not in tests · **Level:** T
 
 If a class has a lifetime, callers should be able to manage it with `with`. A class with
 `close()`, `aclose()` or `shutdown()` needs `__enter__` or `__aenter__`. Protocols are
@@ -816,9 +827,10 @@ class Client:                       # ✅
 **Zones:** all, not in tests · **Level:** G
 
 A pure call does nothing but return its result, so a pure call on a line of its own is a
-mistake. Not reported: calls that return `None`, calls in a `try` body (run to see whether
-they raise), methods on mutable objects (they may change the object), `next()` and
-`iter()`, and calls whose arguments contain calls.
+mistake. Not reported: calls that return `None`, calls anywhere in a `try` body (run to
+see whether they raise), methods on mutable objects (they may change the object), `next()`
+and `iter()`, calls whose arguments contain calls, and calls given a function that isn't
+known to be pure (`re.sub(pattern, record, text)`).
 
 ```python
 name.strip()                    # ❌
