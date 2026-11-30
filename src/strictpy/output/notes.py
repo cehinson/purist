@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 from typing import Final
 
+from strictpy.config.model import is_test_path
 from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import RuleMeta
 
@@ -13,8 +14,8 @@ TABLE_FROM: Final = 20
 """Above this many findings, the run ends with a table by rule."""
 CLUSTER_SHARE: Final = 0.5
 CLUSTER_FROM: Final = 20
-"""A rule's findings cluster in a folder when it holds at least half of them, and there are
-at least this many: usually test data or generated code that belongs in `exclude`."""
+"""A rule's findings cluster in a folder of test code when it holds at least half of them,
+and there are at least this many."""
 UNTYPED_SHOWN: Final = 0.05
 """Below this share of untyped calls, saying so would be noise: a few calls on lines the
 backend skips, or values typed `Any` on purpose."""
@@ -27,9 +28,11 @@ def summary(
     *,
     baselined: int = 0,
     has_baseline: bool = True,
+    tests: tuple[str, ...] = (),
 ) -> str:
     """How the check went: one line, and above `TABLE_FROM` findings a table by rule with
-    where each clusters, and what to do next."""
+    where each clusters in test code, and what to do next. `tests` is the `tests`
+    setting."""
     hidden = f" ({baselined:,} more in the baseline)" if baselined else ""
     found = len(diagnostics)
     if found == 0:
@@ -46,10 +49,7 @@ def summary(
     for diagnostic in diagnostics:
         by_rule.setdefault(diagnostic.rule_id, []).append(diagnostic)
     ranked = sorted(by_rule.items(), key=lambda item: (-len(item[1]), item[0]))
-    everywhere = _folders(diagnostics)
-    rows = "".join(
-        _row(rule, found_here, rules.get(rule), everywhere, found) for rule, found_here in ranked
-    )
+    rows = "".join(_row(rule, found_here, rules.get(rule), tests) for rule, found_here in ranked)
     start = (
         ""
         if has_baseline
@@ -60,18 +60,14 @@ def summary(
 
 
 def _row(
-    rule: str,
-    found: Sequence[Diagnostic],
-    meta: RuleMeta | None,
-    everywhere: Mapping[str, int],
-    total: int,
+    rule: str, found: Sequence[Diagnostic], meta: RuleMeta | None, tests: tuple[str, ...]
 ) -> str:
     title = "" if meta is None else meta.title
     fixable = sum(d.autofix is not None for d in found)
     notes = (
         *(("all fixable",) if fixable == len(found) else ()),
         *((f"{fixable:,} fixable",) if 0 < fixable < len(found) else ()),
-        *_cluster(found, everywhere, total),
+        *_cluster(found, tests),
     )
     note = f"  {', '.join(notes)}" if notes else ""
     return f"  {rule:7} {len(found):6,}  {title:42}{note}".rstrip() + "\n"
@@ -86,20 +82,19 @@ def _folders(found: Sequence[Diagnostic]) -> MappingProxyType[str, int]:
     return MappingProxyType(folders)
 
 
-def _cluster(
-    found: Sequence[Diagnostic], everywhere: Mapping[str, int], total: int
-) -> tuple[str, ...]:
-    """`47 in tests/exceptions/source/`: the deepest folder holding at least half of a
-    rule's findings, and twice the share it holds of all findings: the rule is about that
-    folder, not just where the code is."""
+def _cluster(found: Sequence[Diagnostic], tests: tuple[str, ...]) -> tuple[str, ...]:
+    """`475 in tests/exceptions/source/`: the deepest folder of test code holding at least
+    half of a rule's findings. A rule that still runs in tests and piles up in one folder
+    there is usually looking at scripts or data the tests use, which belong in `exclude`.
+    Production folders get no note: that a rule's findings are in the package says
+    nothing."""
     if len(found) < CLUSTER_FROM:
         return ()
     deepest = max(
         (
             (folder.count("/"), count, folder)
             for folder, count in _folders(found).items()
-            if count >= CLUSTER_SHARE * len(found)
-            and count / len(found) >= 2 * everywhere[folder] / total
+            if count >= CLUSTER_SHARE * len(found) and is_test_path(f"{folder}/_", tests)
         ),
         default=None,
     )

@@ -55,8 +55,8 @@ uv add --dev "strictpy[types] @ git+ssh://git@github.com/cehinson/strictpy"
      ...
    ```
 
-2. List modules that are ready to be core: pure, and with nothing the core rules would
-   report. Modules that are close are listed with what to fix first.
+2. List modules that are ready to be core: pure, and with nothing more the core rules
+   would report. Modules that are close are listed with what to fix first.
 
    ```sh
    uv run strictpy zones --suggest

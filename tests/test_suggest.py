@@ -17,7 +17,10 @@ PROJECT: Final = MappingProxyType(
         "pyproject.toml": '[tool.strictpy]\ncore = ["existing"]\n',
         "app/__init__.py": "",
         "app/__main__.py": "def run() -> int:\n    return 1\n",
-        "app/pricing.py": "def total(xs: tuple[int, ...]) -> int:\n    return sum(xs)\n",
+        "app/pricing.py": (
+            "RATE = 2  # MOD002 here already: being core adds nothing\n\n"
+            "def total(xs: tuple[int, ...]) -> int:\n    return sum(xs) * RATE\n"
+        ),
         "app/models.py": (
             "from dataclasses import dataclass\n\n"
             "@dataclass(frozen=True)\nclass Price:\n    amount: int\n"
@@ -64,14 +67,14 @@ def test_suggest_lists_pure_modules_and_what_keeps_others_out(
     assert cli.main(["zones", "--suggest"]) == 0
     assert capsys.readouterr().out == textwrap.dedent(
         """\
-        Ready to be core (pure, and no findings as core):
+        Ready to be core (pure, and no more findings as core):
           app.models  (classes only)
           app.pricing  (1 function)
           domain  (1 function)
           domain.rules  (1 function)
         Close; fix these first:
           app.collect
-            2 findings as core: EFF005 (1), IMM004 (1)
+            2 more findings as core: EFF005 (1), IMM004 (1)
           app.orders
             show: calls `print()`
 
@@ -93,7 +96,7 @@ def test_suggest_with_nothing_pure(
 def test_render_suggestion_with_only_ready_or_only_close_modules() -> None:
     ready = Suggestion((Candidate("app.a", 2),), (), ("app.a",))
     assert render_suggestion(ready, ()) == (
-        "Ready to be core (pure, and no findings as core):\n  app.a  (2 functions)\n\n"
+        "Ready to be core (pure, and no more findings as core):\n  app.a  (2 functions)\n\n"
         'In [tool.strictpy]:\n  core = ["app.a"]\n'
     )
     close = Suggestion((), (Candidate("app.b", 1, ("f: calls `print()`",)),), ())
