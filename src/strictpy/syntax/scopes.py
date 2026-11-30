@@ -1,16 +1,18 @@
 """What a function's names refer to, worked out once per function. Core.
 
-Rules and the call graph ask the same questions about a function many times (which names
-are its own, whose object a call runs on, which of its nodes run when it runs). Each answer
-needs a walk over the function's body, so `FunctionScope` holds them all, built once.
+Rules and the call graph ask the same questions about a function many times (who owns the
+values its names refer to, whose object a call runs on, which of its nodes run when it
+runs). Each answer needs a walk over the function's body, so `FunctionScope` holds them
+all, built once.
 """
 
 import ast
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Final, final
 
-from strictpy.semantic.purity import Receiver
+from strictpy.semantic.view import SemanticView
+from strictpy.syntax.ownership import Ownership, ownership
 
 type Function = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -56,39 +58,13 @@ def union(parts: Iterable[frozenset[str]]) -> frozenset[str]:
 
 @final
 @dataclass(frozen=True, slots=True)
-class Owners:
-    """Who owns the objects a function's names refer to."""
-
-    own: frozenset[str]
-    """Assigned in the function: values it made (or a parameter it rebound)."""
-    self_name: str | None
-    """`self`, for a method on an instance."""
-    cls_name: str | None
-    """`cls`, for a classmethod: the class is shared."""
-    parameters: frozenset[str]
-
-    def receiver(self, expr: ast.expr) -> Receiver | None:
-        """Whose object `expr` is, by the name it starts from (`self.items[0]` is self's)."""
-        roots = root_names(expr)
-        if not roots or roots <= self.own:
-            return None  # made here, or an expression strictpy can't trace
-        if self.self_name in roots:
-            return Receiver.SELF
-        if self.cls_name in roots:
-            return Receiver.SHARED
-        if roots & self.parameters:
-            return Receiver.PARAMETER
-        return Receiver.SHARED
-
-
-@final
-@dataclass(frozen=True, slots=True)
 class FunctionScope:
     """One function's names and the nodes that run with it."""
 
     local: frozenset[str]
     """Parameters and nested functions anywhere inside: calling them is not an edge."""
-    owners: Owners
+    ownership: Ownership
+    """Who owns the values its names and expressions refer to."""
     executed: tuple[ast.AST, ...]
     """The nodes whose effects count as the function's own (`executed_nodes`)."""
     calls: tuple[ast.Call, ...]
@@ -106,29 +82,24 @@ class FunctionScope:
         return same if call in same else (call,)
 
 
-def function_scope(func: Function, *, is_method: bool, on_instance: bool) -> FunctionScope:
+def function_scope(
+    func: Function,
+    *,
+    is_method: bool,
+    on_instance: bool,
+    view: SemanticView | None = None,
+    qualified: Callable[[ast.expr], str | None] = lambda _expr: None,
+) -> FunctionScope:
     """Work out `func`'s scope. `is_method`: defined in a class, not a staticmethod;
-    `on_instance`: also not a classmethod, so its first parameter is `self`."""
-    params = tuple(p.arg for p in parameters(func))
-    first = params[0] if is_method and params else None
+    `on_instance`: also not a classmethod, so its first parameter is `self`. `view` and
+    `qualified` (the file's name resolution) tell which calls copy or return what."""
     nodes = tuple(ast.walk(func))
-    # A nested function's body counts as its outer function's, so its parameters are
-    # objects given to the function too.
-    nested = (
-        p.arg
-        for node in nodes
-        if isinstance(node, SCOPES) and node is not func
-        for p in parameters(node)
-    )
-    owners = Owners(
-        own=_own_names(nodes),
-        self_name=first if on_instance else None,
-        cls_name=None if on_instance else first,
-        parameters=frozenset((*params, *nested)),
+    owners = ownership(
+        func, nodes, is_method=is_method, on_instance=on_instance, view=view, qualified=qualified
     )
     return FunctionScope(
         local=_local_names(func, nodes),
-        owners=owners,
+        ownership=owners,
         executed=_executed_nodes(func, nodes),
         calls=_calls(nodes),
     )
@@ -189,24 +160,6 @@ def _deferred_functions(func: Function, nodes: tuple[ast.AST, ...]) -> frozenset
         if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node not in returned
     )
     return frozenset(def_ for def_ in nested if def_.name not in used)
-
-
-def _own_names(nodes: tuple[ast.AST, ...]) -> frozenset[str]:
-    """Names that hold values the function made itself: those assigned in it, including
-    `except E as name` and names a `match` pattern binds. A parameter is one of them only
-    once rebound (`xs = list(xs)`)."""
-    found: set[str] = set()
-    for node in nodes:
-        match node:
-            case ast.Name(id=name, ctx=ast.Store()):
-                found.add(name)
-            case ast.ExceptHandler(name=str(name)) | ast.MatchAs(name=str(name)):
-                found.add(name)
-            case ast.MatchStar(name=str(name)) | ast.MatchMapping(rest=str(name)):
-                found.add(name)
-            case _:
-                pass
-    return frozenset(found)
 
 
 def _calls(nodes: tuple[ast.AST, ...]) -> tuple[ast.Call, ...]:

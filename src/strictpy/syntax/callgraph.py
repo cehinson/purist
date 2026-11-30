@@ -22,7 +22,16 @@ from strictpy.semantic.facts import (
     UnionT,
     UnknownT,
 )
-from strictpy.semantic.purity import CallSite, Effect, FunctionNode, Receiver
+from strictpy.semantic.ownership import Owner, Result
+from strictpy.semantic.purity import (
+    CallSite,
+    Effect,
+    FunctionNode,
+    Receiver,
+    ResultChange,
+    changes_parameter,
+    receiver_for,
+)
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext
 from strictpy.syntax.effects import (
@@ -30,10 +39,9 @@ from strictpy.syntax.effects import (
     EFFECTFUL_CALLS,
     IO_CALLS,
     MUTATING_METHODS,
-    caller_owned,
     parameter_mutation,
 )
-from strictpy.syntax.scopes import Owners
+from strictpy.syntax.ownership import Ownership
 
 type Function = ast.FunctionDef | ast.AsyncFunctionDef
 
@@ -109,13 +117,13 @@ def call_site(
 
 def receiver_of(
     call: ast.Call, func: Function, ctx: FileContext, view: SemanticView
-) -> Receiver | None:
-    """Whose object a method call in `func` runs on (`CallSite.receiver`). Through the
-    class (`Base.__init__(self, message)`), it is the first argument's."""
-    return _receiver(call, ctx.scope(func).owners, view)
+) -> Owner | None:
+    """The owner of the object a method call in `func` runs on (`CallSite.receiver`).
+    Through the class (`Base.__init__(self, message)`), it is the first argument's."""
+    return _receiver(call, ctx.scope(func).ownership, view)
 
 
-def _receiver(call: ast.Call, whose: Owners, view: SemanticView) -> Receiver | None:
+def _receiver(call: ast.Call, ownership: Ownership, view: SemanticView) -> Owner | None:
     if not isinstance(call.func, ast.Attribute):
         return None
     target = call.func.value
@@ -123,27 +131,30 @@ def _receiver(call: ast.Call, whose: Owners, view: SemanticView) -> Receiver | N
         if not call.args:
             return None  # a class or static method: it gets no object to change
         target = call.args[0]
-    return whose.receiver(target)
+    return ownership.of(target)
 
 
 def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -> FunctionNode:
     scope = ctx.scope(func)
     local = scope.local
-    owned = caller_owned(func, ctx)
-    whose = scope.owners
+    ownership = scope.ownership
     effects: list[Effect] = []
     calls: list[CallSite] = []
+    results: list[ResultChange] = []
     changes_self = False
     if isinstance(func, ast.AsyncFunctionDef):
         effects.append(Effect("is `async`", ctx.span(func)))
     executed = scope.executed
     for node in executed:
         changed = _changed_object(node, view)
-        owner = None if changed is None else whose.receiver(changed)
-        changes_self = changes_self or owner is Receiver.SELF
-        if changed is not None and owner is Receiver.SHARED:
+        owner = None if changed is None else ownership.of(changed)
+        whose = None if owner is None else receiver_for(owner)
+        changes_self = changes_self or whose is Receiver.SELF
+        if changed is not None and whose is Receiver.SHARED:
             what = f"changes `{ast.unparse(changed)}`, which outlives the call"
             effects.append(Effect(what, ctx.span(node)))
+        if changed is not None and owner is not None and isinstance(owner.base, Result):
+            results.append(ResultChange(owner, f"changes `{ast.unparse(changed)}`", ctx.span(node)))
         # A parameter's changes are `parameter_mutation`'s, below.
         match node:
             case ast.Global() | ast.Nonlocal():
@@ -163,10 +174,10 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
             case ast.Call():
                 site = call_site(node, local, ctx, view)
                 if site is not None:
-                    calls.append(dataclasses.replace(site, receiver=_receiver(node, whose, view)))
+                    calls.append(_with_receiver(site, _receiver(node, ownership, view)))
             case _:
                 pass
-        mutation = parameter_mutation(node, owned, ctx, view) if owned else None
+        mutation = parameter_mutation(node, lambda e: changes_parameter(ownership.of(e)), view)
         if mutation is not None:
             effects.append(Effect(f"{mutation}, mutating a parameter", ctx.span(node)))
     return FunctionNode(
@@ -178,7 +189,15 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
         is_async=isinstance(func, ast.AsyncFunctionDef),
         raises=_raises(executed),
         changes_self=changes_self,
+        returns=ownership.returns,
+        result_changes=tuple(results),
     )
+
+
+def _with_receiver(site: CallSite, owner: Owner | None) -> CallSite:
+    if owner is not None and isinstance(owner.base, Result):
+        return dataclasses.replace(site, result_receiver=owner)
+    return dataclasses.replace(site, receiver=None if owner is None else receiver_for(owner))
 
 
 def _changed_object(node: ast.AST, view: SemanticView) -> ast.expr | None:

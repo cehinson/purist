@@ -24,6 +24,14 @@ from strictpy.config.model import is_within
 from strictpy.model.diagnostics import Span
 from strictpy.semantic.allowlist import Allowlist
 from strictpy.semantic.modules import AMBIENT_MODULES, ASYNC_SUBMODULES, BLOCKING_MODULES
+from strictpy.semantic.ownership import (
+    Held,
+    Owner,
+    Parameter,
+    Returns,
+    resolve,
+    resolve_returns,
+)
 
 
 @final
@@ -52,6 +60,21 @@ class CallSite:
     receiver: "Receiver | None" = None
     """For a method call, whose object it runs on; None for a value the function made
     itself, or a call that isn't on an object."""
+    result_receiver: Owner | None = None
+    """For a method call on what a project function returned (`store.find(k).relabel()`),
+    that value's owner: `receiver` is known once the callee's `Returns` are."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class ResultChange:
+    """A change to a value a project function returned (`store.find(k).name = x`): whose
+    object it changes is known once the callee's `Returns` are."""
+
+    owner: Owner
+    what: str
+    """"changes `item`"."""
+    span: Span
 
 
 class Receiver(Enum):
@@ -63,6 +86,27 @@ class Receiver(Enum):
     """An object the caller was given."""
     SHARED = "shared"
     """A module-level object, a class, or an imported module's state: it outlives the call."""
+
+
+def receiver_for(owner: Owner) -> Receiver | None:
+    """Whose object changing a value with this owner changes, as seen from the function:
+    None for its own values, and for a call's result that isn't resolved yet."""
+    match owner.changed():
+        case Parameter(is_self=True):
+            return Receiver.SELF
+        case Parameter():
+            return Receiver.PARAMETER
+        case Held.SHARED:
+            return Receiver.SHARED
+        case Held.OWN | Held.IMMUTABLE | None:
+            return None
+
+
+def changes_parameter(owner: Owner) -> bool:
+    """Changing a value with this owner changes an object the function's caller passed
+    (not `self`, and not one passed to a nested function)."""
+    changed = owner.changed()
+    return isinstance(changed, Parameter) and changed.outer and not changed.is_self
 
 
 @final
@@ -83,6 +127,10 @@ class FunctionNode:
     changes_self: bool = False
     """A method that changes its own object (`self.n += 1`, `self.items.append(x)`). Not an
     effect by itself: it is one for a caller whose object that is not its own."""
+    returns: Returns | None = None
+    """What its result is made of, relative to its parameters; None for a new value."""
+    result_changes: tuple[ResultChange, ...] = ()
+    """Changes to values project calls returned, judged in `build_purity_table`."""
 
 
 def spread_to_callers[T](
@@ -370,6 +418,13 @@ class PurityTable:
     for the check, perhaps, rather than for their result."""
     changing: frozenset[str] = frozenset()
     """The project's methods that change their own object (`methods_changing_self`)."""
+    returns: MappingProxyType[str, Returns | None] = MappingProxyType({})
+    """What each of the project's functions returns, relative to its parameters, with the
+    project calls it returns resolved (`resolve_returns`)."""
+
+    def resolve(self, owner: Owner) -> Owner:
+        """`owner`, with a project call's result replaced by what the call returns."""
+        return resolve(owner, self.returns)
 
     @property
     def with_ambient(self) -> "PurityTable":
@@ -406,10 +461,13 @@ def build_purity_table(
 ) -> PurityTable:
     """Everything the graph rules need, worked out together from the project's functions.
 
-    Calls that change a parameter's or shared object (`tree.relabel()`) become effects
-    first, so every property after that sees them.
+    What each function returns is worked out first, so changes to values that project
+    calls returned can be judged. Then calls that change a parameter's or shared object
+    (`tree.relabel()`) become effects, so every property after that sees them.
     """
-    raw = tuple(functions)
+    given = tuple(functions)
+    returns = MappingProxyType(resolve_returns({node.fullname: node.returns for node in given}))
+    raw = tuple(_with_results(node, returns) for node in given)
     changing = methods_changing_self(raw)
     nodes = with_receiver_effects(raw, changing)
     ambient_allowlist = dataclasses.replace(
@@ -431,7 +489,38 @@ def build_purity_table(
         blocking=blocking_functions(nodes, allowlist, first_party),
         checking=raising_functions(nodes),
         changing=changing,
+        returns=returns,
     )
+
+
+def _with_results(node: FunctionNode, returns: Mapping[str, Returns | None]) -> FunctionNode:
+    """The node, with its changes to values project calls returned judged: a change to its
+    caller's object or to shared state is an effect, a change to `self`'s makes it a
+    changing method. Its method calls on such values get their receivers."""
+    if not node.result_changes and all(call.result_receiver is None for call in node.calls):
+        return node
+    effects = list(node.effects)
+    changes_self = node.changes_self
+    for change in node.result_changes:
+        owner = resolve(change.owner, returns)
+        match receiver_for(owner):
+            case Receiver.SELF:
+                changes_self = True
+            case Receiver.SHARED:
+                effects.append(Effect(f"{change.what}, which outlives the call", change.span))
+            case Receiver.PARAMETER if changes_parameter(owner):
+                effects.append(Effect(f"{change.what}, mutating a parameter", change.span))
+            case Receiver.PARAMETER | None:
+                pass  # a nested function's parameter, or the function's own value
+    calls = tuple(
+        call
+        if call.result_receiver is None
+        else dataclasses.replace(
+            call, receiver=receiver_for(resolve(call.result_receiver, returns))
+        )
+        for call in node.calls
+    )
+    return dataclasses.replace(node, effects=tuple(effects), changes_self=changes_self, calls=calls)
 
 
 def callee_verdict(

@@ -46,7 +46,11 @@ class FileContext:
         if known is not None:
             return known
         return function_scope(
-            func, is_method=self.is_method(func), on_instance=self.on_instance(func)
+            func,
+            is_method=self.is_method(func),
+            on_instance=self.on_instance(func),
+            view=self.semantic,
+            qualified=self.qualified_name,
         )
 
     def on_instance(self, func: FunctionNode) -> bool:

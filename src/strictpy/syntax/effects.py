@@ -1,11 +1,10 @@
 """Effect detection shared by rules and the call graph. Core."""
 
 import ast
+from collections.abc import Callable
 from typing import Final
 
 from strictpy.semantic.view import SemanticView
-from strictpy.syntax.context import FileContext
-from strictpy.syntax.scopes import parameters, root_names
 
 EFFECTFUL_CALLS: Final = frozenset(
     {
@@ -119,36 +118,21 @@ MUTATING_METHODS: Final = frozenset(
 )
 
 
-def caller_owned(func: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext) -> frozenset[str]:
-    """Parameters that still refer to the caller's data: never rebound, not the receiver.
-
-    `**kwargs` is a new dict on every call, so it is never the caller's.
-    """
-    fresh = None if func.args.kwarg is None else func.args.kwarg.arg
-    names = [param.arg for param in parameters(func) if param.arg != fresh]
-    if ctx.is_method(func) and names:
-        names = names[1:]
-    rebound = frozenset(
-        node.id
-        for node in ast.walk(func)
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del)
-    )
-    return frozenset(names) - rebound
-
-
 def parameter_mutation(
-    node: ast.AST, owned: frozenset[str], ctx: FileContext, view: SemanticView
+    node: ast.AST, changes: Callable[[ast.expr], bool], view: SemanticView
 ) -> str | None:
+    """How `node` changes an object its function's caller passed, if it does. `changes`
+    says whether changing an object (`x` in `x.a = 1`) changes the caller's."""
     match node:
         case ast.Assign(targets=targets) | ast.Delete(targets=targets):
-            hits = tuple(t for t in targets if _root(t) & owned and not isinstance(t, ast.Name))
+            hits = tuple(t for t in targets if _changes_object(t, changes))
             return f"assigns to `{ast.unparse(hits[0])}`" if hits else None
-        case ast.AugAssign(target=target) | ast.AnnAssign(target=target) if _root(
-            target
-        ) & owned and not isinstance(target, ast.Name):
+        case ast.AugAssign(target=target) | ast.AnnAssign(target=target) if _changes_object(
+            target, changes
+        ):
             return f"assigns to `{ast.unparse(target)}`"
         case ast.Call(func=ast.Attribute(value=receiver, attr=method)) if (
-            method in MUTATING_METHODS and root_names(receiver) & owned
+            method in MUTATING_METHODS and changes(receiver)
         ):
             receiver_type = view.type_of(receiver)
             if receiver_type is None or not view.judge.is_mutable_container(receiver_type):
@@ -158,9 +142,9 @@ def parameter_mutation(
             return None
 
 
-def _root(target: ast.expr) -> frozenset[str]:
+def _changes_object(target: ast.expr, changes: Callable[[ast.expr], bool]) -> bool:
     match target:
         case ast.Attribute(value=value) | ast.Subscript(value=value):
-            return root_names(value)
+            return changes(value)
         case _:
-            return frozenset()
+            return False

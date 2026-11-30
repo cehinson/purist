@@ -19,6 +19,7 @@ from strictpy.semantic.facts import (
     UnionT,
     UnknownT,
 )
+from strictpy.semantic.ownership import Binds, Layers, Owner, Parameter, Returns
 
 SOURCE: Final = textwrap.dedent(
     """
@@ -289,6 +290,66 @@ class MypyBackendTest(unittest.TestCase):
             if name == "total":
                 callee = (func.lineno, func.col_offset, func.end_lineno, func.end_col_offset)
                 self.assertEqual(module.definitions.get(callee), "uni.total")
+
+    def test_analyze_library_returns_from_signatures(self) -> None:
+        helper = (
+            "from typing import Callable, TypeVar\n"
+            "T = TypeVar('T')\n"
+            "def untyped(x):\n    return x\n"
+            "def build(cls: type[T]) -> T:\n    return cls()\n"
+            "def made(factory: Callable[[], T], fallback: T) -> T:\n    return fallback\n"
+            "def keyed(xs: list[T], key: Callable[[T], int]) -> T:\n    return xs[0]\n"
+            "def deep(d: dict[str, tuple[int, T]]) -> T:\n    return d['k'][1]\n"
+            "def named(**kw: T) -> T:\n    return kw['k']\n"
+            "def first_made(fs: list[Callable[[], T]], x: T) -> T:\n    return x\n"
+        )
+        source = (
+            "import copy, heapq\n"
+            "import helper\n"
+            "def mine(xs: list[int]) -> int:\n    return xs[0]\n"
+            "def f(h: list[int], d: dict[str, list[int]]) -> None:\n"
+            "    heapq.heappop(h)\n    d.get('k')\n    copy.copy(h)\n    copy.deepcopy(h)\n"
+            "    mine(h)\n    sorted(h, key=lambda x: -x)\n    len(h)\n"
+            "    helper.untyped(h)\n    helper.build(int)\n    helper.made(lambda: 1, 2)\n"
+            "    helper.keyed(h, key=abs)\n    helper.deep({'k': (1, h)})\n"
+            "    helper.named(k=h)\n    helper.first_made([lambda: 1], 2)\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lib.py").write_text(source, encoding="utf-8")
+            (root / "helper.py").write_text(helper, encoding="utf-8")
+            facts = MypyBackend().analyze((root / "lib.py",), root, search_paths=(root,))
+        returns = facts.returns
+        self.assertEqual(
+            returns["helper.keyed"],
+            (Returns((Owner(Parameter("xs", 0), Layers(-1, 0)),), positional=(2, 2)),),
+        )
+        self.assertEqual(
+            returns["helper.deep"],
+            (Returns((Owner(Parameter("d", 0), Layers(-2, 0)),), positional=(1, 1)),),
+        )
+        made = (
+            "helper.untyped",
+            "helper.build",
+            "helper.made",
+            "helper.named",
+            "helper.first_made",
+        )
+        for name in made:
+            self.assertNotIn(name, returns)
+        self.assertEqual(
+            returns["_heapq.heappop"],
+            (Returns((Owner(Parameter("", 0), Layers(-1, 0)),), positional=(1, 1)),),
+        )
+        self.assertEqual(
+            returns["copy.copy"],
+            (Returns((Owner(Parameter("x", 0), Layers(0, 1)),), positional=(1, 1)),),
+        )
+        get = returns["builtins.dict.get"]
+        self.assertEqual({r.binds for r in get}, {Binds.INSTANCE})
+        self.assertEqual(len(get), 3)
+        for name in ("copy.deepcopy", "lib.mine", "builtins.sorted", "builtins.len"):
+            self.assertNotIn(name, returns)
 
     def test_analyze_recursive_alias_terminates(self) -> None:
         source = (

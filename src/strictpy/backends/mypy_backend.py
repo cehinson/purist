@@ -10,7 +10,7 @@ come from `get_subexpressions`, and definitions from a small walk over statement
 import dataclasses
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, final
@@ -21,6 +21,11 @@ from mypy.lookup import lookup_fully_qualified
 from mypy.main import process_options
 from mypy.modulefinder import BuildSource
 from mypy.nodes import (
+    ARG_OPT,
+    ARG_POS,
+    ARG_STAR,
+    ARG_STAR2,
+    FUNC_NO_INFO,
     AssignmentStmt,
     Block,
     CallExpr,
@@ -47,6 +52,7 @@ from mypy.nodes import (
     WithStmt,
 )
 from mypy.server.subexpr import get_subexpressions
+from mypy.typeops import get_all_type_vars
 from mypy.types import (
     AnyType,
     CallableType,
@@ -90,6 +96,7 @@ from strictpy.semantic.facts import (
     UnknownT,
     Variable,
 )
+from strictpy.semantic.ownership import SAME, Binds, Owner, Parameter, Returns
 
 MYPY_RULE_ID: Final = "MYPY"
 EXHAUSTIVE: Final = "exhaustive-match"
@@ -135,8 +142,8 @@ class MypyBackend:
             return TypeFacts(
                 MappingProxyType({}), MappingProxyType({}), _errors(error.messages, root)
             )
-        lowering = _Lowering()
         texts = {source.module: source.text or "" for source in sources}
+        lowering = _Lowering(frozenset(texts))
         errors = _errors(result.errors, root)
         inexhaustive = _inexhaustive_matches(errors, sources, root)
         modules = {
@@ -155,6 +162,7 @@ class MypyBackend:
             ),
             canonical_names=MappingProxyType(_canonical_names(names, result.files)),
             unresolved=_unresolved(result, frozenset(texts)),
+            returns=MappingProxyType(dict(lowering.returns)),
         )
 
 
@@ -280,10 +288,19 @@ def _errors(lines: list[str], root: Path) -> tuple[Diagnostic, ...]:
 class _Lowering:
     """Lowers mypy types to `TypeRef`s, collecting facts for every class it meets."""
 
-    def __init__(self) -> None:
+    def __init__(self, project: frozenset[str] = frozenset()) -> None:
         self.classes: dict[str, ClassFacts] = {}
+        self.returns: dict[str, tuple[Returns, ...]] = {}
+        """Library functions whose result may point into an argument (`TypeFacts.returns`).
+        The project's own functions are followed through their code instead."""
+        self._project = project
+        self._seen: set[str] = set()
         self._pending: set[str] = set()
         self._aliases: set[str] = set()
+
+    def _in_project(self, name: str) -> bool:
+        parts = name.split(".")
+        return any(".".join(parts[:i]) in self._project for i in range(1, len(parts)))
 
     def module(self, tree: MypyFile, types: Mapping[Expression, Type], text: str) -> ModuleTypes:
         expressions: dict[SpanKey, TypeRef] = {}
@@ -309,6 +326,11 @@ class _Lowering:
             target = _definition(found)
             if target is not None:
                 definitions.setdefault(key, target)
+                if target not in self._seen and not self._in_project(target):
+                    self._seen.add(target)
+                    alternatives = _alternatives(found)
+                    if any(returns.sources for returns in alternatives):
+                        self.returns[target] = alternatives
         functions = {
             (func.line, func.name): signature
             for func in _functions(tree.defs)
@@ -495,17 +517,127 @@ def _is_ascii(lines: tuple[str, ...], line: int) -> bool:
     return 0 < line <= len(lines) and lines[line - 1].isascii()
 
 
+DEEP_COPIES: Final = frozenset({"copy.deepcopy"})
+"""Their signatures say they return their argument's type, but they share nothing."""
+NEW: Final = Returns(())
+TAKES_FUNCTION: Final = -1
+"""`_depth` of a type variable inside a callable: the result may come from that function."""
+
+
+def _alternatives(t: Type) -> tuple[Returns, ...]:
+    """What a library function's result is made of, from its declared signature: one
+    `Returns` per overload (`ownership.apply_any` picks those a call fits)."""
+    return tuple(_signature_returns(item) for item in _callables(t))
+
+
+def _signature_returns(item: CallableType) -> Returns:
+    """The result is a type variable `T`: it comes from the parameters whose types hold a
+    `T`, a copy of one typed `T`, or an item of one typed `list[T]`. Anything else, or a
+    `T` that a function passed in could make, is a new value."""
+    match item.definition:
+        case FuncDef(type=CallableType() as declared) as definition:
+            pass
+        case Decorator(func=definition, var=Var(type=CallableType() as declared)):
+            pass  # an overload, or a staticmethod or classmethod
+        case _:
+            return NEW
+    kinds = declared.arg_kinds
+    positional = (
+        sum(1 for kind in kinds if kind == ARG_POS),
+        None if ARG_STAR in kinds else sum(1 for kind in kinds if kind in {ARG_POS, ARG_OPT}),
+    )
+    if definition.is_static or definition.info is FUNC_NO_INFO:
+        binds = Binds.FUNCTION
+    else:
+        binds = Binds.CLASS if definition.is_class else Binds.INSTANCE
+    variables = _result_variables(declared.ret_type)
+    if definition.fullname in DEEP_COPIES or not variables:
+        return Returns((), binds, positional)
+    sources: list[Owner] = []
+    for variable in variables:
+        found = tuple(
+            (i, name, kind, depth)
+            for i, (name, kind, arg_type) in enumerate(
+                zip(declared.arg_names, kinds, declared.arg_types, strict=True)
+            )
+            if (depth := _depth(arg_type, variable)) is not None
+        )
+        if not found or any(
+            depth == TAKES_FUNCTION or kind == ARG_STAR2 for _, _, kind, depth in found
+        ):
+            return Returns((), binds, positional)
+        for i, name, kind, depth in found:
+            layers = SAME.copied() if depth == 0 else SAME
+            for _ in range(depth):
+                layers = layers.inside()
+            position = i if kind in {ARG_POS, ARG_OPT, ARG_STAR} else None
+            parameter = Parameter(name or "", position, variadic=kind == ARG_STAR)
+            sources.append(Owner(parameter, layers))
+    return Returns(tuple(sources), binds, positional)
+
+
+def _result_variables(t: Type) -> tuple[TypeVarType, ...]:
+    """The type variables a result type is made of (`T`, `T | None`, `K | V`); empty if
+    it is anything else."""
+    proper = get_proper_type(t)
+    parts = proper.items if isinstance(proper, UnionType) else [proper]
+    found: list[TypeVarType] = []
+    for part in parts:
+        match get_proper_type(part):
+            case NoneType():
+                pass
+            case TypeVarType() as variable:
+                found.append(variable)
+            case _:
+                return ()
+    return tuple(found)
+
+
+def _depth(t: Type, variable: TypeVarType) -> int | None:
+    """How many layers into a value of type `t` a `variable` is: 0 for `T`, 1 for
+    `list[T]`; None if it isn't there; `TAKES_FUNCTION` inside a callable or `type[T]`."""
+    proper = get_proper_type(t)
+    match proper:
+        case TypeVarType(id=found) if found == variable.id:
+            return 0
+        case Instance(args=parts) | TupleType(items=parts):
+            inner = _depths(parts, variable)
+            return inner if inner is None or inner == TAKES_FUNCTION else inner + 1
+        case UnionType(items=parts):
+            return _depths(parts, variable)
+        case CallableType(ret_type=made) | TypeType(item=made):
+            # A function passed in may make a `T`; one that only takes `T`s (a sort key)
+            # can't. `type[T]` makes them.
+            mentioned = any(found.id == variable.id for found in get_all_type_vars(made))
+            return TAKES_FUNCTION if mentioned else None
+        case _:
+            return None
+
+
+def _depths(parts: Sequence[Type], variable: TypeVarType) -> int | None:
+    found = tuple(depth for part in parts if (depth := _depth(part, variable)) is not None)
+    if TAKES_FUNCTION in found:
+        return TAKES_FUNCTION
+    return min(found, default=None)
+
+
 def _definition(t: Type) -> str | None:
     """Full name of the function a callable type comes from, if mypy knows it."""
+    items = _callables(t)
+    definition = items[0].definition if items else None
+    return None if definition is None else definition.fullname
+
+
+def _callables(t: Type) -> tuple[CallableType, ...]:
+    """A function's signatures: one, or one per overload. None for a class."""
     proper = get_proper_type(t)
     match proper:
         case CallableType() if not proper.is_type_obj():
-            definition = proper.definition
-        case Overloaded() if not proper.is_type_obj() and proper.items:
-            definition = proper.items[0].definition
+            return (proper,)
+        case Overloaded() if not proper.is_type_obj():
+            return tuple(proper.items)
         case _:
-            return None
-    return None if definition is None else definition.fullname
+            return ()
 
 
 def _model_config_ref(info: TypeInfo) -> str | None:

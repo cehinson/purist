@@ -137,7 +137,7 @@ def matched(value: object) -> int:
             others["k"] = 2
             return len(others)
         case Tree() as tree:
-            tree.relabel()
+            tree.relabel()  # `tree` is `value`, the caller's object
             return 0
         case _:
             return 0
@@ -162,7 +162,7 @@ def run(tree: Tree) -> None:
         pool.submit(counted, "a")  # E: PAR001
         pool.submit(tuned, 3)
         pool.submit(caught, "a")
-        pool.submit(matched, [1])
+        pool.submit(matched, [1])  # E: PAR001
         pool.submit(nested, (tree,))  # E: PAR001
         pool.submit(labelled, "a")
 """,

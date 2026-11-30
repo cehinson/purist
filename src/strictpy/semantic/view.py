@@ -6,6 +6,7 @@ from types import MappingProxyType
 from typing import final
 
 from strictpy.semantic.facts import ClassFacts, ModuleTypes, Signature, TypeRef, Variable
+from strictpy.semantic.ownership import Returns
 from strictpy.semantic.properties import TypeJudge
 from strictpy.semantic.purity import PurityTable
 
@@ -22,6 +23,9 @@ class SemanticView:
     string_tests: MappingProxyType[str, frozenset[str]] = MappingProxyType({})
     """For each `str` field of a project class, by full name (`app.Order.status`), the
     string literals the project compares it with, anywhere (SUM006)."""
+    library_returns: MappingProxyType[str, tuple[Returns, ...]] = MappingProxyType({})
+    """Library functions whose result may point into an argument, by their signatures
+    (`TypeFacts.returns`)."""
 
     def type_of(self, expr: ast.expr) -> TypeRef | None:
         """The checker's type for an expression, if it has one."""
