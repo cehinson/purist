@@ -11,8 +11,8 @@ before 1.0, a minor version may add rules or change what a rule reports.
 - **USE002**: a returned union of outcomes is handled.
 - **AIO001**: async functions don't call blocking I/O, directly or through other functions.
 - **SUM005**: a `match` on a closed type handles every case.
-- **SUM006**: a `str` field compared against a fixed set of strings should be a `Literal` or
-  an `Enum`.
+- **SUM006**: a `str` field that the code dispatches on as a fixed set of strings should be
+  a `Literal` or an `Enum`.
 - **SUM007**: optional fields that are checked to be set one at a time should be a union of
   classes.
 - **EFF008**: core functions return a value.

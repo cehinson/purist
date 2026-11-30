@@ -1,136 +1,175 @@
 # strictpy
 
-An opinionated Python linter that enforces a **functional core, imperative shell** design:
-pure, immutable, exhaustively typed domain logic, with all I/O and wiring at the edges.
+A Python linter for code with a pure, immutable core and all I/O at the edges.
+
+- Checks that core code has no side effects.
+- Checks that data is immutable.
+- Checks that every case of a closed type is handled.
+- Checks that dependencies are passed in, not created.
+- No runtime dependencies. Uses mypy, if installed, for the rules that need types.
+
+More detail:
 
 - Design: [docs/DESIGN.md](docs/DESIGN.md)
 - Rules: [docs/RULES.md](docs/RULES.md)
-
-`strictpy` has no runtime dependencies. It uses only the Python standard library.
-
-It runs on Python 3.12 and newer, and checks code written for the Python it runs on: it
-parses with that Python's own `ast`. Code using newer syntax, such as 3.15's `lazy import`,
-needs strictpy run on 3.15; an older Python reports those files as E999 syntax errors.
+- Changes: [CHANGELOG.md](CHANGELOG.md)
 
 ## Install
 
-Add it to the project it checks, as a development dependency, with the `types` extra:
+Add strictpy to the project as a development dependency:
+
+```sh
+uv add --dev "strictpy[types]"
+```
+
+Until strictpy is on PyPI, install it from Git:
 
 ```sh
 uv add --dev "strictpy[types] @ git+ssh://git@github.com/cehinson/strictpy"
-uv run strictpy check
 ```
 
-The `types` extra installs the supported mypy, which the type tier needs. mypy type-checks
-your code against the packages installed in the environment strictpy runs in, so strictpy
-belongs in the project's own environment: a global install (`uv tool install`) can't see
-the project's dependencies. Without the extra, strictpy runs the syntax tier only.
+- The `types` extra installs mypy.
+- Install strictpy in the project's own environment, not as a global tool. mypy can only see packages installed next to it.
+- Without mypy, only the rules that don't need types run.
+- Needs Python 3.12 or newer. Code that uses newer syntax needs strictpy run on that newer Python.
 
-strictpy's type tier uses mypy's internals, so the extra pins the mypy versions it is tested
-with (currently `>=2.4.1,<2.5`). With another mypy installed, strictpy warns and tries it;
-if the type tier fails, it says why and runs the syntax rules alone.
+## Getting started
 
-## Usage
+1. Run the check:
 
-Configure zones in `pyproject.toml`:
+   ```sh
+   uv run strictpy check
+   ```
 
-```toml
-[tool.strictpy]
-core             = ["myapp.domain"]          # pure, immutable, exhaustive
-kernel           = ["myapp.numerics"]        # pure outside, may mutate locals
-composition_root = ["myapp.main", "myapp.__main__"]
-core_tests       = ["tests/domain"]
-baseline         = ".strictpy-baseline.json"
-```
+2. List modules that are already pure:
 
-Everything not listed is shell. Common libraries (FastAPI, SQLAlchemy, pydantic, Flask, Typer,
-Click, Celery, Hypothesis) work without configuration: routers, apps and tables may be declared at
-module level in the shell, and pydantic validation counts as pure. Exclude generated code such as
-migrations with `exclude = ["src/myapp/migrations/versions"]`.
+   ```sh
+   uv run strictpy zones --suggest
+   ```
 
-For a library, set `kind = "library"`. A library's users' code is its composition root, and
-users extend it by subclassing. So outside core it may build and wire its own objects (DI001,
-DI002), its classes may be subclassed (SUM004; only `@final` classes count as closed for
-exhaustiveness), and an optional extra may be marked missing
-(`except ImportError: brotli = None`, ERR003). It may also reject bad arguments with
-`ValueError` and `TypeError` in core (ERR002). That last one can be set on its own:
+3. Add the ones you want to `pyproject.toml`:
 
-```toml
-raise_policy   = "preconditions"            # or "values", the default for applications
-allowed_raises = ["mylib.errors.InvalidArgument"]   # extra exceptions core may raise
-```
+   ```toml
+   [tool.strictpy]
+   core = ["myapp.domain"]
+   composition_root = ["myapp.main"]
+   ```
 
-Then:
+4. On an existing codebase, record current problems with `strictpy baseline`. After that, only new problems fail.
+
+## Zones
+
+Each module is in one zone. The zone decides which rules apply.
+
+- **core**: domain logic. Pure functions and immutable data.
+- **kernel**: fast numeric code. Pure from the outside; may change its own local buffers.
+- **shell**: I/O, adapters and services. Modules not listed in the config are shell.
+- **composition root**: the entry point that builds services and starts the program.
+
+## Commands
 
 ```sh
-strictpy check                  # all files in the project
-strictpy check --fast           # syntax rules only, no mypy
-strictpy check --format hook F  # for agent hooks: stderr + exit 2 on problems
-strictpy check --format sarif   # for GitHub code scanning
-strictpy check --diff origin/main  # only changed lines; new suppressions fail (SUP004)
-strictpy check --fix            # apply safe fixes (adds `Final`), then report the rest
-strictpy check --fix --dry-run  # show the fixes as a diff; change nothing
-strictpy baseline               # record existing problems; only new ones fail
-strictpy baseline --dry-run     # show what would change, write nothing
-strictpy zones                  # which zone each module is in
-strictpy rules                  # list rules
-strictpy explain EFF005         # explain one rule
+strictpy check                     # check the project
+strictpy check src/app/core.py     # check some files
+strictpy check --fast              # skip mypy and the rules that need it
+strictpy check --diff origin/main  # only lines changed since a branch
+strictpy check --fix               # apply safe fixes, then report the rest
+strictpy check --format json       # also: text, hook, sarif
+strictpy baseline                  # record current problems
+strictpy zones                     # show each module's zone
+strictpy zones --suggest           # list modules that could be core
+strictpy rules                     # list the rules
+strictpy explain EFF002            # explain one rule
 ```
 
-Suppress one rule on one line, with a reason:
+Exit status:
+
+- 0: no problems
+- 1: problems found
+- 2: usage or configuration error
+
+## Settings
+
+Settings go in `[tool.strictpy]` in `pyproject.toml`.
+
+- Module settings take module names and include submodules.
+- Path settings are relative to the project root.
+- Unknown keys are an error.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `core` | `[]` | Modules in the core zone. |
+| `kernel` | `[]` | Modules in the kernel zone. |
+| `composition_root` | `[]` | Entry-point modules. |
+| `tests` | `["tests"]` | Test directories. Rules about object design skip them. |
+| `core_tests` | `[]` | Test directories for core code. These may not use mocks. |
+| `kind` | `"application"` | Set to `"library"` for a library. |
+| `raise_policy` | depends on `kind` | `"preconditions"` lets core raise `ValueError` and `TypeError` for bad arguments. |
+| `allowed_raises` | `[]` | Other exceptions core may raise. |
+| `immutable_types` | `[]` | Library classes to treat as immutable. |
+| `pure_functions` | `[]` | Library functions to treat as pure, by name or `prefix.*`. |
+| `io_modules` | `[]` | Library modules that do I/O, in addition to the built-in list. |
+| `framework_globals` | `[]` | Library classes the shell may create at module level. |
+| `not_resources` | `[]` | Classes with `close()` that don't need a `with` block. |
+| `resources` | `[]` | Subclasses of those that do. |
+| `source_roots` | `["src", "."]` | Where module names start. |
+| `exclude` | `[]` | Paths never checked. |
+| `enable` | `[]` | Rules that are off by default, to turn on. |
+| `disable` | `[]` | Rules to turn off. |
+| `baseline` | none | The baseline file. |
+| `suppression_budget` | `0` | New suppressions allowed by `--diff`. |
+
+FastAPI, SQLAlchemy, pydantic, Flask, Typer, Click, Celery and Hypothesis work without extra settings.
+
+## Suppressions
+
+Allow one rule on one line, with a reason:
 
 ```python
-x = vendor.f(y)  # strictpy: allow[EFF001] reason="vendored, prints only in debug"
+x = vendor.f(y)  # strictpy: allow[EFF002] reason="vendored, pure, not annotated"
 ```
 
-Rules run in two tiers:
+- A suppression must name one rule and give a reason.
+- An unused suppression is reported.
 
-- **Syntax tier** (always; `--fast` runs only this): LAY001-004, EFF001/003/005/006/008,
-  IMM001/002/006/007, MOD001-004, SUM004, ERR001-004, RES002, TST001, SUP001-003.
-- **Type tier** (needs mypy in the same environment): IMM003-006, MOD001, SUM001-003/005,
-  DI001-003, EFF004, PAR002, RES001/003, USE002, plus mypy's own errors as `MYPY`. mypy is not
-  a dependency of strictpy: if it is not installed, strictpy says so and runs the syntax tier.
-- **Purity** (with the type tier): EFF002, EFF007, MOD003's graph part, PAR001, USE001 and
-  AIO001 use a call graph of every checked function. Library functions count as pure only if
-  listed; add yours with `pure_functions = ["vendor.money.*"]`. Write names the way you import
-  them: strictpy finds where each is defined, so `socket.htons` also covers `_socket.htons`,
-  where typeshed defines it.
-- **Opt-in** (off unless listed in `enable = ["ERR005"]`): ERR005 (hidden raises in core:
-  `table[key]`, `next(it)`, `int(text)`) and EFF009 (core output that depends on set order).
+## mypy
 
-The type tier can only judge code whose imports mypy can see. When a checked file imports a
-package mypy can't find, strictpy says which ones, and whether each is not installed or
-installed without type information: rules that need types say nothing about code using them,
-which must not look like a clean result. Install them where strictpy runs.
+- strictpy uses mypy's internals, so it is tested with specific mypy versions (see `backends/support.py`).
+- With another version, strictpy prints a warning and tries anyway. If that fails, it runs the other rules.
+- mypy runs with the project's own mypy settings. Its errors are reported as `MYPY`.
+- strictpy warns when mypy can't find an imported package, or when many calls have no types.
 
-Which library modules do I/O comes from two places: a built-in list of I/O libraries
-(`requests`, `redis`, `sqlalchemy`, ...) plus `io_modules = [...]`, and, with the type tier,
-the installed source of the libraries the project imports. A library module that itself
-imports `socket`, `ssl`, `subprocess`, `sqlite3`, `http.client` (and a few more) counts as an
-I/O module. Libraries are read, never imported. Compiled libraries have nothing to read, so
-some I/O will always go unnoticed unless listed in `io_modules`.
+## pre-commit
 
-Checking some files (`strictpy check tests/test_x.py`) type-checks them against the rest of
-the project as source: mypy looks up first-party imports under `source_roots` (default
-`["src", "."]`) and reports type errors only for the files you named.
+The shipped hook runs the rules that don't need types:
 
-See [docs/RULES.md](docs/RULES.md).
+```yaml
+repos:
+  - repo: https://github.com/cehinson/strictpy
+    rev: v0.5.0
+    hooks:
+      - id: strictpy-fast
+```
+
+pre-commit installs hooks in a separate environment where mypy can't see your packages. For the full check, add a local hook:
+
+```yaml
+  - repo: local
+    hooks:
+      - id: strictpy
+        name: strictpy
+        entry: uv run strictpy check
+        language: system
+        types: [python]
+        pass_filenames: false
+```
 
 ## Development
 
 ```sh
-make install   # uv sync: ruff and mypy into .venv
-make format    # ruff format + safe fixes
-make check     # lint (ruff, mypy) + tests (100% line and branch coverage) + strictpy on itself and its tests
-make versions  # the tests on every supported Python, 3.12 to 3.15
-make mypy-latest  # the tests against the newest mypy, before widening the supported range
-make corpus    # 25 pinned open-source projects, checked with main and this tree, diffed
-make help      # all targets
+make install   # set up .venv
+make check     # lint, tests with full coverage, and strictpy on itself
+make versions  # tests on every supported Python
+make corpus    # compare findings on 25 open-source projects with main
+make release   # build the package and test it in a fresh environment
 ```
-
-`make corpus` (`BASE=<ref>` to compare with something other than `main`) is how a rule
-change is judged: every finding that disappears should be a false positive, and every new
-one a real problem. It downloads source tarballs into `/tmp/strictpy-corpus`, never runs
-them, and deletes them at the end; the report is `corpus-diff.txt`.
-
-Development uses Python 3.15 (`.python-version`). mypy checks strictpy's own code against 3.12, the oldest supported version.

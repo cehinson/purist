@@ -97,6 +97,19 @@ class StringFieldsTest(RuleTestCase):
                         return 13
                     case _:
                         return 14
+                if order.code == "x":
+                    return 15
+                elif order.code == "y":
+                    return 15
+                else:
+                    return len(order.code)  # open: the fallback uses the value
+                match order.tag:
+                    case "x":
+                        return 16
+                    case "y":
+                        return 16
+                    case other:
+                        return len(order.tag + other)
             """,
             zone=Zone.SHELL,
         )
