@@ -173,3 +173,7 @@ make versions  # tests on every supported Python
 make corpus    # compare findings on 25 open-source projects with main
 make release   # build the package and test it in a fresh environment
 ```
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
