@@ -6,12 +6,13 @@ from collections import Counter
 from typing import Final
 
 from strictpy.config.model import ALL_ZONES, NOT_ROOT, PURE_ZONES
-from strictpy.model.diagnostics import Autofix, Diagnostic
+from strictpy.model.diagnostics import Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import NamedT, TypeRef
 from strictpy.semantic.properties import with_reason
 from strictpy.semantic.purity import Impure, PurityTable
 from strictpy.semantic.view import SemanticView
+from strictpy.syntax.autofixes import add_final, bound_by, scope_nodes
 from strictpy.syntax.callgraph import call_site
 from strictpy.syntax.context import FileContext, is_main_guard
 from strictpy.syntax.effects import EFFECTFUL_CALLS
@@ -119,18 +120,6 @@ TYPE_VARIABLE_FACTORIES: Final = frozenset(
     for name in ("TypeVar", "ParamSpec", "TypeVarTuple", "NewType")
 )
 
-NESTED_SCOPES: Final = (
-    ast.FunctionDef,
-    ast.AsyncFunctionDef,
-    ast.Lambda,
-    ast.ClassDef,
-    ast.ListComp,
-    ast.SetComp,
-    ast.DictComp,
-    ast.GeneratorExp,
-)
-"""Their bodies bind names in their own scope, not the module's."""
-
 TYPE_FORMS: Final = frozenset(
     {
         *(
@@ -147,7 +136,7 @@ TYPE_FORMS: Final = frozenset(
 MOD001: Final = RuleMeta(
     id="MOD001",
     in_tests=False,
-    title="Module-level values are immutable",
+    title="Module-level values are deeply immutable",
     zones=ALL_ZONES,
     level=Level.SYNTAX,
     why="a mutable module-level value is a global variable.",
@@ -172,7 +161,7 @@ MOD003: Final = RuleMeta(
 )
 MOD004: Final = RuleMeta(
     id="MOD004",
-    title="Environment and argv only in the composition root",
+    title="Environment and argv only in the root",
     in_tests=False,
     zones=NOT_ROOT,
     level=Level.SYNTAX,
@@ -276,64 +265,11 @@ def _rebound_names(tree: ast.Module) -> frozenset[str]:
 
     `Final` on these would be a type error, so MOD002 offers no autofix for them.
     """
-    counts = Counter(name for node in _module_scope(tree) for name in _bound_by(node))
+    counts = Counter(name for node in scope_nodes(tree) for name in bound_by(node))
     declared = {
         name for node in ast.walk(tree) if isinstance(node, ast.Global) for name in node.names
     }
     return frozenset({name for name, count in counts.items() if count > 1} | declared)
-
-
-def _module_scope(node: ast.AST) -> tuple[ast.AST, ...]:
-    """Nodes whose bindings land in the module's namespace (not inside defs or classes)."""
-    return tuple(
-        found
-        for child in ast.iter_child_nodes(node)
-        for found in (
-            (child,) if isinstance(child, NESTED_SCOPES) else (child, *_module_scope(child))
-        )
-    )
-
-
-def _bound_by(node: ast.AST) -> tuple[str, ...]:
-    match node:
-        case ast.Name(id=name, ctx=ast.Store() | ast.Del()):
-            return (name,)
-        case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) | ast.ClassDef(name=name):
-            return (name,)
-        case ast.alias(name=name, asname=asname):
-            return (asname or name.split(".")[0],)
-        case _:
-            return ()
-
-
-def _add_final(stmt: ast.Assign | ast.AnnAssign, ctx: FileContext) -> Autofix | None:
-    """`X = v` to `X: Final = v`, or `X: T = v` to `X: Final[T] = v`. None if `Final` can't
-    be named here."""
-    named = _typing_name("Final", ctx)
-    if named is None:
-        return None
-    written, imports = named
-    if isinstance(stmt, ast.AnnAssign):
-        edits = (
-            ctx.insert_at_start(stmt.annotation, f"{written}["),
-            ctx.insert_at_end(stmt.annotation, "]"),
-        )
-        return Autofix(edits, imports)
-    return Autofix((ctx.insert_at_end(stmt.targets[0], f": {written}"),), imports)
-
-
-def _typing_name(name: str, ctx: FileContext) -> tuple[str, frozenset[str]] | None:
-    """How to write `typing.<name>` in this file, and what must be imported for it."""
-    wanted = {f"typing.{name}", f"typing_extensions.{name}"}
-    for local, target in sorted(ctx.imports.items()):
-        if target in wanted:
-            return local, frozenset()
-    for local, target in sorted(ctx.imports.items()):
-        if target in {"typing", "typing_extensions"}:
-            return f"{local}.{name}", frozenset()
-    if name in ctx.bound_names:
-        return None  # the plain name means something else here
-    return name, frozenset({f"typing.{name}"})
 
 
 def _declared_for_type_checking(tree: ast.Module) -> frozenset[str]:
@@ -347,8 +283,8 @@ def _declared_for_type_checking(tree: ast.Module) -> frozenset[str]:
         for stmt in tree.body
         if isinstance(stmt, ast.If) and _is_type_checking(stmt.test)
         for inner in stmt.body
-        for node in (inner, *_module_scope(inner))
-        for name in _bound_by(node)
+        for node in (inner, *scope_nodes(inner))
+        for name in bound_by(node)
     )
 
 
@@ -379,7 +315,7 @@ def _check_final(node: ast.Module, ctx: FileContext) -> Diagnostics:
                 )
             case [ast.Name(id=name)]:
                 what = f"module-level `{name}` is not `Final`"
-                autofix = None if name in rebound else _add_final(stmt, ctx)
+                autofix = None if name in rebound else add_final(stmt, ctx)
                 found.append(ctx.diagnostic(MOD002, stmt, what, autofix=autofix))
             case _:
                 found.append(

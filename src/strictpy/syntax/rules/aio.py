@@ -15,7 +15,7 @@ from strictpy.syntax.engine import Diagnostics, on_graph, on_typed
 
 AIO001: Final = RuleMeta(
     id="AIO001",
-    title="Async functions don't wait on blocking I/O",
+    title="Async functions don't block on I/O",
     in_tests=False,
     zones=frozenset({Zone.SHELL, Zone.ROOT}),
     level=Level.GRAPH,

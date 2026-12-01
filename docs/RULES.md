@@ -425,6 +425,13 @@ state and are skipped: descriptors such as ORM columns, field factories
 (`dataclasses.field`, `pydantic.Field`, `mapped_column`, ...), methods bound by assignment,
 and ctypes `_fields_`.
 
+An immutable class attribute must be `Final`, unless the file also sets it on an instance
+of the class or a subclass (`self.limit = n`, `retry.limit = n`): then it is the default
+for an instance attribute. Setting it through the class (`cls.limit = n`) still counts as
+changing it. `strictpy check --fix` adds
+`Final`, unless the file assigns the attribute again (`Retry.limit = 4`) or it is a
+`ClassVar`.
+
 ```python
 class Registry:
     handlers = {}                                          # ❌
@@ -783,13 +790,25 @@ Work sent to threads and processes is pure, and so are its arguments. Then it ca
 ### PAR001 — Work sent to threads and processes is pure
 **Zones:** shell, root, not in tests · **Level:** G
 
-Covers `Thread(target=)`, `Process(target=)`, `submit` and `map` on executors and pools,
-`asyncio.to_thread` and `loop.run_in_executor`. The message shows why the work is impure.
-Logging is allowed here, since it is thread-safe.
+Covers `Thread(target=)`, `Process(target=)`, and `submit` and `map` on executors and
+pools. The message shows why the work is impure. Logging is allowed here, since it is
+thread-safe.
+
+`asyncio.to_thread` and `loop.run_in_executor` are how async code waits on blocking I/O
+without stalling the event loop (AIO001), so the work they run may do I/O. But the loop
+goes on meanwhile, so that work must not change shared state: module-level values, class
+attributes or `global` names, directly or through the functions it calls. Its arguments
+must be deeply immutable (PAR002).
+
+For all of these, a bound method that changes its own object is reported too: the caller
+still holds that object.
 
 ```python
-pool.submit(sync_inventory, db)      # ❌ impure
-pool.map(score_order, orders)        # ✅ score_order is a core function
+pool.submit(sync_inventory, db)            # ❌ impure
+pool.map(score_order, orders)              # ✅ score_order is a core function
+await asyncio.to_thread(load_config, path) # ✅ I/O, off the loop
+await asyncio.to_thread(remember, key)     # ❌ adds to a module-level cache
+pool.submit(counter.add)                   # ❌ changes `counter`
 ```
 
 ### PAR002 — Arguments to that work are deeply immutable
@@ -825,6 +844,11 @@ or handed off: returned, yielded, stored or passed on. In the composition root, 
 to a service doesn't count, because services borrow what the root owns. Lookups such as
 `get_current_context()` return a resource someone else owns and are not reported.
 `with sqlite3.connect()` commits but does not close; use `contextlib.closing`.
+
+`strictpy check --fix` rewrites `open(path).read()` as `Path(path).read_text()` (or
+`read_bytes()`) where that reads the same file the same way: `path` is a `Path`, or a
+string literal that `Path` keeps as written (`Path("logs/")` drops the slash), and the only
+other arguments are a reading mode, `encoding` and `errors`.
 
 A `@contextmanager` or `@asynccontextmanager` function only lends what it yields: the
 `with` block that uses it ends, and the function must close it. Yield from inside a `with`.
@@ -1022,7 +1046,8 @@ rows = [parse(line) for line in lines]   # ✅ a list can be read twice
 A blocking call inside `async def` stops the whole event loop until it returns. This
 reports calls that wait on files, the network, a database or a process, directly or through
 any number of the project's plain functions. The message shows the chain. Work handed to
-`asyncio.to_thread` or `run_in_executor` runs elsewhere and is fine.
+`asyncio.to_thread` or `run_in_executor` runs elsewhere and is fine. It may do I/O, but
+must not change shared state (PAR001), and its arguments must be deeply immutable (PAR002).
 
 ```python
 async def handler(request: Request) -> Response:
@@ -1084,6 +1109,10 @@ x = vendor.f(y)  # strictpy: allow                                              
 ### SUP002 — Unknown rule IDs are errors
 
 ### SUP003 — Unused suppressions are errors
+
+A suppression of a rule that didn't run on the file is not judged: one turned off, or one
+that needs types when they are missing (`--fast`). `strictpy check --fix` removes an unused
+suppression, and the line if the comment was alone on it.
 
 ### SUP004 — Diff mode allows no new suppressions
 

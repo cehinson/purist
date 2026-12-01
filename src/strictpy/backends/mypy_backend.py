@@ -76,6 +76,7 @@ from mypy.types import (
 from strictpy.backends.columns import mypy_spans, source_lines
 from strictpy.io.files import relative_display
 from strictpy.model.diagnostics import Diagnostic, Span
+from strictpy.model.rules import MYPY_RULE_ID
 from strictpy.semantic.facts import (
     AnyT,
     CallableT,
@@ -98,7 +99,6 @@ from strictpy.semantic.facts import (
 )
 from strictpy.semantic.ownership import LIMIT, SAME, Binds, Owner, Parameter, Returns
 
-MYPY_RULE_ID: Final = "MYPY"
 EXHAUSTIVE: Final = "exhaustive-match"
 ERROR_LINE: Final = re.compile(
     r"^(?P<path>.+?):(?P<line>\d+):(?P<col>\d+): error: "

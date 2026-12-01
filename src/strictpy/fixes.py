@@ -23,7 +23,19 @@ def fix_source(
     diagnostics: Iterable[Diagnostic],
     stdlib: frozenset[str],
 ) -> Fixed:
-    """`text` with the autofixes of `diagnostics` applied.
+    """`text` with the autofixes of `diagnostics` applied (see `fix_edits`)."""
+    edits, count = fix_edits(path, text, diagnostics, stdlib)
+    return Fixed(apply_edits(text, edits), count) if count else Fixed(text, 0)
+
+
+def fix_edits(
+    path: str,
+    text: str,
+    diagnostics: Iterable[Diagnostic],
+    stdlib: frozenset[str],
+) -> tuple[tuple[Edit, ...], int]:
+    """The edits that apply the autofixes of `diagnostics` to `text`, and how many
+    diagnostics they fix.
 
     A fix is all or nothing: one that overlaps a fix already chosen is left for the next
     run. Names the chosen fixes need are imported with one edit for the whole file.
@@ -43,9 +55,8 @@ def fix_source(
         imports.update(autofix.imports)
         count += 1
     if count == 0:
-        return Fixed(text, 0)
-    edits = (*chosen, *import_edits(path, ast.parse(text), frozenset(imports), stdlib))
-    return Fixed(apply_edits(text, edits), count)
+        return (), 0
+    return (*chosen, *import_edits(path, ast.parse(text), frozenset(imports), stdlib)), count
 
 
 def apply_edits(text: str, edits: Sequence[Edit]) -> str:

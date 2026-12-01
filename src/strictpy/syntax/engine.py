@@ -95,15 +95,27 @@ def parse_source(source: str, path: str) -> ast.Module | Diagnostic:
 
 def active_rules(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> tuple[SyntaxRule, ...]:
     """Rules that apply to this file's zone (and tests), are enabled, and have their types."""
-    has_types = ctx.semantic is not None
-    return tuple(
-        rule
-        for rule in rules
-        if ctx.zone in rule.meta.zones
-        and (rule.meta.in_tests or not ctx.is_test)
-        and rule.meta.id not in ctx.config.disable
+    return tuple(rule for rule in rules if _applies(rule, ctx) and _can_run(rule, ctx))
+
+
+def unchecked_rule_ids(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> frozenset[str]:
+    """Rules that apply to this file but did not run on it: turned off, or missing the
+    types they need (`--fast`, or a file mypy could not check). Whether one of their
+    suppressions is still needed can't be told."""
+    return frozenset(
+        rule.meta.id for rule in rules if _applies(rule, ctx) and not _can_run(rule, ctx)
+    )
+
+
+def _applies(rule: SyntaxRule, ctx: FileContext) -> bool:
+    return ctx.zone in rule.meta.zones and (rule.meta.in_tests or not ctx.is_test)
+
+
+def _can_run(rule: SyntaxRule, ctx: FileContext) -> bool:
+    return (
+        rule.meta.id not in ctx.config.disable
         and (not rule.meta.opt_in or rule.meta.id in ctx.config.enable)
-        and (has_types or rule.meta.level is Level.SYNTAX)
+        and (ctx.semantic is not None or rule.meta.level is Level.SYNTAX)
     )
 
 

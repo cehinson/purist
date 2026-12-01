@@ -29,6 +29,10 @@ classifiers = [
 # The type tier. Only a lower bound, so projects that pin their own mypy can install
 # strictpy; a mypy outside the tested range (backends/support.py) gets a warning.
 types = ["mypy>=2.4.1"]
+# The language server (`strictpy server`). Tested with pygls 3.0.
+lsp = [
+    "pygls>=3.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/cehinson/strictpy"
@@ -59,7 +63,7 @@ core = [
     "strictpy.suppress",
     "strictpy.syntax",
 ]
-composition_root = ["strictpy.cli", "strictpy.__main__"]
+composition_root = ["strictpy.cli", "strictpy.__main__", "strictpy.runner", "strictpy.lsp.server"]
 # Syntax trees are inputs strictpy only reads; treat them as values.
 immutable_types = ["ast.AST"]
 # The crash corpus breaks the rules on purpose.
@@ -158,6 +162,7 @@ dev = [
     "pydantic>=2.14.4",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
+    "pytest-lsp>=1.0.1",
     "pytest-xdist>=3.8.0",
     "ruff>=0.17.6",
 ]

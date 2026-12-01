@@ -10,7 +10,7 @@ from typing import Final
 
 import pytest
 
-from strictpy import cli
+from strictpy import cli, runner
 from strictpy.config.load import find_pyproject, load_config, parse_config
 from strictpy.config.model import Config, ConfigError
 from strictpy.io import git
@@ -72,7 +72,7 @@ def test_cli_without_pyproject_uses_defaults(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "mod.py").write_text("x = []\n", encoding="utf-8")
-    monkeypatch.setattr(cli, "find_pyproject", lambda _start: None)
+    monkeypatch.setattr(runner, "find_pyproject", lambda _start: None)
     code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast")
     assert code == 1
     assert "MOD001" in out
@@ -158,12 +158,23 @@ def test_cli_interrupt_exits_130(
     assert "interrupted" in err
 
 
-def test_cli_version_without_metadata_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_server_without_pygls_says_how_to_install_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    real = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name: None if name == "pygls" else real(name)
+    )
+    assert cli.main(["server"]) == cli.EXIT_ERROR
+    assert "pip install 'strictpy[lsp]'" in capsys.readouterr().err
+
+
+def test_version_without_metadata_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
     def missing(_name: str) -> str:
         raise importlib.metadata.PackageNotFoundError
 
     monkeypatch.setattr(importlib.metadata, "version", missing)
-    assert cli._version() == "unknown"
+    assert runner.version() == "unknown"
 
 
 # --- Config -------------------------------------------------------------------------

@@ -217,6 +217,116 @@ class Par001Test(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_par001_io_moved_off_the_event_loop_allowed(self) -> None:
+        self.assert_typed_marks(
+            """
+            import asyncio
+            import threading
+            from concurrent.futures import ThreadPoolExecutor
+            from pathlib import Path
+
+            def load(path: Path) -> str:
+                return path.read_text()
+
+            async def handler(path: Path) -> None:
+                loop = asyncio.get_running_loop()
+                await asyncio.to_thread(load, path)
+                await loop.run_in_executor(None, load, path)
+                with ThreadPoolExecutor() as pool:
+                    await loop.run_in_executor(pool, load, path)
+                    pool.submit(load, path)  # E: PAR001
+                threading.Thread(target=load, args=(path,)).start()  # E: PAR001
+            """,
+            zone=Zone.SHELL,
+        )
+
+    def test_par001_work_off_the_loop_changing_shared_state_reported(self) -> None:
+        self.assert_typed_marks(
+            """
+            import asyncio
+            import logging
+            from pathlib import Path
+
+            SEEN: list[str] = []
+            COUNT = 0
+            logger = logging.getLogger(__name__)
+
+            def record(name: str) -> None:
+                SEEN.append(name)
+
+            def bump() -> None:
+                global COUNT
+                COUNT += 1
+
+            def load(path: Path) -> str:
+                logger.info("loading %s", path)
+                return path.read_text()
+
+            def load_and_record(path: Path) -> str:
+                record(path.name)
+                return load(path)
+
+            async def handler(path: Path) -> None:
+                loop = asyncio.get_running_loop()
+                await asyncio.to_thread(load, path)
+                await asyncio.to_thread(record, "x")  # E: PAR001
+                await asyncio.to_thread(bump)  # E: PAR001
+                await loop.run_in_executor(None, load_and_record, path)  # E: PAR001
+            """,
+            zone=Zone.SHELL,
+        )
+
+    def test_par001_off_the_loop_message_shows_the_chain(self) -> None:
+        source = """
+            import asyncio
+
+            SEEN: list[str] = []
+
+            def record(name: str) -> None:
+                SEEN.append(name)
+
+            def load_and_record(name: str) -> None:
+                record(name)
+
+            async def handler() -> None:
+                await asyncio.to_thread(load_and_record, "x")
+            """
+        (found,) = run_typed(source, self.rules, zone=Zone.SHELL)
+        self.assertEqual(
+            found.what,
+            "`load_and_record` runs in a thread while the event loop goes on, and changes "
+            "shared state: `load_and_record` → `record`: changes `SEEN`, which outlives the call",
+        )
+
+    def test_par001_bound_method_changing_its_object_reported(self) -> None:
+        self.assert_typed_marks(
+            """
+            import asyncio
+            import threading
+            from concurrent.futures import ThreadPoolExecutor
+
+            class Counter:
+                def __init__(self) -> None:
+                    self.total = 0
+
+                def add(self) -> None:
+                    self.total += 1
+
+                def read(self) -> int:
+                    return self.total
+
+            async def run(counter: Counter) -> None:
+                await asyncio.to_thread(counter.add)  # E: PAR001
+                await asyncio.to_thread(counter.read)
+                threading.Thread(target=counter.add).start()  # E: PAR001
+                with ThreadPoolExecutor() as pool:
+                    pool.submit(counter.add)  # E: PAR001
+                    pool.submit(counter.read)
+                    pool.submit(Counter.add, counter)
+            """,
+            zone=Zone.SHELL,
+        )
+
     def test_par001_workers_may_log(self) -> None:
         source = """
             import logging

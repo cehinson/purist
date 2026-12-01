@@ -215,9 +215,9 @@ class TypedEdgesTest(RuleTestCase):
 
             async def run(rows: list[int], pair: tuple[list[int], int], text: str) -> None:
                 loop = asyncio.get_running_loop()
-                await loop.run_in_executor(None, save, 1)  # E: PAR001
+                await loop.run_in_executor(None, save, 1)
                 await loop.run_in_executor(None, score, rows)  # E: PAR002
-                await asyncio.to_thread(save, 1)  # E: PAR001
+                await asyncio.to_thread(save, 1)
                 await asyncio.to_thread(score, rows)  # E: PAR002
                 Thing().submit(save, rows)
                 threading.Thread(target=score, kwargs={"row": rows})  # E: PAR002

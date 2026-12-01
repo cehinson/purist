@@ -10,6 +10,7 @@ from typing import Final, final
 from strictpy.catalog import KNOWN_IDS
 from strictpy.config.model import PURE_ZONES, Config, ProjectKind, Zone, zone_of
 from strictpy.model.diagnostics import Diagnostic, sort_key
+from strictpy.model.rules import MYPY_RULE_ID
 from strictpy.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
 from strictpy.semantic.facts import ClassFacts, TypeFacts
 from strictpy.semantic.modules import EFFECT_MODULES, PATH_IO
@@ -21,7 +22,7 @@ from strictpy.suppress.comments import apply_suppressions, parse_suppressions
 from strictpy.syntax.callgraph import function_nodes
 from strictpy.syntax.classes import class_entries, config_constants
 from strictpy.syntax.context import FileContext, build_context, with_scopes
-from strictpy.syntax.engine import SyntaxRule, parse_source, run_syntax_rules
+from strictpy.syntax.engine import SyntaxRule, parse_source, run_syntax_rules, unchecked_rule_ids
 from strictpy.syntax.index import ProjectIndex, build_index
 from strictpy.syntax.rules import ALL_RULES
 from strictpy.syntax.rules.variants import string_tests
@@ -72,10 +73,11 @@ def check_analysis(
             run_syntax_rules(ctx, rules),
             parse_suppressions(source.text, source.path),
             KNOWN_IDS,
+            unchecked_rule_ids(ctx, rules),
         )
         if diagnostic.rule_id not in config.disable
     )
-    type_errors = () if facts is None or "MYPY" in config.disable else facts.type_errors
+    type_errors = () if facts is None or MYPY_RULE_ID in config.disable else facts.type_errors
     return tuple(sorted((*analysis.failures, *type_errors, *found), key=sort_key))
 
 
@@ -91,8 +93,11 @@ def findings_as_core(
     suppressions = parse_suppressions(source.text, source.path)
 
     def told(zone: Zone) -> tuple[Diagnostic, ...]:
-        found = run_syntax_rules(dataclasses.replace(ctx, zone=zone), rules)
-        return apply_suppressions(found, suppressions, KNOWN_IDS)
+        in_zone = dataclasses.replace(ctx, zone=zone)
+        found = run_syntax_rules(in_zone, rules)
+        return apply_suppressions(
+            found, suppressions, KNOWN_IDS, unchecked_rule_ids(in_zone, rules)
+        )
 
     now = frozenset((d.rule_id, d.span) for d in told(ctx.zone))
     return tuple(
