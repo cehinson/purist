@@ -46,9 +46,24 @@ class Diagnostic:
     span: Span
     what: str
     why: str
+    """Empty for another tool's findings (mypy's), which carry no explanation."""
     fix: str
     autofix: Autofix | None = None
     """A safe, mechanical fix that `strictpy check --fix` applies."""
+    cause: str | None = None
+    """What this finding reports, when other findings can follow from it: IMM002 sets the
+    full name of the class that is not frozen."""
+    follows: str | None = None
+    """The `cause` this finding follows from. When that finding is reported too, this one
+    is dropped: fixing the cause fixes both (`root_causes`)."""
+
+
+def root_causes(diagnostics: tuple[Diagnostic, ...]) -> tuple[Diagnostic, ...]:
+    """The diagnostics without those that follow from another one being reported. A
+    parameter typed with a class that is not frozen is reported at the class, not at every
+    use of it."""
+    reported = frozenset(d.cause for d in diagnostics if d.cause is not None)
+    return tuple(d for d in diagnostics if d.follows not in reported)
 
 
 def sort_key(diagnostic: Diagnostic) -> tuple[Span, str]:

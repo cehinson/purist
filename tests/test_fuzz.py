@@ -7,7 +7,7 @@ from typing import Final
 from hypothesis import HealthCheck, given, settings
 
 from strictpy.backends.mypy_backend import MypyBackend
-from strictpy.check import Source, check_sources
+from strictpy.check import Source, check_sources, with_line_text
 from strictpy.config.model import Config
 from strictpy.output.formats import render_json, render_text
 from strictpy.semantic.allowlist import Allowlist
@@ -38,7 +38,7 @@ def test_fuzz_syntax_tier_any_program_any_zone_no_crash(
 ) -> None:
     for config in CONFIGS:
         found = check_sources((_source(text),), config, None, allowlist=stdlib_allowlist)
-        render_text(found)
+        render_text(with_line_text(found, (_source(text),)))
         render_json(found)
 
 
@@ -55,4 +55,4 @@ def test_fuzz_type_tier_random_programs_no_crash(stdlib_allowlist: Allowlist, te
         facts = MypyBackend().analyze((package / "mod.py",), root)
     for config in CONFIGS:
         found = check_sources((_source(text),), config, facts, allowlist=stdlib_allowlist)
-        render_text(found)
+        render_text(with_line_text(found, (_source(text),)))

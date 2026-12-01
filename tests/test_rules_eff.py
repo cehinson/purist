@@ -2,11 +2,45 @@ import unittest
 
 from strictpy.config.model import Zone
 from strictpy.syntax.rules import eff
-from tests.support import RuleTestCase
+from tests.support import RuleTestCase, run
 
 
 class Eff001Test(RuleTestCase):
     rules = eff.RULES
+
+    def test_eff001_fix_matches_the_kind_of_effect(self) -> None:
+        found = run(
+            """
+            import gc
+            import uuid
+            from datetime import datetime
+
+            def f(x):
+                print(x)
+                datetime.now()
+                uuid.uuid4()
+                open(x)
+                exit(1)
+                gc.collect()
+                eval(x)
+                breakpoint()
+            """,
+            eff.RULES,
+        )
+        fixes = [d.fix for d in found if d.rule_id == "EFF001"]
+        self.assertEqual(
+            fixes,
+            [
+                "return what to report as a value; the shell prints, logs or warns.",
+                "add a `now: datetime` parameter; the shell reads the clock.",
+                "take the value, or a `random.Random`, as a parameter; the shell makes it.",
+                "do the I/O in the shell and pass the data in as a value.",
+                "return a value that says what should happen; the shell controls the process.",
+                "return a value that says what should happen; the shell controls the process.",
+                "call functions and set attributes directly, by name.",
+                "remove the debugging call.",
+            ],
+        )
 
     def test_effectful_calls(self) -> None:
         self.assert_marks(

@@ -3,7 +3,7 @@ from typing import Final
 
 from strictpy.config.model import Zone
 from strictpy.syntax.rules import imm
-from tests.support import RuleTestCase
+from tests.support import RuleTestCase, run_typed
 
 TYPED: Final = tuple(rule for rule in imm.RULES if rule.meta.id in {"IMM003", "IMM004", "IMM005"})
 CLASS_ATTRIBUTES: Final = tuple(r for r in imm.RULES if r.meta.id == "IMM006")
@@ -266,6 +266,63 @@ class Imm006TypedTest(RuleTestCase):
             """,
             zone=Zone.SHELL,
         )
+
+
+ROOT_CAUSE: Final = tuple(
+    rule for rule in imm.RULES if rule.meta.id in {"IMM002", "IMM003", "IMM004", "IMM005"}
+)
+
+
+class RootCauseTest(RuleTestCase):
+    rules = ROOT_CAUSE
+
+    def test_types_built_on_an_unfrozen_class_reported_at_the_class_only(self) -> None:
+        self.assert_typed_marks(
+            """
+            from collections.abc import Iterator
+            from dataclasses import dataclass
+
+            @dataclass  # E: IMM002
+            class Order:
+                id: int
+
+            @dataclass(frozen=True)
+            class Batch:
+                orders: tuple[Order, ...]
+                ids: list[int]  # E: IMM003
+
+            @dataclass(frozen=True)
+            class Wrapper:
+                batch: Batch
+
+            def first(order: Order, wrapper: Wrapper) -> Order:
+                return order
+
+            def each(batch: Batch) -> Iterator[Order]:
+                yield from batch.orders
+
+            def ids(rows: list[int]) -> list[int]:  # E: IMM004, IMM005
+                return rows
+            """
+        )
+
+    def test_unfrozen_class_without_imm002_still_reported_where_used(self) -> None:
+        # IMM002 is off: the parameter is the only report, so it stays.
+        found = run_typed(
+            """
+            from dataclasses import dataclass
+
+            @dataclass
+            class Order:
+                id: int
+
+            def first(order: Order) -> int:
+                return order.id
+            """,
+            tuple(rule for rule in ROOT_CAUSE if rule.meta.id == "IMM005"),
+        )
+        self.assertEqual([d.rule_id for d in found], ["IMM005"])
+        self.assertEqual(found[0].follows, "app.domain.mod.Order")
 
 
 if __name__ == "__main__":

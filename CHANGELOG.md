@@ -100,6 +100,28 @@ before 1.0, a minor version may add rules or change what a rule reports.
 - A pre-commit hook, `strictpy-fast`.
 - Files named on the command line are skipped if `exclude` covers them.
 
+### Output
+
+The text output changed. Scripts that read it should use `--format json` or
+`--format concise`.
+
+- Each finding shows its line of code with the problem underlined, then the fix. A rule's
+  why is shown the first time it comes up in a run; `strictpy explain` gives it in full.
+- The location ends with a colon (`path:line:col: RULE`), so editors and `errorformat` can
+  read it.
+- `[*]` marks the findings that `strictpy check --fix` fixes.
+- `--format concise` prints one line per finding.
+- Color in a terminal. `NO_COLOR` turns it off; `FORCE_COLOR` turns it on anywhere else.
+- One report per cause. A method called on what an effectful call returns
+  (`open(path).read()`) is left to EFF001. A type that is mutable only because a project
+  class is not frozen is reported at the class (IMM002), not at each field, parameter and
+  return type that uses it (IMM003, IMM004, IMM005).
+- EFF001's fix fits the call: the clock, randomness, I/O, output, the process, dynamic
+  code or a debugger.
+- mypy's errors no longer carry a made-up why and fix.
+- `strictpy explain` shows an example for each rule, and says what the rule needs in
+  words ("types from mypy; skipped by --fast") instead of a level letter.
+
 ### Packaging
 
 - Licensed under the Apache License 2.0.

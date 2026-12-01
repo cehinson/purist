@@ -114,8 +114,8 @@ class OptInTest(unittest.TestCase):
         self.assertIsInstance(config, Config)
         assert isinstance(config, Config)
         self.assertEqual(config.enable, frozenset({"ERR005"}))
-        self.assertIn('turn on with `enable = ["ERR005"]`', render_rule(err.ERR005))
-        self.assertNotIn("turn on", render_rule(err.ERR002))
+        self.assertIn('turn it on with `enable = ["ERR005"]`', render_rule(err.ERR005))
+        self.assertNotIn("Off by default", render_rule(err.ERR002))
 
 
 if __name__ == "__main__":

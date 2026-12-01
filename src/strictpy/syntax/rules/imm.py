@@ -103,7 +103,8 @@ def _check_frozen(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
         return ()
     record = record_decorator(node, ctx)
     anchor = node if record is None else record[0]
-    return (ctx.diagnostic(IMM002, anchor, f"`{node.name}` is not frozen"),)
+    found = ctx.diagnostic(IMM002, anchor, f"`{node.name}` is not frozen")
+    return (dataclasses.replace(found, cause=ctx.class_fullname(node)),)
 
 
 def _check_class_attributes(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
@@ -212,7 +213,12 @@ def _check_fields(node: ast.ClassDef, ctx: FileContext, view: SemanticView) -> D
         reason = judge.mutable_reason(field_type)
         if reason is not None:
             what = f"field `{node.name}.{name}` has mutable type `{judge.describe(field_type)}`"
-            found.append(ctx.diagnostic(IMM003, stmt, with_reason(what, reason)))
+            found.append(
+                dataclasses.replace(
+                    ctx.diagnostic(IMM003, stmt, with_reason(what, reason)),
+                    follows=judge.unfrozen_class(field_type),
+                )
+            )
     return tuple(found)
 
 
@@ -227,13 +233,15 @@ def _check_returns(node: Function, ctx: FileContext, view: SemanticView) -> Diag
         # immutable (and, for a generator, what it returns), not the iterator itself.
         args = returns.args
         produced = (args[0], *args[2:3]) if args else ()
-        reason = next((r for t in produced if (r := judge.mutable_reason(t)) is not None), None)
+        culprit = next((t for t in produced if judge.mutable_reason(t) is not None), None)
     else:
-        reason = judge.mutable_reason(returns)
-    if reason is None:
+        culprit = returns
+    reason = None if culprit is None else judge.mutable_reason(culprit)
+    if culprit is None or reason is None:
         return ()
     what = f"`{node.name}` returns `{judge.describe(returns)}`, which is mutable"
-    return (ctx.diagnostic(IMM004, node, with_reason(what, reason)),)
+    found = ctx.diagnostic(IMM004, node, with_reason(what, reason))
+    return (dataclasses.replace(found, follows=judge.unfrozen_class(culprit)),)
 
 
 def _check_params(node: Function, ctx: FileContext, view: SemanticView) -> Diagnostics:
@@ -249,7 +257,9 @@ def _check_params(node: Function, ctx: FileContext, view: SemanticView) -> Diagn
         if param.name == receiver or reason is None:
             continue
         what = f"parameter `{param.name}` has mutable type `{judge.describe(param.type)}`"
-        found.append(ctx.diagnostic(IMM005, args.get(param.name, node), with_reason(what, reason)))
+        diagnostic = ctx.diagnostic(IMM005, args.get(param.name, node), with_reason(what, reason))
+        follows = judge.unfrozen_class(param.type, read_only_ok=True)
+        found.append(dataclasses.replace(diagnostic, follows=follows))
     return tuple(found)
 
 

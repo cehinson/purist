@@ -4,6 +4,7 @@ import argparse
 import difflib
 import importlib.metadata
 import importlib.util
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -25,7 +26,10 @@ from strictpy.io.files import discover, load_sources, write_source
 from strictpy.io.git import GitError, changed_lines
 from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.output.formats import (
+    PLAIN,
     Format,
+    Style,
+    render_concise,
     render_json,
     render_rule,
     render_rule_list,
@@ -206,17 +210,28 @@ def _check(
     output_format = Format(args.format)
     match output_format:
         case Format.TEXT:
-            sys.stdout.write(render_text(shown) + told)
+            style = _style(is_terminal=sys.stdout.isatty())
+            sys.stdout.write(render_text(with_line_text(shown, sources), style) + told)
+        case Format.CONCISE:
+            sys.stdout.write(render_concise(shown, _style(is_terminal=sys.stdout.isatty())) + told)
         case Format.JSON:
             sys.stdout.write(render_json(shown))
         case Format.SARIF:
             sys.stdout.write(render_sarif(shown, RULES_BY_ID, version()))
         case Format.HOOK:
             if shown:
-                sys.stderr.write(render_text(shown) + told)
+                sys.stderr.write(render_text(with_line_text(shown, sources), PLAIN) + told)
                 return EXIT_ERROR
             return EXIT_CLEAN
     return EXIT_VIOLATIONS if shown else EXIT_CLEAN
+
+
+def _style(*, is_terminal: bool) -> Style:
+    """Color for a terminal, unless `NO_COLOR` is set; `FORCE_COLOR` turns it on anyway
+    (https://no-color.org, https://force-color.org)."""
+    if os.environ.get("NO_COLOR"):
+        return PLAIN
+    return Style(color=bool(os.environ.get("FORCE_COLOR")) or is_terminal)
 
 
 def _fixes(

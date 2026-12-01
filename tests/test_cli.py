@@ -1,9 +1,11 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Final, override
 
@@ -25,10 +27,14 @@ def total(xs):
 """
 
 
-def run(project: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def run(
+    project: Path, *args: str, env: Mapping[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    clean = {k: v for k, v in os.environ.items() if k not in {"NO_COLOR", "FORCE_COLOR"}}
     return subprocess.run(
         [sys.executable, "-m", "strictpy", *args],
         cwd=project,
+        env={**clean, **(env or {})},
         capture_output=True,
         text=True,
         check=False,
@@ -54,8 +60,24 @@ class CliTest(unittest.TestCase):
     def test_check_reports_and_fails(self) -> None:
         result = run(self.project, "check")
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("src/app/domain/pricing.py:7:5  EFF001", result.stdout)
+        self.assertIn("src/app/domain/pricing.py:7:5: EFF001", result.stdout)
+        self.assertIn("7 |     print(xs)\n  |     ^^^^^^^^^\n", result.stdout)
         self.assertIn("Found 1 problem.", result.stdout)
+        self.assertNotIn("\033[", result.stdout)  # not a terminal: no color
+
+    def test_concise_format_one_line_per_problem(self) -> None:
+        result = run(self.project, "check", "--fast", "--format", "concise")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(
+            result.stdout,
+            "src/app/domain/pricing.py:7:5: EFF001 core code calls `print()`\nFound 1 problem.\n",
+        )
+
+    def test_color_forced_on_and_no_color_wins(self) -> None:
+        forced = run(self.project, "check", "--fast", env={"FORCE_COLOR": "1"})
+        self.assertIn("\033[1;31mEFF001\033[0m", forced.stdout)
+        both = run(self.project, "check", "--fast", env={"FORCE_COLOR": "1", "NO_COLOR": "1"})
+        self.assertNotIn("\033[", both.stdout)
 
     def test_json_format(self) -> None:
         result = run(self.project, "check", "--format", "json")

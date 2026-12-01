@@ -147,6 +147,31 @@ class Eff002Test(RuleTestCase):
             ),
         )
 
+    def test_eff002_methods_on_what_an_effectful_call_returns_left_to_eff001(self) -> None:
+        # EFF001 reports `open()`; moving it to the shell takes the method calls with it.
+        self.assertEqual(
+            self._found(
+                """
+                import shelve
+
+                def read(path: str) -> str:
+                    text = open(path).read()
+                    first = open(path).readlines()[0].strip()
+                    return text + first
+
+                def stored(key: str) -> list[str]:
+                    return list(shelve.open(key).keys())
+                """
+            ),
+            (
+                (
+                    "EFF002",
+                    "`shelve.open(...)` is impure: "
+                    "calls `shelve.open`, which is not known to be pure",
+                ),
+            ),
+        )
+
     def _found(self, source: str, config: Config | None = None) -> tuple[tuple[str, str], ...]:
         diagnostics = run_typed(source, self.rules, config=config or DEFAULT_CONFIG)
         return tuple((d.rule_id, d.what) for d in diagnostics)
