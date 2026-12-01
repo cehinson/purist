@@ -313,14 +313,14 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
         changes_self = changes_self or whose is Receiver.SELF
         if changed is not None and whose is Receiver.SHARED:
             what = f"changes `{ast.unparse(changed)}`, which outlives the call"
-            effects.append(Effect(what, ctx.span(node)))
+            effects.append(Effect(what, ctx.span(node), shares=True))
         if changed is not None and owner is not None and isinstance(owner.base, Result):
             results.append(ResultChange(owner, f"changes `{ast.unparse(changed)}`", ctx.span(node)))
         # A parameter's changes are `parameter_mutation`'s, below.
         match node:
             case ast.Global() | ast.Nonlocal():
                 keyword = "global" if isinstance(node, ast.Global) else "nonlocal"
-                effects.append(Effect(f"uses `{keyword}`", ctx.span(node)))
+                effects.append(Effect(f"uses `{keyword}`", ctx.span(node), shares=True))
             case ast.Await():
                 effects.append(Effect("awaits", ctx.span(node)))
             case ast.Call(func=callee) if (name := ctx.qualified_name(callee)) in EFFECTFUL_CALLS:

@@ -68,7 +68,7 @@ EFF001: Final = RuleMeta(
 )
 EFF003: Final = RuleMeta(
     id="EFF003",
-    title="No global or nonlocal",
+    title="No `global` or `nonlocal`",
     zones=PURE_ZONES,
     level=Level.SYNTAX,
     why="hidden shared state makes results depend on call order.",
@@ -76,7 +76,7 @@ EFF003: Final = RuleMeta(
 )
 EFF005: Final = RuleMeta(
     id="EFF005",
-    title="Local mutable values must not escape",
+    title="Local mutable values don't escape",
     zones=frozenset({Zone.CORE}),
     level=Level.SYNTAX,
     why="building a mutable value locally is fine; handing it out shares mutable state.",
@@ -84,7 +84,7 @@ EFF005: Final = RuleMeta(
 )
 EFF006: Final = RuleMeta(
     id="EFF006",
-    title="Kernel returns only fresh values",
+    title="Kernel returns only new values",
     zones=frozenset({Zone.KERNEL}),
     level=Level.SYNTAX,
     why="returning a parameter, or part of one, aliases the caller's data.",
@@ -186,7 +186,7 @@ def _check_alias(node: Function, ctx: FileContext) -> Diagnostics:
 
 EFF004: Final = RuleMeta(
     id="EFF004",
-    title="Do not mutate parameters",
+    title="Do not change parameters",
     zones=PURE_ZONES,
     level=Level.TYPED,
     why="callers don't expect the data they pass in to change.",

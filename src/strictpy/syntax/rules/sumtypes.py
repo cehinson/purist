@@ -30,7 +30,7 @@ ASSERT_NEVER: Final = frozenset({"typing.assert_never", "typing_extensions.asser
 
 SUM001: Final = RuleMeta(
     id="SUM001",
-    title="No wildcard on a closed subject",
+    title="No wildcard on a closed type",
     zones=ALL_ZONES,
     level=Level.TYPED,
     why="a wildcard silently absorbs new variants, so adding one is never caught.",
@@ -38,7 +38,7 @@ SUM001: Final = RuleMeta(
 )
 SUM002: Final = RuleMeta(
     id="SUM002",
-    title="Dispatch on a closed type uses match",
+    title="Dispatch on a closed type uses `match`",
     zones=ALL_ZONES,
     level=Level.TYPED,
     why="if/elif chains are not checked for exhaustiveness.",
@@ -46,7 +46,7 @@ SUM002: Final = RuleMeta(
 )
 SUM003: Final = RuleMeta(
     id="SUM003",
-    title="Class patterns need a closed subject",
+    title="Class patterns need a closed type",
     zones=frozenset({Zone.CORE}),
     level=Level.TYPED,
     why="a match on an open first-party Protocol or ABC can never be exhaustive.",
@@ -54,7 +54,7 @@ SUM003: Final = RuleMeta(
 )
 SUM005: Final = RuleMeta(
     id="SUM005",
-    title="A match on a closed type handles every variant",
+    title="A match on a closed type handles every case",
     zones=ALL_ZONES,
     level=Level.TYPED,
     why="a variant with no case falls through the match silently: a new outcome, or one "

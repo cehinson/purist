@@ -1,36 +1,28 @@
 """Command line interface. Composition root: reads config and files, wires, prints."""
 
 import argparse
-import dataclasses
 import difflib
 import importlib.metadata
 import importlib.util
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from types import MappingProxyType
 from typing import Final
 
-from strictpy.backends.support import is_supported, mypy_requirement
 from strictpy.catalog import RULES_BY_ID, rule_meta
 from strictpy.check import (
     Source,
     UntypedCalls,
     analyze_sources,
-    check_analysis,
     check_sources,
-    imported_tops,
     source_zone,
     with_line_text,
 )
-from strictpy.config.load import find_pyproject, load_config
 from strictpy.config.model import Config, ConfigError
 from strictpy.fixes import Fixed, fix_source
-from strictpy.io.allowlist_file import allowlist_patterns, load_allowlist, with_library_defaults
 from strictpy.io.baseline_file import BaselineError, read_baseline, write_baseline
 from strictpy.io.files import discover, load_sources, write_source
 from strictpy.io.git import GitError, changed_lines
-from strictpy.io.packages import read_library_imports
 from strictpy.model.diagnostics import Diagnostic, sort_key
 from strictpy.output.formats import (
     Format,
@@ -41,12 +33,20 @@ from strictpy.output.formats import (
     render_text,
 )
 from strictpy.output.notes import coverage_note, summary
-from strictpy.semantic.allowlist import Allowlist
-from strictpy.semantic.backend import TypeBackend
+from strictpy.runner import (
+    Project,
+    allowlist,
+    check_project,
+    load_project,
+    read_project_baseline,
+    type_facts,
+    version,
+    with_inferred_io,
+    without_baseline,
+)
 from strictpy.semantic.facts import TypeFacts
-from strictpy.semantic.io_inference import infer_io_modules
 from strictpy.suggest import render_suggestion, suggest_core
-from strictpy.suppress.baseline import fingerprints, new_violations, shrink
+from strictpy.suppress.baseline import fingerprints, shrink
 from strictpy.suppress.comments import parse_suppressions
 from strictpy.suppress.diff import new_suppressions, only_changed
 
@@ -74,17 +74,18 @@ def _run(args: argparse.Namespace) -> int:
             return EXIT_CLEAN
         case "explain":
             return _explain(args.rule)
+        case "server":
+            return _serve()
         case _:
             pass
     if args.command == "check" and args.dry_run and not args.fix:
         sys.stderr.write("strictpy: --dry-run only works with --fix\n")
         return EXIT_ERROR
-    project = _load_project()
+    project = load_project(Path.cwd())
     if isinstance(project, ConfigError):
         sys.stderr.write(f"strictpy: {project.message}\n")
         return EXIT_ERROR
-    root, project_config = project
-    config = with_library_defaults(project_config)
+    root, config = project.root, project.config
     paths = tuple(Path(p) for p in args.paths) or (root,)
     missing = tuple(path for path in paths if not path.exists())
     if missing:
@@ -96,81 +97,43 @@ def _run(args: argparse.Namespace) -> int:
     sources, read_errors = load_sources(files, root, config)
     match args.command:
         case "zones" if args.suggest:
-            return _suggest(root, config, files, sources)
+            return _suggest(project, files, sources)
         case "zones":
             sys.stdout.write(
                 "".join(f"{source_zone(s, config).value:7} {s.module}\n" for s in sources)
             )
             return EXIT_CLEAN
         case "baseline":
-            facts = _type_facts(files, root, config, fast=args.fast)
+            facts = _type_facts(files, project, fast=args.fast)
             _note_coverage(facts, sources, config)
-            config = _with_inferred_io(root, config, sources, fast=facts is None)
-            return _baseline(root, config, sources, facts, dry_run=args.dry_run)
+            project = with_inferred_io(project, sources, fast=facts is None)
+            return _baseline(project, sources, facts, dry_run=args.dry_run)
         case _:
-            facts = _type_facts(files, root, config, fast=args.fast)
-            config = _with_inferred_io(root, config, sources, fast=facts is None)
-            return _check(
-                root, config, sources=sources, read_errors=read_errors, facts=facts, args=args
-            )
+            facts = _type_facts(files, project, fast=args.fast)
+            project = with_inferred_io(project, sources, fast=facts is None)
+            return _check(project, sources=sources, read_errors=read_errors, facts=facts, args=args)
 
 
-def _suggest(
-    root: Path, config: Config, files: tuple[Path, ...], sources: tuple[Source, ...]
-) -> int:
+def _suggest(project: Project, files: tuple[Path, ...], sources: tuple[Source, ...]) -> int:
     """`strictpy zones --suggest`: the shell modules that could be core. Purity needs the
     call graph, so this needs the type tier."""
-    facts = _type_facts(files, root, config, fast=False)
+    facts = _type_facts(files, project, fast=False)
     if facts is None:
         sys.stderr.write("strictpy: --suggest needs mypy, to tell which functions are pure\n")
         return EXIT_ERROR
-    config = _with_inferred_io(root, config, sources, fast=False)
-    analysis = analyze_sources(sources, config, facts, _allowlist(config, facts))
+    project = with_inferred_io(project, sources, fast=False)
+    config = project.config
+    analysis = analyze_sources(sources, config, facts, allowlist(config, facts))
     _note_coverage(facts, sources, config, analysis.untyped_calls())
     sys.stdout.write(render_suggestion(suggest_core(analysis, config), config.core))
     return EXIT_CLEAN
 
 
-def _type_facts(
-    files: tuple[Path, ...], root: Path, config: Config, *, fast: bool
-) -> TypeFacts | None:
-    """Run the type backend, unless asked not to or mypy is not installed."""
-    if fast or not files:
-        return None
-    if importlib.util.find_spec("mypy") is None:
-        sys.stderr.write("strictpy: mypy is not installed; running syntax rules only\n")
-        return None
-    version = importlib.metadata.version("mypy")
-    if is_supported(version):
-        return _analyze(files, root, config)
-    sys.stderr.write(
-        f"strictpy: mypy {version} is untested; strictpy supports mypy{mypy_requirement()}. "
-        "Trying it anyway.\n"
-    )
-    try:
-        return _analyze(files, root, config)
-    # The root's crash handler: a mypy whose internals changed must not stop the syntax tier.
-    except Exception as error:  # noqa: BLE001
-        sys.stderr.write(
-            f"strictpy: the type tier failed with mypy {version} "
-            f"({type(error).__name__}: {error}); running syntax rules only\n"
-        )
-        return None
-
-
-def _with_inferred_io(
-    root: Path, config: Config, sources: tuple[Source, ...], *, fast: bool
-) -> Config:
-    """Add the library modules found to do I/O by their imports to `io_modules`. Reading
-    the libraries takes a moment, so only the full (typed) check does it, and what it read
-    is cached in the project."""
-    if fast:
-        return config
-    project = config.first_party | frozenset(s.module.split(".", maxsplit=1)[0] for s in sources)
-    graph = read_library_imports(imported_tops(sources), project, cache=root)
-    return dataclasses.replace(
-        config, io_modules=config.io_modules | infer_io_modules(graph).keys()
-    )
+def _type_facts(files: tuple[Path, ...], project: Project, *, fast: bool) -> TypeFacts | None:
+    """Run the type tier, telling the user on stderr what kept it from running."""
+    types = type_facts(files, project, fast=fast)
+    sys.stderr.writelines(f"strictpy: {note}\n" for note in types.notes)
+    return types.facts
 
 
 def _note_coverage(
@@ -197,46 +160,23 @@ def _note_coverage(
     )
 
 
-def _analyze(files: tuple[Path, ...], root: Path, config: Config) -> TypeFacts:
-    from strictpy.backends.mypy_backend import MypyBackend  # noqa: PLC0415 (mypy is optional)
-
-    backend: TypeBackend = MypyBackend()
-    roots = tuple(root / r for r in config.source_roots if (root / r).is_dir())
-    names = allowlist_patterns(config.pure_functions)
-    return backend.analyze(files, root, search_paths=roots, names=names)
-
-
-def _allowlist(config: Config, facts: TypeFacts | None) -> Allowlist:
-    """The pure functions, also under the names the type backend resolved them to."""
-    canonical = MappingProxyType({}) if facts is None else facts.canonical_names
-    return load_allowlist(config.pure_functions, canonical)
-
-
-def _check(  # noqa: PLR0913
-    root: Path,
-    config: Config,
+def _check(
+    project: Project,
     *,
     sources: tuple[Source, ...],
     read_errors: tuple[Diagnostic, ...],
     facts: TypeFacts | None,
     args: argparse.Namespace,
 ) -> int:
-    analysis = analyze_sources(sources, config, facts, _allowlist(config, facts))
-    _note_coverage(facts, sources, config, analysis.untyped_calls())
-    diagnostics = (*read_errors, *check_analysis(analysis, config, facts))
-    baseline = (
-        None
-        if args.no_baseline or config.baseline is None
-        else read_baseline(root / config.baseline)
-    )
+    root, config = project.root, project.config
+    checked = check_project(project, sources, facts)
+    _note_coverage(facts, sources, config, checked.analysis.untyped_calls())
+    diagnostics = (*read_errors, *checked.diagnostics)
+    baseline = None if args.no_baseline else read_project_baseline(project)
     if isinstance(baseline, BaselineError):
         sys.stderr.write(f"strictpy: {baseline.message}\n")
         return EXIT_ERROR
-    shown = (
-        diagnostics
-        if baseline is None
-        else new_violations(with_line_text(diagnostics, sources), baseline)
-    )
+    shown = without_baseline(diagnostics, sources, baseline)
     hidden = len(diagnostics) - len(shown)
     if args.diff is not None:
         changed = changed_lines(root, args.diff)
@@ -270,7 +210,7 @@ def _check(  # noqa: PLR0913
         case Format.JSON:
             sys.stdout.write(render_json(shown))
         case Format.SARIF:
-            sys.stdout.write(render_sarif(shown, RULES_BY_ID, _version()))
+            sys.stdout.write(render_sarif(shown, RULES_BY_ID, version()))
         case Format.HOOK:
             if shown:
                 sys.stderr.write(render_text(shown) + told)
@@ -331,13 +271,13 @@ def _plural(count: int, noun: str) -> str:
 
 
 def _baseline(
-    root: Path,
-    config: Config,
+    project: Project,
     sources: tuple[Source, ...],
     facts: TypeFacts | None,
     *,
     dry_run: bool,
 ) -> int:
+    root, config = project.root, project.config
     if config.baseline is None:
         sys.stderr.write('strictpy: set `baseline = "<file>"` in [tool.strictpy] first\n')
         return EXIT_ERROR
@@ -346,7 +286,7 @@ def _baseline(
     if isinstance(existing, BaselineError):
         sys.stderr.write(f"strictpy: {existing.message}\n")
         return EXIT_ERROR
-    found = check_sources(sources, config, facts, allowlist=_allowlist(config, facts))
+    found = check_sources(sources, config, facts, allowlist=allowlist(config, facts))
     current = frozenset(fingerprints(with_line_text(found, sources)))
     updated = shrink(current, existing)
     if not dry_run:
@@ -365,6 +305,19 @@ def _baseline(
     return EXIT_CLEAN
 
 
+def _serve() -> int:
+    """`strictpy server`: the language server, if its extra is installed."""
+    if importlib.util.find_spec("pygls") is None:
+        sys.stderr.write(
+            "strictpy: the language server needs pygls: `pip install 'strictpy[lsp]'`\n"
+        )
+        return EXIT_ERROR
+    from strictpy.lsp.server import serve  # noqa: PLC0415 (pygls is optional)
+
+    serve()
+    return EXIT_CLEAN
+
+
 def _explain(rule_id: str) -> int:
     meta = rule_meta(rule_id)
     if meta is None:
@@ -372,17 +325,6 @@ def _explain(rule_id: str) -> int:
         return EXIT_ERROR
     sys.stdout.write(render_rule(meta))
     return EXIT_CLEAN
-
-
-def _load_project() -> tuple[Path, Config] | ConfigError:
-    cwd = Path.cwd()
-    pyproject = find_pyproject(cwd)
-    if pyproject is None:
-        return cwd, Config()
-    config = load_config(pyproject)
-    if isinstance(config, ConfigError):
-        return config
-    return pyproject.parent, config
 
 
 EXAMPLES: Final = """\
@@ -406,8 +348,9 @@ examples:
   strictpy check --format hook FILE    agent hooks: problems on stderr, exit 2
   strictpy check --no-baseline         include problems recorded in the baseline
   strictpy check --diff origin/main    only lines this branch changed; no new suppressions
-  strictpy check --fix                 apply safe fixes (adds `Final`), then report the rest
+  strictpy check --fix                 apply safe fixes (`Final`, unused suppressions, ...)
   strictpy check --fix --dry-run       show the fixes as a diff; change nothing
+  strictpy server                      the language server, for editors (`strictpy[lsp]`)
 """
 BASELINE_EXAMPLES: Final = """\
 examples:
@@ -428,7 +371,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     if sys.version_info >= (3, 14):
         parser.suggest_on_error = True  # "maybe you meant 'check'?" on typos
-    parser.add_argument("--version", action="version", version=f"strictpy {_version()}")
+    parser.add_argument("--version", action="version", version=f"strictpy {version()}")
     commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
 
     check = commands.add_parser(
@@ -489,16 +432,20 @@ def _parser() -> argparse.ArgumentParser:
         help="list shell modules that are already pure and could be core (needs mypy)",
     )
 
+    server = commands.add_parser(
+        "server",
+        help="run the language server, for editors",
+        description="Speak the Language Server Protocol on stdin and stdout, so an editor "
+        "shows strictpy's findings and fixes as you work. Run it from the project's "
+        "environment, so mypy sees the project's packages. Needs `strictpy[lsp]`.",
+    )
+    server.add_argument(
+        "--stdio", action="store_true", help="use stdin and stdout (the default and only way)"
+    )
+
     commands.add_parser("rules", help="list all rules", description="List every rule ID.")
     explain = commands.add_parser(
         "explain", help="explain one rule", description="Explain what a rule checks and why."
     )
     explain.add_argument("rule", metavar="RULE", help="a rule ID, e.g. EFF005")
     return parser
-
-
-def _version() -> str:
-    try:
-        return importlib.metadata.version("strictpy")
-    except importlib.metadata.PackageNotFoundError:
-        return "unknown"

@@ -188,6 +188,68 @@ class Imm006TypedTest(RuleTestCase):
             zone=Zone.SHELL,
         )
 
+    def test_imm006_instance_attribute_default_is_not_asked_to_be_final(self) -> None:
+        # A class attribute that is also set on an instance is that instance attribute's
+        # default; `Final` would forbid setting it. Found by the type of the object set,
+        # so aliases, other functions and subclasses count.
+        self.assert_typed_marks(
+            """
+            class Retry:
+                limit = 3
+                count = 0
+                delay = 1.0
+                backoff = 2
+                jitter = 0
+
+                def __init__(self, limit: int) -> None:
+                    self.limit = limit
+
+                async def bump(self) -> None:
+                    me = self
+                    me.count += 1
+
+                @staticmethod
+                def slower(retry: "Retry") -> None:
+                    retry.delay = 2.0
+
+            class Patient(Retry):
+                def calm(self) -> None:
+                    self.backoff = 1
+
+            def reset(retry: Retry) -> None:
+                retry.jitter = 1
+            """,
+            zone=Zone.SHELL,
+        )
+
+    def test_imm006_attribute_set_on_the_class_or_another_object_is_reported(self) -> None:
+        # Through the class it is state every instance shares. Setting `timeout` on a
+        # Child makes Child's a default, and says nothing about Retry's.
+        self.assert_typed_marks(
+            """
+            class Child:
+                timeout = 0  # set on a Child below: a default
+
+            class Retry:
+                retries = 2  # E: IMM006
+                timeout = 5  # E: IMM006
+
+                def __init__(self, child: Child) -> None:
+                    self.child = child
+                    self.child.timeout = 1
+
+                @classmethod
+                def more(cls) -> None:
+                    cls.retries = 3
+
+            class Limits:
+                cap = 10  # E: IMM006
+
+            Limits.cap = 20
+            """,
+            zone=Zone.SHELL,
+        )
+
     def test_imm006_overridden_attribute_is_not_asked_to_be_final(self) -> None:
         # mypy rejects `Final` on either side of an override.
         self.assert_typed_marks(

@@ -28,7 +28,7 @@ LAY002: Final = RuleMeta(
 )
 LAY003: Final = RuleMeta(
     id="LAY003",
-    title="No effect-only modules in core and kernel",
+    title="No I/O modules in core and kernel",
     zones=PURE_ZONES,
     level=Level.SYNTAX,
     why="these modules exist to do I/O, read the system, or coordinate threads.",

@@ -52,6 +52,10 @@ class Effect:
     blocks: bool = False
     """Waits on the outside world, so it stalls an event loop (`effects.BLOCKING_CALLS`):
     `open()` does, reading the clock doesn't."""
+    shares: bool = False
+    """Changes state that outlives the call and other code can reach: a module-level
+    value, a class attribute, an imported module's state, a `global` or `nonlocal`. Work
+    in another thread that does this races with whatever else reads it."""
 
 
 @final
@@ -225,7 +229,11 @@ def with_receiver_effects(
 
 def _with_changes(node: FunctionNode, changing: frozenset[str]) -> FunctionNode:
     added = tuple(
-        Effect(f"calls `{call.shown}()`, which changes {_whose(call.receiver)}", call.span)
+        Effect(
+            f"calls `{call.shown}()`, which changes {_whose(call.receiver)}",
+            call.span,
+            shares=call.receiver is Receiver.SHARED,
+        )
         for call in node.calls
         if call.callee in changing and call.receiver in {Receiver.PARAMETER, Receiver.SHARED}
     )
@@ -301,7 +309,8 @@ def infer_purity(
 @final
 @dataclass(frozen=True, slots=True)
 class IoPath:
-    """How a function does I/O: the call chain from it to the I/O, and what that is."""
+    """How a function does I/O (or has another effect that spreads to its callers, like
+    changing shared state): the call chain from it to the effect, and what that is."""
 
     names: tuple[str, ...]
     """The function first, then each callee down to the one that does the I/O."""
@@ -350,6 +359,18 @@ def blocking_functions(
         lambda node: _direct_io(
             node, first_party, lambda e: e.blocks, lambda c: is_blocking_call(c, allowlist)
         ),
+    )
+
+
+def sharing_functions(functions: Iterable[FunctionNode]) -> MappingProxyType[str, IoPath]:
+    """The functions that change shared state (`Effect.shares`), directly or through a
+    callee in the graph, each with the shortest call chain that shows it.
+
+    Narrower than `Impure`: I/O is not a change to shared state, and library calls don't
+    count, since nothing is known about what they change."""
+    return _effect_paths(
+        tuple(functions),
+        lambda node: next((effect.what for effect in node.effects if effect.shares), None),
     )
 
 
@@ -421,6 +442,8 @@ class PurityTable:
     """The project's functions that do I/O (`io_functions`)."""
     blocking: MappingProxyType[str, IoPath] = MappingProxyType({})
     """The project's plain functions that wait on I/O (`blocking_functions`)."""
+    sharing: MappingProxyType[str, IoPath] = MappingProxyType({})
+    """The project's functions that change shared state (`sharing_functions`)."""
     checking: frozenset[str] = frozenset()
     """The project's functions that raise or assert, themselves or through a callee: called
     for the check, perhaps, rather than for their result."""
@@ -499,6 +522,7 @@ def build_purity_table(
         ambient=ambient,
         io=io_functions(nodes, allowlist, first_party, io_modules),
         blocking=blocking_functions(nodes, allowlist, first_party),
+        sharing=sharing_functions(nodes),
         checking=raising_functions(nodes),
         changing=changing,
         returns=returns,
@@ -551,7 +575,8 @@ def _with_results(node: FunctionNode, returns: Mapping[str, Returns | None]) -> 
             case Receiver.SELF:
                 changes_self = True
             case Receiver.SHARED:
-                effects.append(Effect(f"{change.what}, which outlives the call", change.span))
+                what = f"{change.what}, which outlives the call"
+                effects.append(Effect(what, change.span, shares=True))
             case Receiver.PARAMETER if changes_parameter(owner):
                 effects.append(Effect(f"{change.what}, mutating a parameter", change.span))
             case Receiver.PARAMETER | None:

@@ -2,9 +2,12 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import final
+from typing import Final, final
 
 from strictpy.config.model import Zone
+
+MYPY_RULE_ID: Final = "MYPY"
+"""The ID mypy's own type errors are reported under."""
 
 
 class Level(Enum):

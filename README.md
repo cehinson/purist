@@ -29,6 +29,7 @@ uv add --dev "strictpy[types] @ git+ssh://git@github.com/cehinson/strictpy"
 ```
 
 - The `types` extra installs mypy.
+- The `lsp` extra installs pygls, for the language server that editors use (see [Editors](#editors)).
 - Install strictpy in the project's own environment, not as a global tool. mypy can only see packages installed next to it.
 - Without mypy, only the rules that don't need types run.
 - Needs Python 3.12 or newer. Code that uses newer syntax needs strictpy run on that newer Python.
@@ -95,6 +96,7 @@ strictpy zones                     # show each module's zone
 strictpy zones --suggest           # list modules that could be core
 strictpy rules                     # list the rules
 strictpy explain EFF002            # explain one rule
+strictpy server                    # the language server, for editors
 ```
 
 Exit status:
@@ -178,6 +180,70 @@ pre-commit installs hooks in a separate environment where mypy can't see your pa
         types: [python]
         pass_filenames: false
 ```
+
+## Editors
+
+`strictpy server` is a language server. Editors that speak the Language Server Protocol
+show its findings as you work, and offer its fixes as quick fixes. Install the extra:
+
+```sh
+uv add --dev "strictpy[types,lsp]"
+```
+
+Run the server from **the project's own environment** (`.venv/bin/strictpy`), so mypy can
+see the project's packages.
+
+- The rules that need types run when the server starts and each time you save, over the
+  whole project, so a change in one file updates the findings in the files that use it.
+- The other rules run as you type, a moment after you stop.
+- Quick fixes: one per fixable finding, and "fix all" (`source.fixAll.strictpy`).
+
+### VS Code
+
+VS Code can't start a language server by itself. Install the
+[Generic LSP Client](https://marketplace.visualstudio.com/items?itemName=llllvvuu.llllvvuu-glspc)
+extension and set, in `.vscode/settings.json`:
+
+```json
+{
+  "glspc.serverCommand": "/path/to/project/.venv/bin/strictpy",
+  "glspc.serverCommandArguments": ["server"],
+  "glspc.languageId": "python"
+}
+```
+
+That extension runs one server at a time.
+
+### PyCharm
+
+Install the [LSP4IJ](https://plugins.jetbrains.com/plugin/23257-lsp4ij) plugin. In the
+language server settings (Languages & Frameworks → Language Servers), add a server with
+`+`:
+
+- **Server** tab: name `strictpy`, command `$PROJECT_DIR$/.venv/bin/strictpy server`.
+- **Mappings** tab: the Python language, or the file name pattern `*.py`.
+
+### Neovim
+
+Neovim 0.11 or newer. With the project's environment active, so `strictpy` is on `PATH`:
+
+```lua
+vim.lsp.config("strictpy", {
+  cmd = { "strictpy", "server" },
+  filetypes = { "python" },
+  root_markers = { "pyproject.toml" },
+})
+vim.lsp.enable("strictpy")
+```
+
+Quick fixes are `vim.lsp.buf.code_action()`. To fix everything in the file:
+
+```lua
+vim.lsp.buf.code_action({ context = { only = { "source.fixAll.strictpy" } }, apply = true })
+```
+
+The type check takes a few seconds on a mid-sized project (about 4 s for strictpy's own
+23,000 lines), so its findings appear a moment after you save.
 
 ## Development
 

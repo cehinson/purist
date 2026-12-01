@@ -1,7 +1,9 @@
 """PAR: work handed to threads and processes shares nothing mutable. Core."""
 
 import ast
-from typing import Final
+from dataclasses import dataclass
+from enum import Enum
+from typing import Final, final
 
 from strictpy.config.model import Zone
 from strictpy.model.diagnostics import Diagnostic
@@ -70,7 +72,7 @@ PAR001: Final = RuleMeta(
 )
 PAR002: Final = RuleMeta(
     id="PAR002",
-    title="Arguments to worker threads and processes are deeply immutable",
+    title="Arguments to that work are deeply immutable",
     in_tests=False,
     zones=frozenset({Zone.SHELL, Zone.ROOT}),
     level=Level.TYPED,
@@ -195,38 +197,95 @@ def _check_worker_arguments(node: ast.Call, ctx: FileContext, view: SemanticView
     return tuple(found)
 
 
-def _worker_function(call: ast.Call, ctx: FileContext, view: SemanticView) -> ast.expr | None:
-    """The function expression a call hands to a worker, if this call starts one."""
+class Handoff(Enum):
+    """How a call hands a function to another thread or process."""
+
+    PARALLEL = "parallel"
+    """Started to run alongside the caller (`Thread`, `submit`, `map`): it must be pure."""
+    OFF_THE_LOOP = "off the loop"
+    """`asyncio.to_thread` or `loop.run_in_executor`: how an async function waits on
+    blocking I/O without stalling the event loop (AIO001). It may do I/O, but the loop goes
+    on meanwhile, so it must not change shared state."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class WorkerCall:
+    """A function expression a call hands to a worker, and how."""
+
+    function: ast.expr
+    handoff: Handoff
+
+
+def _worker_call(call: ast.Call, ctx: FileContext, view: SemanticView) -> WorkerCall | None:
+    """The function a call hands to a worker, if this call starts one."""
     match call.func:
         case ast.Attribute(value=receiver, attr=method) if (
             method in SUBMIT_METHODS | MAP_METHODS and _is_executor(view.type_of(receiver), view)
         ):
-            return call.args[0] if call.args else None
+            function = call.args[0] if call.args else None
+            handoff = Handoff.PARALLEL
         case ast.Attribute(attr="run_in_executor"):
-            return call.args[1] if len(call.args) > 1 else None
+            function = call.args[1] if len(call.args) > 1 else None
+            handoff = Handoff.OFF_THE_LOOP
         case func if ctx.qualified_name(func) == "asyncio.to_thread":
-            return call.args[0] if call.args else None
+            function = call.args[0] if call.args else None
+            handoff = Handoff.OFF_THE_LOOP
         case func if ctx.qualified_name(func) in WORKER_CONSTRUCTORS:
             targets = tuple(k.value for k in call.keywords if k.arg == "target")
-            return targets[0] if targets else None
+            function = targets[0] if targets else None
+            handoff = Handoff.PARALLEL
         case _:
             return None
+    return None if function is None else WorkerCall(function, handoff)
 
 
 def _check_worker_function(
     node: ast.Call, ctx: FileContext, view: SemanticView, purity: PurityTable
 ) -> Diagnostics:
-    function = _worker_function(node, ctx, view)
-    callee = None if function is None else view.definition_of(function)
-    if function is None or callee is None:
+    worker = _worker_call(node, ctx, view)
+    callee = None if worker is None else view.definition_of(worker.function)
+    if worker is None or callee is None:
         return ()
-    site = CallSite(callee, ast.unparse(function), ctx.span(function))
-    # Logging is thread-safe and ambient: a worker that only logs shares nothing.
-    worker = purity.with_ambient
-    if not isinstance(worker.of_call(site), Impure):
+    site = CallSite(callee, ast.unparse(worker.function), ctx.span(worker.function))
+    problem = _worker_problem(worker, site, purity) or _changed_receiver(worker, site, purity, view)
+    if problem is None:
         return ()
-    what = f"`{site.shown}` runs on a worker and is impure: {worker.explain(site)}"
-    return (ctx.diagnostic(PAR001, function, what),)
+    return (ctx.diagnostic(PAR001, worker.function, f"`{site.shown}` {problem}"),)
+
+
+def _worker_problem(worker: WorkerCall, site: CallSite, purity: PurityTable) -> str | None:
+    """Why the work itself is not safe to hand over this way, if it isn't."""
+    match worker.handoff:
+        case Handoff.PARALLEL:
+            # Logging is thread-safe and ambient: a worker that only logs shares nothing.
+            ambient = purity.with_ambient
+            if not isinstance(ambient.of_call(site), Impure):
+                return None
+            return f"runs on a worker and is impure: {ambient.explain(site)}"
+        case Handoff.OFF_THE_LOOP:
+            path = None if site.callee is None else purity.sharing.get(site.callee)
+            if path is None:
+                return None
+            what = "runs in a thread while the event loop goes on, and changes shared state"
+            return f"{what}: {path.shown()}"
+
+
+def _changed_receiver(
+    worker: WorkerCall, site: CallSite, purity: PurityTable, view: SemanticView
+) -> str | None:
+    """A bound method that changes its own object (`pool.submit(counter.add)`): that object
+    is still in the caller's hands. Not an effect of the method itself, so purity misses it."""
+    match worker.function:
+        case ast.Attribute(value=receiver) if site.callee in purity.changing and not isinstance(
+            view.type_of(receiver), TypeObjT
+        ):
+            return (
+                f"runs on a worker and changes its own object, `{ast.unparse(receiver)}`, "
+                "which the caller can still reach"
+            )
+        case _:
+            return None
 
 
 RULES: Final = (

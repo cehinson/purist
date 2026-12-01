@@ -6,13 +6,14 @@ import itertools
 from typing import Final
 
 from strictpy.config.model import ALL_ZONES, Zone
-from strictpy.model.diagnostics import Diagnostic
+from strictpy.model.diagnostics import Autofix, Diagnostic
 from strictpy.model.rules import Level, RuleMeta
 from strictpy.semantic.facts import NamedT
 from strictpy.semantic.purity import PurityTable
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.context import FileContext, FunctionNode
 from strictpy.syntax.engine import Diagnostics, on, on_graph, on_typed
+from strictpy.syntax.read_fix import read_fix
 
 RES001: Final = RuleMeta(
     id="RES001",
@@ -162,7 +163,7 @@ def _check_resource(node: ast.Call, ctx: FileContext, view: SemanticView) -> Dia
         case ast.Attribute(value=value, attr=attr) if value is expr:
             if attr in RELEASE_METHODS or _chain_continues(parent, ctx, view):
                 return ()  # `make().close()`; `with engine.connect().options() as c:`
-            return (_temporary(node, shown, ctx),)
+            return (_temporary(node, shown, ctx, read_fix(node, ctx, view)),)
         case ast.For(iter=it) | ast.AsyncFor(iter=it) | ast.comprehension(iter=it) if it is expr:
             return (_temporary(node, shown, ctx),)
         case ast.Expr() if not _expected_to_raise(parent, ctx):
@@ -221,11 +222,13 @@ def _expected_to_raise(stmt: ast.stmt, ctx: FileContext) -> bool:
     )
 
 
-def _temporary(node: ast.Call, shown: str, ctx: FileContext) -> Diagnostic:
+def _temporary(
+    node: ast.Call, shown: str, ctx: FileContext, autofix: Autofix | None = None
+) -> Diagnostic:
     what = f"`{shown}` is used without being closed"
     if ctx.qualified_name(node.func) == "builtins.open":
         fix = "use `Path(...).read_text()` or `write_text()` (or the bytes versions), or `with`."
-        return ctx.diagnostic(RES001, node, what, fix=fix)
+        return ctx.diagnostic(RES001, node, what, fix=fix, autofix=autofix)
     return ctx.diagnostic(RES001, node, what)
 
 

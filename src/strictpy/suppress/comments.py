@@ -6,13 +6,15 @@ from dataclasses import dataclass
 from typing import Final, final
 
 from strictpy.config.model import ALL_ZONES
-from strictpy.model.diagnostics import Diagnostic, Span, sort_key
+from strictpy.model.diagnostics import Autofix, Diagnostic, Edit, Span, sort_key
 from strictpy.model.rules import Level, RuleMeta
 
 MARKER: Final = re.compile(r"strictpy\s*:")
 SUPPRESSION: Final = re.compile(
     r"strictpy:\s*allow\[(?P<rule>[A-Z]{2,4}\d{3})\]\s+reason=\"(?P<reason>[^\"]*\S[^\"]*)\""
 )
+OPENING: Final = re.compile(r"\s*#\s*$")
+"""The `#` that starts the suppression, at the end of what comes before it."""
 
 SUP001: Final = RuleMeta(
     id="SUP001",
@@ -24,7 +26,7 @@ SUP001: Final = RuleMeta(
 )
 SUP002: Final = RuleMeta(
     id="SUP002",
-    title="Unknown rule IDs in suppressions",
+    title="Unknown rule IDs are errors",
     zones=ALL_ZONES,
     level=Level.SYNTAX,
     why="a suppression for a rule that doesn't exist does nothing.",
@@ -32,7 +34,7 @@ SUP002: Final = RuleMeta(
 )
 SUP003: Final = RuleMeta(
     id="SUP003",
-    title="Unused suppressions",
+    title="Unused suppressions are errors",
     zones=ALL_ZONES,
     level=Level.SYNTAX,
     why="a suppression that no longer matches anything hides future problems on that line.",
@@ -40,7 +42,7 @@ SUP003: Final = RuleMeta(
 )
 SUP004: Final = RuleMeta(
     id="SUP004",
-    title="No new suppressions in a change",
+    title="Diff mode allows no new suppressions",
     zones=ALL_ZONES,
     level=Level.SYNTAX,
     why="relaxing a rule is a human decision, not something a change should slip in.",
@@ -57,6 +59,9 @@ class Suppression:
     span: Span
     rule_id: str
     reason: str
+    removal: Edit | None = None
+    """Deletes the suppression and nothing else; None if other text follows it in the
+    comment, or comes before it without a `#` of its own."""
 
 
 @final
@@ -88,16 +93,46 @@ def parse_suppressions(source: str, path: str) -> ParsedComments:
         if match is None:
             malformed.append(_diagnostic(SUP001, span, "malformed suppression comment"))
         else:
-            suppressions.append(Suppression(span, match.group("rule"), match.group("reason")))
+            removal = _removal(token, match.span(), path)
+            suppressions.append(
+                Suppression(span, match.group("rule"), match.group("reason"), removal)
+            )
     return ParsedComments(tuple(suppressions), tuple(malformed))
+
+
+def _removal(token: tokenize.TokenInfo, found: tuple[int, int], path: str) -> Edit | None:
+    """`x = 1  # strictpy: ...` to `x = 1`; `x = 1  # noqa: E501  # strictpy: ...` to
+    `x = 1  # noqa: E501`; a comment alone on its line goes with the line. `found` is where
+    the suppression is in the comment."""
+    comment = token.string
+    opening = OPENING.search(comment[: found[0]])
+    if comment[found[1] :].strip() or opening is None:
+        return None
+    (line, col), (_, end_col) = token.start, token.end
+
+    def byte_col(chars: int) -> int:  # tokenize counts characters; edits count bytes
+        return len(token.line[:chars].encode("utf-8"))
+
+    if opening.start() > 0:  # other text in the comment stays
+        start = byte_col(col + opening.start())
+    elif token.line[:col].strip():  # code before the comment stays
+        start = byte_col(len(token.line[:col].rstrip()))
+    else:
+        return Edit(Span(path, line, 0, line + 1, 0), "")
+    return Edit(Span(path, line, start, line, byte_col(end_col)), "")
 
 
 def apply_suppressions(
     diagnostics: tuple[Diagnostic, ...],
     parsed: ParsedComments,
     known_ids: frozenset[str],
+    unchecked: frozenset[str] = frozenset(),
 ) -> tuple[Diagnostic, ...]:
-    """Drop suppressed diagnostics; report malformed, unknown, and unused suppressions."""
+    """Drop suppressed diagnostics; report malformed, unknown, and unused suppressions.
+
+    A suppression of a rule in `unchecked`, one that did not run on this file, is never
+    reported unused: the rule might report the line when it does run.
+    """
     active = {(s.span.line, s.rule_id) for s in parsed.suppressions if s.rule_id in known_ids}
     kept = tuple(d for d in diagnostics if (d.span.line, d.rule_id) not in active)
     used = {(d.span.line, d.rule_id) for d in diagnostics} & active
@@ -107,12 +142,23 @@ def apply_suppressions(
         if s.rule_id not in known_ids
     )
     unused = tuple(
-        _diagnostic(SUP003, s.span, f"`{s.rule_id}` is not reported on this line")
+        _diagnostic(
+            SUP003,
+            s.span,
+            f"`{s.rule_id}` is not reported on this line",
+            None if s.removal is None else Autofix((s.removal,)),
+        )
         for s in parsed.suppressions
-        if s.rule_id in known_ids and (s.span.line, s.rule_id) not in used
+        if s.rule_id in known_ids
+        and s.rule_id not in unchecked
+        and (s.span.line, s.rule_id) not in used
     )
     return tuple(sorted((*kept, *parsed.malformed, *unknown, *unused), key=sort_key))
 
 
-def _diagnostic(meta: RuleMeta, span: Span, what: str) -> Diagnostic:
-    return Diagnostic(rule_id=meta.id, span=span, what=what, why=meta.why, fix=meta.fix)
+def _diagnostic(
+    meta: RuleMeta, span: Span, what: str, autofix: Autofix | None = None
+) -> Diagnostic:
+    return Diagnostic(
+        rule_id=meta.id, span=span, what=what, why=meta.why, fix=meta.fix, autofix=autofix
+    )

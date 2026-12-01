@@ -68,6 +68,19 @@ before 1.0, a minor version may add rules or change what a rule reports.
   containers and what calls return (`store.find(key).name = "x"`), for project functions
   by their code and for library functions by their type signatures.
 - Lines with non-ASCII characters get type information. Before, typed rules skipped them.
+- IMM006 no longer asks for `Final` on a class attribute that the file also sets on an
+  instance (`self.limit = n`, `retry.limit = n`): it is the default for an instance
+  attribute.
+- SUP003 no longer reports a suppression of a rule that didn't run on the file: one turned
+  off, or one that needs types under `--fast`. Before, `--fast` called every suppression of
+  a typed rule unused.
+- PAR001 no longer requires work handed to `asyncio.to_thread` or `loop.run_in_executor`
+  to be pure. They are AIO001's fix for blocking I/O in async code, so the two rules
+  contradicted each other. That work may now do I/O, but PAR001 still reports it when it
+  changes shared state (module-level values, class attributes, `global`), and PAR002 still
+  requires its arguments to be deeply immutable.
+- PAR001 reports a bound method that changes its own object (`pool.submit(counter.add)`)
+  handed to any worker. Before, it was called pure.
 
 ### Commands and settings
 
@@ -76,6 +89,14 @@ before 1.0, a minor version may add rules or change what a rule reports.
 - `strictpy check` ends with a summary by rule, showing what `--fix` handles and where a
   rule's findings cluster.
 - New setting `enable` for rules that are off by default.
+- `strictpy server`, a language server (install `strictpy[lsp]`). Editors show findings as
+  you work and offer the fixes as quick fixes. The rules that need types run on save; the
+  others as you type. The README shows the setup for VS Code, PyCharm and Neovim.
+- Rule titles (`strictpy rules`, `strictpy explain`) now use the same words as the
+  headings in `docs/RULES.md`.
+- `--fix` does more, still only where the result is certain to mean the same: it adds
+  `Final` to class constants (IMM006), removes unused suppressions (SUP003), and rewrites
+  `open(path).read()` as `Path(path).read_text()` (RES001) when `Path` names the same file.
 - A pre-commit hook, `strictpy-fast`.
 - Files named on the command line are skipped if `exclude` covers them.
 
