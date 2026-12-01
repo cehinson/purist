@@ -10,6 +10,7 @@ from strictpy import cli
 from strictpy.catalog import RULES_BY_ID
 from strictpy.config.load import KNOWN_KEYS
 from strictpy.model.diagnostics import Diagnostic, Span
+from strictpy.model.examples import EXAMPLES
 from strictpy.suppress.baseline import fingerprints
 
 
@@ -86,3 +87,15 @@ def test_baseline_fingerprints_never_change() -> None:
         "d84b53a9ab3a9b8c17a2:1",
         "dc3de20f83f607d538f3:0",
     )
+
+
+def test_every_rule_has_an_example_and_it_matches_the_rules_doc() -> None:
+    text = _rules_doc()
+    assert set(EXAMPLES) <= set(RULES_BY_ID)
+    for rule_id in RULES_BY_ID:
+        if rule_id in {"SUP003", "SUP004"}:
+            continue  # about what a run reports, not about code
+        section = _section(text, rule_id)
+        first = re.search(r"```python\n(.*?)```", section, re.DOTALL)
+        assert first is not None, rule_id
+        assert EXAMPLES.get(rule_id) == first.group(1), rule_id

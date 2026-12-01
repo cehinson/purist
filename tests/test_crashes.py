@@ -15,10 +15,10 @@ import pytest
 
 from strictpy.backends.mypy_backend import MypyBackend
 from strictpy.catalog import RULES_BY_ID
-from strictpy.check import Source, check_sources
+from strictpy.check import Source, check_sources, with_line_text
 from strictpy.config.model import Config
 from strictpy.model.diagnostics import Diagnostic
-from strictpy.output.formats import render_json, render_sarif, render_text
+from strictpy.output.formats import Style, render_concise, render_json, render_sarif, render_text
 from strictpy.semantic.allowlist import Allowlist
 
 CORPUS: Final = Path(__file__).parent / "corpus"
@@ -39,8 +39,9 @@ def test_corpus_list_matches_the_directory() -> None:
     assert tuple(sorted(p.name for p in CORPUS.glob("*.py"))) == CORPUS_FILES
 
 
-def _render_all(found: tuple[Diagnostic, ...]) -> None:
-    render_text(found)
+def _render_all(found: tuple[Diagnostic, ...], sources: tuple[Source, ...]) -> None:
+    render_text(with_line_text(found, sources), Style(color=True))
+    render_concise(found)
     render_json(found)
     render_sarif(found, RULES_BY_ID, "test")
 
@@ -72,8 +73,8 @@ def test_corpus_all_tiers_every_zone_no_crash(
     )
     fast = check_sources((source,), config, None, allowlist=stdlib_allowlist)
     typed = check_sources((source,), config, facts, allowlist=stdlib_allowlist)
-    _render_all(fast)
-    _render_all(typed)
+    _render_all(fast, (source,))
+    _render_all(typed, (source,))
 
 
 def _stdlib_sources() -> tuple[Source, ...]:
@@ -105,6 +106,7 @@ def _stdlib_sources() -> tuple[Source, ...]:
 
 @pytest.mark.parametrize("zone", ["core", "shell"])
 def test_stdlib_syntax_tier_every_file_no_crash(zone: str, stdlib_allowlist: Allowlist) -> None:
-    found = check_sources(_stdlib_sources(), ZONE_CONFIGS[zone], None, allowlist=stdlib_allowlist)
+    sources = _stdlib_sources()
+    found = check_sources(sources, ZONE_CONFIGS[zone], None, allowlist=stdlib_allowlist)
     assert found  # the stdlib breaks plenty of these rules; an empty result means nothing ran
-    _render_all(found)
+    _render_all(found, sources)

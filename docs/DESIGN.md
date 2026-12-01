@@ -156,19 +156,30 @@ Each rule needs one level of analysis:
 
 ### Messages
 
-Every message has three parts: what is wrong, why, and how to fix it.
+Every message has three parts: what is wrong, why, and how to fix it. The line of code is
+shown with the problem underlined. The fix fits the finding, not just the rule. A rule's
+why is the same every time, so a run shows it once, the first time the rule comes up.
 
 ```text
-myapp/domain/pricing.py:42:15  EFF001  core function `score_order` calls `datetime.now()`
-  why:  core code must be deterministic; time is an input, not a lookup.
-  fix:  add a `now: datetime` parameter; the shell reads it from its Clock service.
+myapp/domain/pricing.py:42:15: EFF001 core code calls `datetime.datetime.now()`
+   |
+42 |     if order.placed < datetime.now() - WINDOW:
+   |                       ^^^^^^^^^^^^^^
+   = why: time, randomness, and I/O make results unrepeatable and untestable.
+   = fix: add a `now: datetime` parameter; the shell reads the clock.
 ```
 
 When a function is impure because of something it calls, the message shows the chain:
 
 ```text
-  why:  total → apply_discount (pricing.py:30) → log_event (events.py:12) → logging.info
+myapp/domain/pricing.py:57:12: EFF002 `apply_discount(...)` is impure: apply_discount → log_event: calls `logging.info`
 ```
+
+A problem is reported once, at its cause. A parameter whose type is a class that is not
+frozen is reported at the class (IMM002), not at every function that takes one.
+
+`--format concise` gives one line per finding, `path:line:col: RULE message`, for scripts
+and editors. `[*]` marks findings that `strictpy check --fix` fixes.
 
 When a function makes the same impure call several times, there is one report, at the
 first call, listing the lines of the others.

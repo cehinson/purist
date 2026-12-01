@@ -49,7 +49,7 @@ uv add --dev "strictpy[types] @ git+ssh://git@github.com/cehinson/strictpy"
    strictpy: types for 75% of calls. mypy can't find 3 imported packages: click, jinja2,
    yaml. Install the project's dependencies where strictpy runs to check the rest.
    ...
-   Found 412 problems in 57 files. 120 fixable with `strictpy check --fix`.
+   Found 412 problems in 57 files. [*] 120 fixable with `strictpy check --fix`.
 
      MOD002     120  Module-level constants are Final          all fixable
      MOD003      64  No side effects at import time            47 in tests/scripts/
@@ -90,6 +90,7 @@ strictpy check src/app/core.py     # check some files
 strictpy check --fast              # skip mypy and the rules that need it
 strictpy check --diff origin/main  # only lines changed since a branch
 strictpy check --fix               # apply safe fixes, then report the rest
+strictpy check --format concise    # one line per problem
 strictpy check --format json       # also: text, hook, sarif
 strictpy baseline                  # record current problems
 strictpy zones                     # show each module's zone

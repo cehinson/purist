@@ -153,6 +153,16 @@ src/app/domain/pricing.py:14:12  EFF002  `shelve.open(...)` is impure: calls `sh
 src/app/domain/pricing.py:20:1   EFF002  `@retry` is impure: calls `tenacity.retry`, which is not known to be pure
 ```
 
+```python
+from app.adapters.rates import current_rate   # shell: fetches the rate over HTTP
+
+def price(order: Order) -> Decimal:
+    return order.total * current_rate("EUR")  # ❌ impure: does I/O via httpx.get
+
+def price(order: Order, rate: Decimal) -> Decimal:
+    return order.total * rate                 # ✅ the shell fetches the rate
+```
+
 ### EFF003 — No `global` or `nonlocal`
 **Zones:** core, kernel · **Level:** S
 
@@ -1107,6 +1117,11 @@ x = vendor.f(y)  # strictpy: allow                                              
 ```
 
 ### SUP002 — Unknown rule IDs are errors
+
+```python
+x = f(y)  # strictpy: allow[EFF02] reason="vendored"    ❌ no such rule
+x = f(y)  # strictpy: allow[EFF002] reason="vendored"   ✅
+```
 
 ### SUP003 — Unused suppressions are errors
 

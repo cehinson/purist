@@ -25,7 +25,8 @@ class SummaryTest(unittest.TestCase):
     def test_few_findings_one_line(self) -> None:
         one = (_found("EFF001", "a.py", fixable=True),)
         self.assertEqual(
-            summary(one, RULES_BY_ID), "Found 1 problem. 1 fixable with `strictpy check --fix`.\n"
+            summary(one, RULES_BY_ID),
+            "Found 1 problem. [*] 1 fixable with `strictpy check --fix`.\n",
         )
         two = (_found("EFF001", "a.py"), _found("EFF001", "b.py"))
         self.assertEqual(summary(two, RULES_BY_ID), "Found 2 problems in 2 files.\n")
@@ -42,7 +43,7 @@ class SummaryTest(unittest.TestCase):
         text = summary(found, RULES_BY_ID, has_baseline=False)
         lines = text.splitlines()
         self.assertEqual(
-            lines[0], "Found 63 problems in 56 files. 31 fixable with `strictpy check --fix`."
+            lines[0], "Found 63 problems in 56 files. [*] 31 fixable with `strictpy check --fix`."
         )
         self.assertEqual(lines[1], "")
         self.assertRegex(

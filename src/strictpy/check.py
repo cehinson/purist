@@ -9,7 +9,7 @@ from typing import Final, final
 
 from strictpy.catalog import KNOWN_IDS
 from strictpy.config.model import PURE_ZONES, Config, ProjectKind, Zone, zone_of
-from strictpy.model.diagnostics import Diagnostic, sort_key
+from strictpy.model.diagnostics import Diagnostic, root_causes, sort_key
 from strictpy.model.rules import MYPY_RULE_ID
 from strictpy.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
 from strictpy.semantic.facts import ClassFacts, TypeFacts
@@ -78,7 +78,7 @@ def check_analysis(
         if diagnostic.rule_id not in config.disable
     )
     type_errors = () if facts is None or MYPY_RULE_ID in config.disable else facts.type_errors
-    return tuple(sorted((*analysis.failures, *type_errors, *found), key=sort_key))
+    return tuple(sorted(root_causes((*analysis.failures, *type_errors, *found)), key=sort_key))
 
 
 def findings_as_core(

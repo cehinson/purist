@@ -145,6 +145,8 @@ class _Culprit:
     why: str
     """The rest of the sentence: "can be changed in place"."""
     is_field: bool = False
+    unfrozen: str | None = None
+    """The full name of the project class that is not frozen, when that is the cause."""
 
 
 @final
@@ -248,6 +250,13 @@ class TypeJudge:
         if self.is_mutable_container(t):
             return ""
         return f"{culprit.label} {culprit.why}"
+
+    def unfrozen_class(self, t: TypeRef, *, read_only_ok: bool = False) -> str | None:
+        """The project class that is not frozen, when that is why `t` can change: IMM002
+        reports the class, and fixing it fixes every type built on it."""
+        ok = _Lenience(read_only=read_only_ok, framework=False)
+        culprit = self._culprit(t, frozenset(), ok=ok)
+        return None if culprit is None else culprit.unfrozen
 
     def is_framework_global(self, t: TypeRef) -> bool:
         """A router, app, table, logger, ...: listed in `framework_globals`, or a subclass."""
@@ -548,7 +557,7 @@ class TypeJudge:
         if facts.is_model and facts.frozen_record is None:
             return None  # a pydantic config strictpy could not resolve
         if facts.frozen_record is False:
-            return _Culprit(label, "is not frozen")
+            return _Culprit(label, "is not frozen", unfrozen=name)
         return _Culprit(label, "is not a frozen value class")
 
     def _field_culprit(
@@ -566,6 +575,7 @@ class TypeJudge:
                 f"`{_short(facts.fullname)}.{field.name}`",
                 f"has type `{shown}`, which {inner.why}",
                 is_field=True,
+                unfrozen=inner.unfrozen,
             )
         return None
 

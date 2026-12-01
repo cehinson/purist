@@ -2,46 +2,62 @@
 
 import ast
 from collections.abc import Callable
+from enum import Enum
+from types import MappingProxyType
 from typing import Final
 
 from strictpy.semantic.view import SemanticView
 
-EFFECTFUL_CALLS: Final = frozenset(
+
+class Effect(Enum):
+    """What an effectful call does, which decides how to move it out of core."""
+
+    CLOCK = "clock"
+    RANDOM = "random"
+    IO = "io"
+    OUTPUT = "output"
+    PROCESS = "process"
+    DYNAMIC = "dynamic"
+    DEBUG = "debug"
+
+
+CALL_EFFECTS: Final = MappingProxyType(
     {
-        "builtins.__import__",
-        "builtins.breakpoint",
-        "builtins.delattr",
-        "builtins.eval",
-        "builtins.exec",
-        "builtins.exit",
-        "builtins.globals",
-        "builtins.input",
-        "builtins.open",
-        "builtins.print",
-        "builtins.quit",
-        "builtins.setattr",
-        "datetime.date.today",
-        "datetime.datetime.now",
-        "datetime.datetime.today",
-        "datetime.datetime.utcnow",
-        "gc.collect",
-        "importlib.import_module",
-        "json.dump",
-        "json.load",
-        "marshal.dump",
-        "marshal.load",
-        "pathlib.Path.cwd",
-        "pathlib.Path.home",
-        "pickle.dump",
-        "pickle.load",
-        "tomllib.load",
-        "uuid.uuid1",
-        "uuid.uuid4",
-        "warnings.filterwarnings",
-        "warnings.simplefilter",
-        "warnings.warn",
+        "builtins.__import__": Effect.DYNAMIC,
+        "builtins.breakpoint": Effect.DEBUG,
+        "builtins.delattr": Effect.DYNAMIC,
+        "builtins.eval": Effect.DYNAMIC,
+        "builtins.exec": Effect.DYNAMIC,
+        "builtins.exit": Effect.PROCESS,
+        "builtins.globals": Effect.DYNAMIC,
+        "builtins.input": Effect.IO,
+        "builtins.open": Effect.IO,
+        "builtins.print": Effect.OUTPUT,
+        "builtins.quit": Effect.PROCESS,
+        "builtins.setattr": Effect.DYNAMIC,
+        "datetime.date.today": Effect.CLOCK,
+        "datetime.datetime.now": Effect.CLOCK,
+        "datetime.datetime.today": Effect.CLOCK,
+        "datetime.datetime.utcnow": Effect.CLOCK,
+        "gc.collect": Effect.PROCESS,
+        "importlib.import_module": Effect.DYNAMIC,
+        "json.dump": Effect.IO,
+        "json.load": Effect.IO,
+        "marshal.dump": Effect.IO,
+        "marshal.load": Effect.IO,
+        "pathlib.Path.cwd": Effect.IO,
+        "pathlib.Path.home": Effect.IO,
+        "pickle.dump": Effect.IO,
+        "pickle.load": Effect.IO,
+        "tomllib.load": Effect.IO,
+        "uuid.uuid1": Effect.RANDOM,
+        "uuid.uuid4": Effect.RANDOM,
+        "warnings.filterwarnings": Effect.OUTPUT,
+        "warnings.simplefilter": Effect.OUTPUT,
+        "warnings.warn": Effect.OUTPUT,
     }
 )
+EFFECTFUL_CALLS: Final = frozenset(CALL_EFFECTS)
 
 
 IO_CALLS: Final = frozenset(

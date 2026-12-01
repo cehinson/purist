@@ -2,7 +2,7 @@
 
 import ast
 from collections.abc import Callable, Sequence
-from typing import Final
+from typing import Final, assert_never
 
 from strictpy.config.model import ALL_ZONES, PURE_ZONES, Zone
 from strictpy.model.diagnostics import Diagnostic
@@ -21,7 +21,7 @@ from strictpy.semantic.purity import (
 from strictpy.semantic.view import SemanticView
 from strictpy.syntax.callgraph import call_site, decorator_site, function_fullname, receiver_of
 from strictpy.syntax.context import FileContext
-from strictpy.syntax.effects import EFFECTFUL_CALLS, parameter_mutation
+from strictpy.syntax.effects import CALL_EFFECTS, EFFECTFUL_CALLS, Effect, parameter_mutation
 from strictpy.syntax.engine import Diagnostics, on, on_graph, on_typed
 from strictpy.syntax.flow import Finding, State, Tracker, analyze
 from strictpy.syntax.patterns import direct_names, is_copy_of, is_fresh_mutable
@@ -64,7 +64,7 @@ EFF001: Final = RuleMeta(
     zones=PURE_ZONES,
     level=Level.SYNTAX,
     why="time, randomness, and I/O make results unrepeatable and untestable.",
-    fix="take the value as a parameter (e.g. `now: datetime`); the shell gets it from a service.",
+    fix="pass the value in, or return what should happen; the shell performs the effect.",
 )
 EFF003: Final = RuleMeta(
     id="EFF003",
@@ -97,10 +97,33 @@ type Function = ast.FunctionDef | ast.AsyncFunctionDef
 
 def _check_effectful_call(node: ast.Call, ctx: FileContext) -> Diagnostics:
     name = ctx.qualified_name(node.func)
-    if name not in EFFECTFUL_CALLS:
+    effect = None if name is None else CALL_EFFECTS.get(name)
+    if name is None or effect is None:
         return ()
     shown = name.removeprefix("builtins.")
-    return (ctx.diagnostic(EFF001, node, f"{ctx.zone.value} code calls `{shown}()`"),)
+    what = f"{ctx.zone.value} code calls `{shown}()`"
+    return (ctx.diagnostic(EFF001, node, what, fix=effect_fix(effect)),)
+
+
+def effect_fix(effect: Effect) -> str:
+    """How to move an effect of this kind out of core."""
+    match effect:
+        case Effect.CLOCK:
+            return "add a `now: datetime` parameter; the shell reads the clock."
+        case Effect.RANDOM:
+            return "take the value, or a `random.Random`, as a parameter; the shell makes it."
+        case Effect.IO:
+            return "do the I/O in the shell and pass the data in as a value."
+        case Effect.OUTPUT:
+            return "return what to report as a value; the shell prints, logs or warns."
+        case Effect.PROCESS:
+            return "return a value that says what should happen; the shell controls the process."
+        case Effect.DYNAMIC:
+            return "call functions and set attributes directly, by name."
+        case Effect.DEBUG:
+            return "remove the debugging call."
+        case _:
+            assert_never(effect)
 
 
 def _check_global(node: ast.Global | ast.Nonlocal, ctx: FileContext) -> Diagnostics:
@@ -241,7 +264,7 @@ EFF002: Final = RuleMeta(
 def _check_impure_calls(
     node: ast.Call, ctx: FileContext, view: SemanticView, purity: PurityTable
 ) -> Diagnostics:
-    if ctx.qualified_name(node.func) in EFFECTFUL_CALLS:
+    if ctx.qualified_name(node.func) in EFFECTFUL_CALLS or _on_effectful_result(node, ctx):
         return ()  # reported by EFF001
     function = ctx.enclosing_function(node)
     if function is None or node in function.decorator_list:
@@ -264,6 +287,23 @@ def _check_impure_calls(
         return ()
     what = f"`{site.shown}(...)` is impure: {purity.explain(site)}"
     return _once_per_function(node, scope, what, ctx)
+
+
+def _on_effectful_result(node: ast.Call, ctx: FileContext) -> bool:
+    """A method called on what an effectful call returned: `open(path).read()`. EFF001
+    reports `open()`, and moving it to the shell takes `.read()` with it."""
+    receiver = node.func.value if isinstance(node.func, ast.Attribute) else None
+    while receiver is not None:
+        match receiver:
+            case ast.Call(func=func) if ctx.qualified_name(func) in EFFECTFUL_CALLS:
+                return True
+            case ast.Call(func=ast.Attribute(value=inner)) | ast.Attribute(value=inner):
+                receiver = inner
+            case ast.Subscript(value=inner):
+                receiver = inner
+            case _:
+                receiver = None
+    return False
 
 
 def _check_impure_decorators(

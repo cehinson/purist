@@ -278,8 +278,8 @@ def _errors(lines: list[str], root: Path) -> tuple[Diagnostic, ...]:
                 rule_id=MYPY_RULE_ID,
                 span=span,
                 what=match.group("message") + (f"  [{code}]" if code else ""),
-                why="mypy reported a type error.",
-                fix="fix the type error, or silence it with `# type: ignore[code]`.",
+                why="",
+                fix="",
             )
         )
     return tuple(found)

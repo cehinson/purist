@@ -41,7 +41,7 @@ def summary(
     fixable = sum(d.autofix is not None for d in diagnostics)
     noun = "problem" if found == 1 else "problems"
     where = "" if files == 1 else f" in {files:,} files"
-    fixes = f" {fixable:,} fixable with `strictpy check --fix`." if fixable else ""
+    fixes = f" [*] {fixable:,} fixable with `strictpy check --fix`." if fixable else ""
     head = f"Found {found:,} {noun}{where}.{hidden}{fixes}\n"
     if found <= TABLE_FROM:
         return head
