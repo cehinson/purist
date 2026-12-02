@@ -1,0 +1,69 @@
+# Standard-library functions, methods, and classes purist treats as pure.
+#
+# A name is pure when calling it has no effect outside the call: no I/O, no clock,
+# no randomness, no global state. Mutating a value the caller just built (list.append
+# on a local list) is allowed here; mutating parameters is caught separately (EFF004).
+#
+# Patterns are full names, or a prefix ending in ".*". Effectful calls such as
+# datetime.datetime.now are reported as direct effects before this list is consulted.
+
+pure = [
+    # Builtin functions
+    "builtins.abs", "builtins.all", "builtins.any", "builtins.ascii", "builtins.bin",
+    "builtins.callable", "builtins.chr", "builtins.divmod", "builtins.enumerate",
+    "builtins.filter", "builtins.format", "builtins.getattr", "builtins.hasattr",
+    "builtins.hash", "builtins.hex", "builtins.id", "builtins.isinstance",
+    "builtins.issubclass", "builtins.iter", "builtins.len", "builtins.map", "builtins.max",
+    "builtins.min", "builtins.next", "builtins.oct", "builtins.ord", "builtins.pow",
+    "builtins.repr", "builtins.reversed", "builtins.round", "builtins.sorted",
+    "builtins.sum", "builtins.vars", "builtins.zip", "builtins.super", "builtins.locals",
+
+    # Builtin value types: constructors and methods
+    "builtins.bool.*", "builtins.bytes.*", "builtins.complex.*", "builtins.float.*",
+    "builtins.int.*", "builtins.str.*", "builtins.tuple.*", "builtins.frozenset.*",
+    "builtins.range.*", "builtins.slice.*", "builtins.memoryview.*", "builtins.type.*",
+    "builtins.object.*",
+    # Builtin containers: building and changing a local container is pure
+    "builtins.list.*", "builtins.dict.*", "builtins.set.*", "builtins.bytearray.*",
+    "builtins.BaseException.*", "builtins.BaseExceptionGroup.*", "builtins.ExceptionGroup.*",
+    "sys.intern",
+    # Python's own settings, fixed for the life of the process
+    "sys.getdefaultencoding", "sys.getfilesystemencoding", "sys.getfilesystemencodeerrors",
+    "sys.getrecursionlimit", "sys.getsizeof",
+
+    # Pure modules (and their C implementations)
+    "_hashlib.*", "_operator.*", "_collections.*", "_functools.*",
+    "abc.*", "ast.*", "base64.*", "binascii.*", "bisect.*", "cmath.*", "collections.*",
+    "copy.copy", "copy.deepcopy", "dataclasses.*", "decimal.*", "difflib.*", "enum.*",
+    "fractions.*", "functools.*", "hashlib.*", "heapq.*", "hmac.*", "html.escape",
+    "html.unescape", "ipaddress.*", "itertools.*", "keyword.*", "math.*", "numbers.*",
+    "operator.*", "statistics.*", "string.*", "struct.*", "textwrap.*", "typing.*",
+    "typing_extensions.*", "unicodedata.*", "urllib.parse.*",
+
+    # Parts of otherwise effectful modules
+    "array.array.*",
+    "contextlib.suppress", "contextlib.contextmanager", "contextlib.nullcontext",
+    "datetime.date.*", "datetime.datetime.*", "datetime.time.*", "datetime.timedelta.*",
+    "datetime.timezone.*",
+    # In-memory buffers: like a local list, building and filling one is pure
+    "io.StringIO.*", "io.BytesIO.*", "_io.StringIO.*", "_io.BytesIO.*",
+    "json.dumps", "json.loads", "pickle.dumps", "_pickle.dumps",
+    # Path arithmetic on strings; `abspath`, `realpath`, `exists` and the like read the system
+    "posixpath.basename", "posixpath.commonpath", "posixpath.commonprefix",
+    "posixpath.dirname", "posixpath.isabs", "posixpath.join", "posixpath.normcase",
+    "posixpath.normpath", "posixpath.split", "posixpath.splitdrive", "posixpath.splitext",
+    "ntpath.basename", "ntpath.commonpath", "ntpath.commonprefix", "ntpath.dirname",
+    "ntpath.isabs", "ntpath.join", "ntpath.normcase", "ntpath.normpath", "ntpath.split",
+    "ntpath.splitdrive", "ntpath.splitext",
+    "pathlib.PurePath.*", "pathlib.PurePosixPath.*", "pathlib.PureWindowsPath.*",
+    "pathlib.Path", "pathlib.Path.__init__", "pathlib.Path.__new__",
+    "re.compile", "re.escape", "re.findall", "re.finditer", "re.fullmatch", "re.match",
+    "re.search", "re.split", "re.sub", "re.subn", "re.Pattern.*", "re.Match.*",
+    "shlex.quote", "shlex.split", "shlex.join",
+    "tokenize.generate_tokens", "tokenize.untokenize",
+    "tomllib.loads",
+    "types.MappingProxyType.*", "types.SimpleNamespace.*",
+    # A request description; `urlopen` is what sends it
+    "urllib.request.Request.*",
+    "uuid.UUID.*",
+]

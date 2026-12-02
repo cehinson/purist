@@ -1,8 +1,8 @@
 import unittest
 
-from strictpy.config.model import Zone
-from strictpy.syntax.engine import run_syntax_rules
-from strictpy.syntax.rules import mod
+from purist.config.model import Zone
+from purist.syntax.engine import run_syntax_rules
+from purist.syntax.rules import mod
 from tests.support import RuleTestCase, make_context
 
 

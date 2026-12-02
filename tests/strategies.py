@@ -287,11 +287,11 @@ def statements() -> st.SearchStrategy[list[ast.stmt]]:
 SUPPRESSIONS: Final = st.sampled_from(
     [
         "",
-        '  # strictpy: allow[EFF001] reason="r"',
-        "  # strictpy: allow[MOD002]",
-        '  # strictpy: allow[XYZ999] reason="x"',
+        '  # purist: allow[EFF001] reason="r"',
+        "  # purist: allow[MOD002]",
+        '  # purist: allow[XYZ999] reason="x"',
         "  # type: ignore[misc]",
-        "  # strictpy:",
+        "  # purist:",
     ]
 )
 

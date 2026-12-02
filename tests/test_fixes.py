@@ -1,4 +1,4 @@
-"""Autofixes: what `strictpy check --fix` writes."""
+"""Autofixes: what `purist check --fix` writes."""
 
 import ast
 import sys
@@ -9,12 +9,12 @@ from typing import Final
 
 from hypothesis import HealthCheck, assume, given, settings
 
-from strictpy.check import Source, check_sources
-from strictpy.config.model import Config, Zone
-from strictpy.fixes import apply_edits, fix_source, import_edits
-from strictpy.io.files import write_source
-from strictpy.model.diagnostics import Autofix, Diagnostic, Edit, Span
-from strictpy.syntax.rules import imm, res
+from purist.check import Source, check_sources
+from purist.config.model import Config, Zone
+from purist.fixes import apply_edits, fix_source, import_edits
+from purist.io.files import write_source
+from purist.model.diagnostics import Autofix, Diagnostic, Edit, Span
+from purist.syntax.rules import imm, res
 from tests.strategies import programs
 from tests.support import run_typed
 
@@ -140,7 +140,7 @@ def test_fix_skips_names_that_final_would_break() -> None:
 
 # --- SUP003: unused suppressions -------------------------------------------------------
 
-UNUSED: Final = '# strictpy: allow[EFF001] reason="r"'
+UNUSED: Final = '# purist: allow[EFF001] reason="r"'
 """EFF001 is a core rule, so in the shell this suppression is never used."""
 
 
@@ -176,9 +176,9 @@ def test_fix_leaves_suppressions_inside_other_text_alone() -> None:
 
 def test_suppressions_of_rules_that_did_not_run_are_not_unused() -> None:
     # RES001 needs types: without them (`--fast`) its suppression can't be judged.
-    typed = 'def f() -> None:\n    open("x")  # strictpy: allow[RES001] reason="r"\n'
+    typed = 'def f() -> None:\n    open("x")  # purist: allow[RES001] reason="r"\n'
     # SUM004 is turned off here.
-    off = 'class A:  # strictpy: allow[SUM004] reason="r"\n    pass\n'
+    off = 'class A:  # purist: allow[SUM004] reason="r"\n    pass\n'
     disabled = Config(disable=frozenset({"SUM004"}))
     for source, config in ((typed, Config()), (off, disabled)):
         file = Source(

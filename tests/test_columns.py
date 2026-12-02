@@ -4,8 +4,8 @@ import ast
 import unittest
 from typing import Final
 
-from strictpy.backends.columns import mypy_spans, source_lines
-from strictpy.semantic.facts import SpanKey
+from purist.backends.columns import mypy_spans, source_lines
+from purist.semantic.facts import SpanKey
 
 
 def _span(source: str, text: str, kind: type[ast.expr] = ast.expr) -> SpanKey:

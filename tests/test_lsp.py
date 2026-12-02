@@ -1,4 +1,4 @@
-"""`strictpy server` end to end: a real LSP client talks to the server over stdio."""
+"""`purist server` end to end: a real LSP client talks to the server over stdio."""
 
 import asyncio
 import sys
@@ -24,7 +24,7 @@ CAPABILITIES: Final = types.ClientCapabilities(
         )
     ),
 )
-PYPROJECT: Final = '[tool.strictpy]\ncore = ["app.core"]\n'
+PYPROJECT: Final = '[tool.purist]\ncore = ["app.core"]\n'
 SHELL: Final = 'LIMIT = 3\n\n\ndef load() -> str:\n    return open("cfg.toml").read()\n'
 CORE: Final = (
     "from app.helpers import double\n\n\ndef quadruple(x: int) -> int:\n"
@@ -36,18 +36,18 @@ IMPURE_HELPER: Final = "def double(x: int) -> int:\n    print(x)\n    return x *
 type Diagnostics = Sequence[types.Diagnostic]
 
 
-SERVER: Final = [sys.executable, "-m", "strictpy", "server"]
+SERVER: Final = [sys.executable, "-m", "purist", "server"]
 UNTESTED_MYPY: Final = [
     sys.executable,
     "-c",
-    "import strictpy.runner as r; r.is_supported = lambda _v: False; "
-    "from strictpy.lsp.server import serve; serve()",
+    "import purist.runner as r; r.is_supported = lambda _v: False; "
+    "from purist.lsp.server import serve; serve()",
 ]
 """The server, told that the installed mypy is outside the tested range."""
 CRASHING: Final = [
     sys.executable,
     "-c",
-    "import strictpy.lsp.server as s\n"
+    "import purist.lsp.server as s\n"
     "def boom(_project): raise RuntimeError('boom')\n"
     "s.saved_check = boom\n"
     "s.serve()",
@@ -179,7 +179,7 @@ async def test_opening_a_file_shows_syntax_and_typed_findings(
     assert codes(found) == ["MOD002", "RES001"]
     limit = next(d for d in found if d.code == "MOD002")
     assert (limit.range.start.line, limit.severity) == (0, types.DiagnosticSeverity.Warning)
-    assert limit.source == "strictpy"
+    assert limit.source == "purist"
     assert limit.code_description is not None
     assert limit.code_description.href.endswith("RULES.md#mod002--module-level-constants-are-final")
     assert "why: " in limit.message
@@ -196,7 +196,7 @@ async def test_typing_updates_syntax_findings_and_keeps_typed_ones(
     # rules running, SUP003 must not call it unused.
     typed = (
         'OTHER = 4\nLIMIT = 3\n\n\ndef load() -> str:\n    return open("cfg.toml").read()'
-        '  # strictpy: allow[RES001] reason="kept"\n'
+        '  # purist: allow[RES001] reason="kept"\n'
     )
     edit(client, shell, "OTHER = 4\n" + SHELL, 2)  # replaced before the check runs
     edit(client, shell, typed, 3)
@@ -236,8 +236,8 @@ async def test_quick_fix_and_fix_all(client: LanguageClient, tmp_path: Path) -> 
     assert actions is not None
     titles = [a.title for a in actions if isinstance(a, types.CodeAction)]
     assert titles == [
-        "strictpy: fix MOD002 (module-level `LIMIT` is not `Final`)",
-        "strictpy: fix all (2)",
+        "purist: fix MOD002 (module-level `LIMIT` is not `Final`)",
+        "purist: fix all (2)",
     ]
     quick = actions[0]
     assert isinstance(quick, types.CodeAction)
@@ -254,7 +254,7 @@ async def test_quick_fix_and_fix_all(client: LanguageClient, tmp_path: Path) -> 
     )
     assert only_fix_all is not None
     assert [a.title for a in only_fix_all if isinstance(a, types.CodeAction)] == [
-        "strictpy: fix all (2)"
+        "purist: fix all (2)"
     ]
 
 
@@ -283,7 +283,7 @@ async def test_changing_the_config_rechecks(client: LanguageClient, tmp_path: Pa
     pyproject.write_text(PYPROJECT + 'disable = ["MOD002"]\n', encoding="utf-8")
     changed_on_disk(client, pyproject)
     assert codes(await until(client, uri, lambda d: "MOD002" not in codes(d))) == ["RES001"]
-    pyproject.write_text("[tool.strictpy]\ncore = 3\n", encoding="utf-8")
+    pyproject.write_text("[tool.purist]\ncore = 3\n", encoding="utf-8")
     changed_on_disk(client, pyproject)
     (broken,) = await messages(client, 1)
     assert broken.type == types.MessageType.Error
@@ -323,12 +323,12 @@ async def test_closing_an_edited_file_shows_the_saved_findings(
 
 async def test_a_broken_config_is_reported(client: LanguageClient, tmp_path: Path) -> None:
     files = make_project(tmp_path)
-    (tmp_path / "pyproject.toml").write_text("[tool.strictpy]\ncore = 3\n", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text("[tool.purist]\ncore = 3\n", encoding="utf-8")
     open_file(client, files["shell"])
     open_file(client, files["core"])
     (shown,) = await messages(client, 1)
     assert shown.type == types.MessageType.Error
-    assert shown.message.startswith("strictpy: ")
+    assert shown.message.startswith("purist: ")
     await asyncio.sleep(1)  # the second file's identical message is not shown again
     assert len(client.messages) == 1
 

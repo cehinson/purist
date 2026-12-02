@@ -1,9 +1,9 @@
 import unittest
 from typing import Final
 
-from strictpy.model.diagnostics import Span
-from strictpy.semantic.allowlist import build_allowlist
-from strictpy.semantic.purity import (
+from purist.model.diagnostics import Span
+from purist.semantic.allowlist import build_allowlist
+from purist.semantic.purity import (
     CallSite,
     Effect,
     FunctionNode,

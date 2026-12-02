@@ -1,13 +1,13 @@
-"""Syntax added in Python 3.12 to 3.15. strictpy parses with the Python it runs on, so each
+"""Syntax added in Python 3.12 to 3.15. purist parses with the Python it runs on, so each
 test runs only on a Python that has the syntax; older ones report E999 with a hint."""
 
 import sys
 import unittest
 from typing import Final
 
-from strictpy.model.diagnostics import Diagnostic
-from strictpy.syntax.engine import PARSE_ERROR_ID, parse_source
-from strictpy.syntax.rules import ALL_RULES
+from purist.model.diagnostics import Diagnostic
+from purist.syntax.engine import PARSE_ERROR_ID, parse_source
+from purist.syntax.rules import ALL_RULES
 from tests.support import RuleTestCase
 
 ON_313: Final[bool] = sys.version_info >= (3, 13)

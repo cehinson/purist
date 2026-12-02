@@ -6,10 +6,10 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
-from strictpy.catalog import RULES_BY_ID
-from strictpy.lsp.positions import Position, Range, to_position, to_range, units
-from strictpy.lsp.results import FileFindings, by_path, changed, typed_only, while_editing
-from strictpy.model.diagnostics import Diagnostic, Span
+from purist.catalog import RULES_BY_ID
+from purist.lsp.positions import Position, Range, to_position, to_range, units
+from purist.lsp.results import FileFindings, by_path, changed, typed_only, while_editing
+from purist.model.diagnostics import Diagnostic, Span
 
 RULES_DOC: Final = Path(__file__).parent.parent / "docs" / "RULES.md"
 
@@ -86,7 +86,7 @@ def test_changed_lists_files_to_publish_and_to_clear() -> None:
 
 
 def test_every_rule_links_to_its_heading_in_the_rules_doc() -> None:
-    from strictpy.lsp.server import _anchor  # noqa: PLC0415 (needs pygls)
+    from purist.lsp.server import _anchor  # noqa: PLC0415 (needs pygls)
 
     headings = re.findall(r"^#{2,3} (.+)$", RULES_DOC.read_text(encoding="utf-8"), re.MULTILINE)
     anchors = frozenset(_anchor(heading) for heading in headings)

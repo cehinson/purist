@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from strictpy.check import Source, imported_tops
-from strictpy.io import packages
-from strictpy.io.packages import read_library_imports
-from strictpy.semantic.io_inference import infer_io_modules
+from purist.check import Source, imported_tops
+from purist.io import packages
+from purist.io.packages import read_library_imports
+from purist.semantic.io_inference import infer_io_modules
 
 
 def test_infer_io_only_modules_importing_a_primitive_themselves() -> None:
@@ -79,7 +79,7 @@ def test_read_library_imports_caches_until_a_file_changes(
     importlib.invalidate_caches()
     first = read_library_imports(("cachednet",), frozenset(), cache=project)
     assert dict(first) == {"cachednet": ("socket",), "cachednet.x": ()}
-    cache = project / ".strictpy_cache"
+    cache = project / ".purist_cache"
     assert (cache / ".gitignore").read_text(encoding="utf-8").endswith("*\n")
     written = (cache / "library-imports.json").stat().st_mtime_ns
 
@@ -118,8 +118,8 @@ def test_read_library_imports_ignores_a_bad_cache(
 ) -> None:
     libraries, project = tmp_path / "site", tmp_path / "project"
     _write(libraries, {"cachednet.py": "import ssl\n"})
-    (project / ".strictpy_cache").mkdir(parents=True)
-    (project / ".strictpy_cache" / "library-imports.json").write_text(content)
+    (project / ".purist_cache").mkdir(parents=True)
+    (project / ".purist_cache" / "library-imports.json").write_text(content)
     monkeypatch.syspath_prepend(str(libraries))
     importlib.invalidate_caches()
     imports = read_library_imports(("cachednet",), frozenset(), cache=project)

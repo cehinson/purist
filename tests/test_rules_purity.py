@@ -1,8 +1,8 @@
 import unittest
 from typing import Final
 
-from strictpy.config.model import Config, Zone
-from strictpy.syntax.rules import eff, mod, par
+from purist.config.model import Config, Zone
+from purist.syntax.rules import eff, mod, par
 from tests.support import DEFAULT_CONFIG, RuleTestCase, run_typed
 
 EFF002_RULES: Final = tuple(rule for rule in eff.RULES if rule.meta.id == "EFF002")

@@ -1,4 +1,4 @@
-"""Common idioms strictpy accepts, next to the near misses it still reports.
+"""Common idioms purist accepts, next to the near misses it still reports.
 
 Each idiom is accepted for a precise reason; the near miss shows where the reason stops.
 """
@@ -6,10 +6,10 @@ Each idiom is accepted for a precise reason; the near miss shows where the reaso
 import unittest
 from typing import Final
 
-from strictpy.check import Source, check_sources, source_zone
-from strictpy.config.model import Config, Zone
-from strictpy.io.allowlist_file import with_library_defaults
-from strictpy.syntax.rules import di, imm, mod, par, sumtypes
+from purist.check import Source, check_sources, source_zone
+from purist.config.model import Config, Zone
+from purist.io.allowlist_file import with_library_defaults
+from purist.syntax.rules import di, imm, mod, par, sumtypes
 from tests.support import RuleTestCase, run, run_typed
 
 FRAMEWORK_CONFIG: Final = Config(

@@ -8,9 +8,9 @@ from typing import Final
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from strictpy.model.diagnostics import Diagnostic, Span
-from strictpy.semantic.allowlist import build_allowlist
-from strictpy.semantic.facts import (
+from purist.model.diagnostics import Diagnostic, Span
+from purist.semantic.allowlist import build_allowlist
+from purist.semantic.facts import (
     AnyT,
     CallableT,
     ClassFacts,
@@ -25,8 +25,8 @@ from strictpy.semantic.facts import (
     UnknownT,
     Variable,
 )
-from strictpy.semantic.properties import TypeJudge
-from strictpy.semantic.purity import (
+from purist.semantic.properties import TypeJudge
+from purist.semantic.purity import (
     CallSite,
     Effect,
     FunctionNode,
@@ -36,9 +36,9 @@ from strictpy.semantic.purity import (
     infer_purity,
     reason_chain,
 )
-from strictpy.suppress.baseline import fingerprints
-from strictpy.suppress.comments import parse_suppressions
-from strictpy.suppress.diff import parse_unified_diff
+from purist.suppress.baseline import fingerprints
+from purist.suppress.comments import parse_suppressions
+from purist.suppress.diff import parse_unified_diff
 
 SPAN: Final = Span("f.py", 1, 0, 1, 1)
 

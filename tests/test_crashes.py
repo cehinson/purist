@@ -1,4 +1,4 @@
-"""Crash tests: strictpy must finish on any valid Python, in every zone and tier.
+"""Crash tests: purist must finish on any valid Python, in every zone and tier.
 
 These tests assert nothing about which rules fire. They exist because the worst failure
 for a linter is a traceback on someone's real code.
@@ -13,13 +13,13 @@ from typing import Final
 
 import pytest
 
-from strictpy.backends.mypy_backend import MypyBackend
-from strictpy.catalog import RULES_BY_ID
-from strictpy.check import Source, check_sources, with_line_text
-from strictpy.config.model import Config
-from strictpy.model.diagnostics import Diagnostic
-from strictpy.output.formats import Style, render_concise, render_json, render_sarif, render_text
-from strictpy.semantic.allowlist import Allowlist
+from purist.backends.mypy_backend import MypyBackend
+from purist.catalog import RULES_BY_ID
+from purist.check import Source, check_sources, with_line_text
+from purist.config.model import Config
+from purist.model.diagnostics import Diagnostic
+from purist.output.formats import Style, render_concise, render_json, render_sarif, render_text
+from purist.semantic.allowlist import Allowlist
 
 CORPUS: Final = Path(__file__).parent / "corpus"
 # Listed, not globbed, so collecting the tests reads no files.

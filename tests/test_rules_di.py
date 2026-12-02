@@ -2,8 +2,8 @@ import dataclasses
 import unittest
 from typing import Final
 
-from strictpy.config.model import Config, ProjectKind, Zone
-from strictpy.syntax.rules import di
+from purist.config.model import Config, ProjectKind, Zone
+from purist.syntax.rules import di
 from tests.support import DEFAULT_CONFIG, RuleTestCase, run_typed
 
 SERVICES: Final = """

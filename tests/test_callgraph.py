@@ -5,11 +5,11 @@ import unittest
 from pathlib import Path
 from typing import Final, override
 
-from strictpy.backends.mypy_backend import MypyBackend
-from strictpy.check import Source, semantic_view, type_judge
-from strictpy.config.model import Zone
-from strictpy.semantic.purity import FunctionNode
-from strictpy.syntax.callgraph import function_nodes
+from purist.backends.mypy_backend import MypyBackend
+from purist.check import Source, semantic_view, type_judge
+from purist.config.model import Zone
+from purist.semantic.purity import FunctionNode
+from purist.syntax.callgraph import function_nodes
 from tests.support import DEFAULT_CONFIG, make_context
 
 SOURCE: Final = """

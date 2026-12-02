@@ -1,12 +1,12 @@
 [project]
-name = "strictpy"
+name = "purist"
 version = "0.5.0"
 description = "An opinionated Python linter for pure, immutable, exhaustively typed code."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [
-    { name = "The strictpy authors" }
+    { name = "The purist authors" }
 ]
 requires-python = ">=3.12"
 dependencies = []
@@ -27,44 +27,44 @@ classifiers = [
 
 [project.optional-dependencies]
 # The type tier. Only a lower bound, so projects that pin their own mypy can install
-# strictpy; a mypy outside the tested range (backends/support.py) gets a warning.
+# purist; a mypy outside the tested range (backends/support.py) gets a warning.
 types = ["mypy>=2.4.1"]
-# The language server (`strictpy server`). Tested with pygls 3.0.
+# The language server (`purist server`). Tested with pygls 3.0.
 lsp = [
     "pygls>=3.0",
 ]
 
 [project.urls]
-Homepage = "https://github.com/cehinson/strictpy"
-Repository = "https://github.com/cehinson/strictpy"
-Documentation = "https://github.com/cehinson/strictpy/blob/main/docs/RULES.md"
-Changelog = "https://github.com/cehinson/strictpy/blob/main/CHANGELOG.md"
-Issues = "https://github.com/cehinson/strictpy/issues"
+Homepage = "https://github.com/cehinson/purist"
+Repository = "https://github.com/cehinson/purist"
+Documentation = "https://github.com/cehinson/purist/blob/main/docs/RULES.md"
+Changelog = "https://github.com/cehinson/purist/blob/main/CHANGELOG.md"
+Issues = "https://github.com/cehinson/purist/issues"
 
 [project.scripts]
-strictpy = "strictpy.cli:main"
+purist = "purist.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
 build-backend = "uv_build"
 
-[tool.strictpy]
+[tool.purist]
 core = [
-    "strictpy.backends.columns",
-    "strictpy.backends.support",
-    "strictpy.catalog",
-    "strictpy.check",
-    "strictpy.config.model",
-    "strictpy.fixes",
-    "strictpy.model",
-    "strictpy.output",
-    "strictpy.semantic",
-    "strictpy.suggest",
-    "strictpy.suppress",
-    "strictpy.syntax",
+    "purist.backends.columns",
+    "purist.backends.support",
+    "purist.catalog",
+    "purist.check",
+    "purist.config.model",
+    "purist.fixes",
+    "purist.model",
+    "purist.output",
+    "purist.semantic",
+    "purist.suggest",
+    "purist.suppress",
+    "purist.syntax",
 ]
-composition_root = ["strictpy.cli", "strictpy.__main__", "strictpy.runner", "strictpy.lsp.server"]
-# Syntax trees are inputs strictpy only reads; treat them as values.
+composition_root = ["purist.cli", "purist.__main__", "purist.runner", "purist.lsp.server"]
+# Syntax trees are inputs purist only reads; treat them as values.
 immutable_types = ["ast.AST"]
 # The crash corpus breaks the rules on purpose.
 exclude = ["tests/corpus"]
@@ -109,7 +109,7 @@ ignore = [
 "tests/**" = ["PLR2004", "PLR0913", "ANN", "FBT003"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["strictpy", "tests"]
+known-first-party = ["purist", "tests"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -134,8 +134,8 @@ addopts = "-ra --strict-markers"
 
 [tool.coverage.run]
 branch = true
-source = ["src/strictpy"]
-# CLI tests run `python -m strictpy` in a subprocess; measure those too.
+source = ["src/purist"]
+# CLI tests run `python -m purist` in a subprocess; measure those too.
 patch = ["subprocess"]
 
 [tool.coverage.report]

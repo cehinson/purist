@@ -10,19 +10,19 @@ from typing import Final
 
 import pytest
 
-from strictpy import cli, runner
-from strictpy.config.load import find_pyproject, load_config, parse_config
-from strictpy.config.model import Config, ConfigError
-from strictpy.io import git
-from strictpy.io.baseline_file import BaselineError, read_baseline, write_baseline
-from strictpy.io.files import discover, load_sources, relative_display
-from strictpy.io.git import GitError, changed_lines
+from purist import cli, runner
+from purist.config.load import find_pyproject, load_config, parse_config
+from purist.config.model import Config, ConfigError
+from purist.io import git
+from purist.io.baseline_file import BaselineError, read_baseline, write_baseline
+from purist.io.files import discover, load_sources, relative_display
+from purist.io.git import GitError, changed_lines
 
 CORE_CODE: Final = "def total(xs: tuple[int, ...]) -> int:\n    print(xs)\n    return sum(xs)\n"
 
 
 def make_project(root: Path, table: str = 'core = ["app"]\nbaseline = "base.json"\n') -> Path:
-    (root / "pyproject.toml").write_text(f"[tool.strictpy]\n{table}", encoding="utf-8")
+    (root / "pyproject.toml").write_text(f"[tool.purist]\n{table}", encoding="utf-8")
     package = root / "src" / "app"
     package.mkdir(parents=True)
     (package / "__init__.py").write_text("", encoding="utf-8")
@@ -166,7 +166,7 @@ def test_cli_server_without_pygls_says_how_to_install_it(
         importlib.util, "find_spec", lambda name: None if name == "pygls" else real(name)
     )
     assert cli.main(["server"]) == cli.EXIT_ERROR
-    assert "pip install 'strictpy[lsp]'" in capsys.readouterr().err
+    assert "the `lsp` extra" in capsys.readouterr().err
 
 
 def test_version_without_metadata_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -190,8 +190,8 @@ def test_load_config_failures_and_defaults(tmp_path: Path) -> None:
     assert isinstance(load_config(path), ConfigError)
     path.write_text("[project]\nname = 'x'\n", encoding="utf-8")
     assert load_config(path) == Config()
-    path.write_text("[tool]\nstrictpy = 1\n", encoding="utf-8")
-    assert load_config(path) == ConfigError("[tool.strictpy] must be a table")
+    path.write_text("[tool]\npurist = 1\n", encoding="utf-8")
+    assert load_config(path) == ConfigError("[tool.purist] must be a table")
     assert isinstance(load_config(tmp_path / "missing.toml"), ConfigError)
 
 

@@ -1,9 +1,9 @@
 .DEFAULT_GOAL := help
 .PHONY: help install format lint test versions mypy-latest selfcheck check release
 
-# strictpy supports Python 3.12 and newer. `make versions` runs the tests on each one.
+# purist supports Python 3.12 and newer. `make versions` runs the tests on each one.
 PYTHONS := 3.12 3.13 3.14 3.15
-# What the tests need besides strictpy and mypy (the dev group, without its mypy pin).
+# What the tests need besides purist and mypy (the dev group, without its mypy pin).
 TEST_TOOLS := --with hypothesis --with pydantic --with pytest --with pytest-xdist
 
 help: ## Show available targets
@@ -36,8 +36,8 @@ mypy-latest: ## Run the tests against the newest mypy, before widening the suppo
 	uv run -q --isolated --no-project --with-editable . --with mypy $(TEST_TOOLS) \
 		pytest -q -n auto -p no:cacheprovider
 
-selfcheck: ## Run strictpy on its own source and tests
-	uv run strictpy check src tests
+selfcheck: ## Run purist on its own source and tests
+	uv run purist check src tests
 
 check: lint test selfcheck ## Run lint, tests and selfcheck
 
@@ -48,7 +48,7 @@ release: check ## Build the package, install it in a fresh environment and run i
 	@tmp=$$(mktemp -d); \
 	uv venv -q $$tmp/venv && \
 	VIRTUAL_ENV=$$tmp/venv uv pip install -q dist/*.whl && \
-	$$tmp/venv/bin/strictpy --version && \
-	$$tmp/venv/bin/strictpy check --fast src > /dev/null; \
+	$$tmp/venv/bin/purist --version && \
+	$$tmp/venv/bin/purist check --fast src > /dev/null; \
 	status=$$?; rm -rf $$tmp; exit $$status
 	@echo "Built dist/ for $(VERSION). To release: git tag v$(VERSION) && git push origin v$(VERSION)"

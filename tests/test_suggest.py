@@ -1,4 +1,4 @@
-"""`strictpy zones --suggest`: shell modules that are already pure."""
+"""`purist zones --suggest`: shell modules that are already pure."""
 
 import textwrap
 from collections.abc import Mapping
@@ -8,13 +8,13 @@ from typing import Final
 
 import pytest
 
-from strictpy import cli
-from strictpy.check import UntypedCalls
-from strictpy.suggest import Candidate, Suggestion, render_suggestion
+from purist import cli
+from purist.check import UntypedCalls
+from purist.suggest import Candidate, Suggestion, render_suggestion
 
 PROJECT: Final = MappingProxyType(
     {
-        "pyproject.toml": '[tool.strictpy]\ncore = ["existing"]\n',
+        "pyproject.toml": '[tool.purist]\ncore = ["existing"]\n',
         "app/__init__.py": "",
         "app/__main__.py": "def run() -> int:\n    return 1\n",
         "app/pricing.py": (
@@ -78,7 +78,7 @@ def test_suggest_lists_pure_modules_and_what_keeps_others_out(
           app.orders
             show: calls `print()`
 
-        In [tool.strictpy]:
+        In [tool.purist]:
           core = ["app.models", "app.pricing", "domain", "existing"]
         """
     )
@@ -97,7 +97,7 @@ def test_render_suggestion_with_only_ready_or_only_close_modules() -> None:
     ready = Suggestion((Candidate("app.a", 2),), (), ("app.a",))
     assert render_suggestion(ready, ()) == (
         "Ready to be core (pure, and no more findings as core):\n  app.a  (2 functions)\n\n"
-        'In [tool.strictpy]:\n  core = ["app.a"]\n'
+        'In [tool.purist]:\n  core = ["app.a"]\n'
     )
     close = Suggestion((), (Candidate("app.b", 1, ("f: calls `print()`",)),), ())
     assert render_suggestion(close, ()) == (
@@ -128,8 +128,8 @@ def test_untyped_calls_counted_per_module(
     monkeypatch.chdir(tmp_path)
     cli.main(["check", "app"])
     assert capsys.readouterr().err == (
-        "strictpy: types for 33% of calls. mypy can't find 1 imported package: "
-        "not_installed_q. Install the project's dependencies where strictpy runs to check "
+        "purist: types for 33% of calls. mypy can't find 1 imported package: "
+        "not_installed_q. Install the project's dependencies where purist runs to check "
         "the rest.\n"
     )
 

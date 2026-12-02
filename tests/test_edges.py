@@ -7,14 +7,14 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
-from strictpy.backends.mypy_backend import MypyBackend
-from strictpy.check import Source, check_sources
-from strictpy.config.model import Config, Zone
-from strictpy.io.allowlist_file import load_allowlist
-from strictpy.model.diagnostics import Span
-from strictpy.model.rules import Level, RuleMeta
-from strictpy.semantic.allowlist import build_allowlist
-from strictpy.semantic.facts import (
+from purist.backends.mypy_backend import MypyBackend
+from purist.check import Source, check_sources
+from purist.config.model import Config, Zone
+from purist.io.allowlist_file import load_allowlist
+from purist.model.diagnostics import Span
+from purist.model.rules import Level, RuleMeta
+from purist.semantic.allowlist import build_allowlist
+from purist.semantic.facts import (
     CallableT,
     ModuleTypes,
     NamedT,
@@ -22,11 +22,11 @@ from strictpy.semantic.facts import (
     TypeVarT,
     UnknownT,
 )
-from strictpy.semantic.properties import TypeJudge
-from strictpy.semantic.purity import CallSite, PurityTable
-from strictpy.semantic.view import SemanticView
-from strictpy.syntax.engine import on_graph, on_typed
-from strictpy.syntax.rules import eff, lay, par, sumtypes
+from purist.semantic.properties import TypeJudge
+from purist.semantic.purity import CallSite, PurityTable
+from purist.semantic.view import SemanticView
+from purist.syntax.engine import on_graph, on_typed
+from purist.syntax.rules import eff, lay, par, sumtypes
 from tests.support import RuleTestCase, make_context
 
 META: Final = RuleMeta("TST900", "test", frozenset(Zone), Level.TYPED, "why", "fix")

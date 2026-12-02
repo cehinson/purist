@@ -1,7 +1,7 @@
-# strictpy rules
+# purist rules
 
 This page lists every rule. For each one it gives the zones it applies to, the level of
-analysis it needs, why it exists, and an example. `strictpy explain RULE` prints the same
+analysis it needs, why it exists, and an example. `purist explain RULE` prints the same
 summary from the code. Why the rules exist as a whole is in [DESIGN.md](DESIGN.md).
 
 Levels: **S** needs only the syntax tree. **T** needs types from mypy. **G** needs the call
@@ -23,7 +23,7 @@ A file is test code if it is:
 - named `test_*.py`, `*_test.py`, `*_tests.py` or `conftest.py`;
 - under one of the directories in the `tests` setting, for other layouts.
 
-A type strictpy can't read, or `Any`, never counts as mutable or impure. When a type is
+A type purist can't read, or `Any`, never counts as mutable or impure. When a type is
 mutable because of something inside it, the message names that part.
 
 ## Contents
@@ -124,7 +124,7 @@ def stamp(order: Order, now: datetime) -> Stamped:
 ### EFF002 — Call only pure functions
 **Zones:** core, kernel · **Level:** G
 
-A function that calls an impure function is impure. strictpy works out which of the
+A function that calls an impure function is impure. purist works out which of the
 project's functions are pure. Library functions are impure unless they are on its list of
 pure functions, or in `pure_functions`.
 
@@ -133,7 +133,7 @@ call: a module-level value, a class attribute, or an imported module's state. Ca
 method that changes its own object counts when that object is a parameter or shared
 state: `tree.relabel()` changes the caller's tree.
 
-strictpy follows an object through aliases, loops, shallow copies, containers and what
+purist follows an object through aliases, loops, shallow copies, containers and what
 calls return (see EFF004), so `node = self.head; node.value = 1` makes the method one that
 changes `self`.
 
@@ -141,7 +141,7 @@ To give one report per problem, EFF002 reports only calls that leave core and ke
 core function's own effects are reported inside it. Repeated calls to the same function
 are reported once, at the first, with the lines of the others.
 
-Calls strictpy can't judge (no types, or a project function outside the files being
+Calls purist can't judge (no types, or a project function outside the files being
 checked) are never reported. Neither are calls to functions passed in as parameters.
 
 A decorator's wrapper runs on every call, so an impure decorator on a core function is
@@ -193,7 +193,7 @@ def normalize(xs: Sequence[float]) -> tuple[float, ...]:
     return tuple(sorted(xs))                      # ✅
 ```
 
-The change doesn't have to go through the parameter's name. strictpy follows the object:
+The change doesn't have to go through the parameter's name. purist follows the object:
 
 - aliases: `same = order; same.paid = True`;
 - loops: `for line in order.lines: line.count = 0`, including `enumerate`, `zip` and
@@ -202,7 +202,7 @@ The change doesn't have to go through the parameter's name. strictpy follows the
   object, but the objects inside are still the caller's. `copy.deepcopy` shares nothing;
 - containers: `[order]` is a new list holding the caller's order;
 - what calls return: `store.find(key).name = "x"` changes the caller's store when `find`
-  returns part of it. For project functions strictpy reads their code; for library
+  returns part of it. For project functions purist reads their code; for library
   functions, their type signatures (`heapq.heappop`, `dict.get`, `next`, `min`).
 
 ```python
@@ -217,7 +217,7 @@ def own_copy(order: Order) -> Order:
 ```
 
 When a name may hold objects from different owners (`x = a if flag else Item()`), or
-strictpy can't tell where a value came from, the value counts as the function's own. That
+purist can't tell where a value came from, the value counts as the function's own. That
 can hide a change, never invent one. What is still not followed:
 
 - one value holding parts from different owners, like `[self.a, param.b]`;
@@ -276,7 +276,7 @@ def parse_rate(text: str) -> Rate: ...
 **Zones:** core, not in tests · **Level:** G
 
 A pure function's result is all it does, so a pure core function that returns `None` does
-nothing. Either it is dead code, or it has an effect strictpy didn't catch. Functions that
+nothing. Either it is dead code, or it has an effect purist didn't catch. Functions that
 raise or assert (checks), generators, stubs, dunder methods, decorated functions, and
 functions that visibly change something are not reported.
 
@@ -438,7 +438,7 @@ and ctypes `_fields_`.
 An immutable class attribute must be `Final`, unless the file also sets it on an instance
 of the class or a subclass (`self.limit = n`, `retry.limit = n`): then it is the default
 for an instance attribute. Setting it through the class (`cls.limit = n`) still counts as
-changing it. `strictpy check --fix` adds
+changing it. `purist check --fix` adds
 `Final`, unless the file assigns the attribute again (`Retry.limit = 4`) or it is a
 `ClassVar`.
 
@@ -487,7 +487,7 @@ DEFAULT_HEADERS: Final = MappingProxyType({"Accept": "json"})  # ✅
 ### MOD002 — Module-level constants are `Final`
 **Zones:** all, not in tests · **Level:** S
 
-Without `Final`, a constant can be reassigned and becomes a global. `strictpy check --fix`
+Without `Final`, a constant can be reassigned and becomes a global. `purist check --fix`
 adds `Final` and its import. Type aliases get their own message, since `Final` would stop
 them working as types.
 
@@ -656,7 +656,7 @@ class Handler(Protocol):      # ✅
 ### SUM005 — A match on a closed type handles every case
 **Zones:** all · **Level:** T
 
-SUM001 forbids the wildcard; this makes sure each case then has its own branch. strictpy
+SUM001 forbids the wildcard; this makes sure each case then has its own branch. purist
 turns on mypy's `exhaustive-match` check and reports it for matches on closed types.
 
 ```python
@@ -855,7 +855,7 @@ to a service doesn't count, because services borrow what the root owns. Lookups 
 `get_current_context()` return a resource someone else owns and are not reported.
 `with sqlite3.connect()` commits but does not close; use `contextlib.closing`.
 
-`strictpy check --fix` rewrites `open(path).read()` as `Path(path).read_text()` (or
+`purist check --fix` rewrites `open(path).read()` as `Path(path).read_text()` (or
 `read_bytes()`) where that reads the same file the same way: `path` is a `Path`, or a
 string literal that `Path` keeps as written (`Path("logs/")` drops the slash), and the only
 other arguments are a reading mode, `encoding` and `errors`.
@@ -1112,21 +1112,21 @@ def test_checkout() -> None:                      # ✅
 ### SUP001 — Suppressions name one rule and give a reason
 
 ```python
-x = vendor.f(y)  # strictpy: allow[EFF002] reason="vendored, pure, not annotated"   ✅
-x = vendor.f(y)  # strictpy: allow                                                 ❌
+x = vendor.f(y)  # purist: allow[EFF002] reason="vendored, pure, not annotated"   ✅
+x = vendor.f(y)  # purist: allow                                                 ❌
 ```
 
 ### SUP002 — Unknown rule IDs are errors
 
 ```python
-x = f(y)  # strictpy: allow[EFF02] reason="vendored"    ❌ no such rule
-x = f(y)  # strictpy: allow[EFF002] reason="vendored"   ✅
+x = f(y)  # purist: allow[EFF02] reason="vendored"    ❌ no such rule
+x = f(y)  # purist: allow[EFF002] reason="vendored"   ✅
 ```
 
 ### SUP003 — Unused suppressions are errors
 
 A suppression of a rule that didn't run on the file is not judged: one turned off, or one
-that needs types when they are missing (`--fast`). `strictpy check --fix` removes an unused
+that needs types when they are missing (`--fast`). `purist check --fix` removes an unused
 suppression, and the line if the comment was alone on it.
 
 ### SUP004 — Diff mode allows no new suppressions

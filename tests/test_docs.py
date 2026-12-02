@@ -6,12 +6,12 @@ import tomllib
 from pathlib import Path
 from typing import Final
 
-from strictpy import cli
-from strictpy.catalog import RULES_BY_ID
-from strictpy.config.load import KNOWN_KEYS
-from strictpy.model.diagnostics import Diagnostic, Span
-from strictpy.model.examples import EXAMPLES
-from strictpy.suppress.baseline import fingerprints
+from purist import cli
+from purist.catalog import RULES_BY_ID
+from purist.config.load import KNOWN_KEYS
+from purist.model.diagnostics import Diagnostic, Span
+from purist.model.examples import EXAMPLES
+from purist.suppress.baseline import fingerprints
 
 
 def _root() -> Path:
@@ -72,7 +72,7 @@ def test_pre_commit_hooks_run_valid_commands() -> None:
     assert entries
     for entry in entries:
         command, *args = shlex.split(entry)
-        assert command == "strictpy"
+        assert command == "purist"
         cli._parser().parse_args([*args, "file.py"])
 
 

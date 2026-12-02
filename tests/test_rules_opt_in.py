@@ -2,10 +2,10 @@ import dataclasses
 import unittest
 from typing import Final
 
-from strictpy.config.load import parse_config
-from strictpy.config.model import Config
-from strictpy.output.formats import render_rule
-from strictpy.syntax.rules import eff, err
+from purist.config.load import parse_config
+from purist.config.model import Config
+from purist.output.formats import render_rule
+from purist.syntax.rules import eff, err
 from tests.support import DEFAULT_CONFIG, RuleTestCase
 
 ENABLED: Final = dataclasses.replace(DEFAULT_CONFIG, enable=frozenset({"ERR005", "EFF009"}))

@@ -1,8 +1,8 @@
 import unittest
 from typing import Final
 
-from strictpy.config.model import Zone
-from strictpy.syntax.rules import tst
+from purist.config.model import Zone
+from purist.syntax.rules import tst
 from tests.support import RuleTestCase
 
 SOURCE: Final = """

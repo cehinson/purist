@@ -2,8 +2,8 @@ import textwrap
 import unittest
 from typing import Final
 
-from strictpy.model.diagnostics import Diagnostic, Span
-from strictpy.suppress.comments import apply_suppressions, parse_suppressions
+from purist.model.diagnostics import Diagnostic, Span
+from purist.suppress.comments import apply_suppressions, parse_suppressions
 
 KNOWN: Final = frozenset({"EFF001", "MOD002"})
 
@@ -20,12 +20,12 @@ def outcome(source: str, diagnostics: tuple[Diagnostic, ...]) -> tuple[tuple[int
 
 class SuppressionTest(unittest.TestCase):
     def test_suppresses_matching_rule_on_its_line(self) -> None:
-        source = 'print(1)  # strictpy: allow[EFF001] reason="debug entry point"\n'
+        source = 'print(1)  # purist: allow[EFF001] reason="debug entry point"\n'
         self.assertEqual(outcome(source, (diagnostic(1, "EFF001"),)), ())
 
     def test_other_rules_and_lines_are_kept(self) -> None:
         source = """
-            x = 1  # strictpy: allow[EFF001] reason="r"
+            x = 1  # purist: allow[EFF001] reason="r"
             y = 2
             """
         found = outcome(
@@ -34,25 +34,25 @@ class SuppressionTest(unittest.TestCase):
         self.assertEqual(found, ((2, "MOD002"), (3, "MOD002")))
 
     def test_missing_reason_is_malformed(self) -> None:
-        source = "x = 1  # strictpy: allow[EFF001]\n"
+        source = "x = 1  # purist: allow[EFF001]\n"
         self.assertEqual(
             outcome(source, (diagnostic(1, "EFF001"),)), ((1, "EFF001"), (1, "SUP001"))
         )
 
     def test_empty_reason_is_malformed(self) -> None:
-        source = 'x = 1  # strictpy: allow[EFF001] reason=" "\n'
+        source = 'x = 1  # purist: allow[EFF001] reason=" "\n'
         self.assertEqual(outcome(source, ()), ((1, "SUP001"),))
 
     def test_unknown_rule(self) -> None:
-        source = 'x = 1  # strictpy: allow[XYZ999] reason="r"\n'
+        source = 'x = 1  # purist: allow[XYZ999] reason="r"\n'
         self.assertEqual(outcome(source, ()), ((1, "SUP002"),))
 
     def test_unused_suppression(self) -> None:
-        source = 'x = 1  # strictpy: allow[EFF001] reason="r"\n'
+        source = 'x = 1  # purist: allow[EFF001] reason="r"\n'
         self.assertEqual(outcome(source, ()), ((1, "SUP003"),))
 
     def test_ordinary_comments_are_ignored(self) -> None:
-        source = "x = 1  # a normal comment about strictpy\n"
+        source = "x = 1  # a normal comment about purist\n"
         self.assertEqual(outcome(source, ()), ())
 
 
