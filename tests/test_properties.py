@@ -2,7 +2,7 @@ import unittest
 from types import MappingProxyType
 from typing import Final
 
-from strictpy.semantic.facts import (
+from purist.semantic.facts import (
     AnyT,
     ClassFacts,
     LiteralT,
@@ -14,7 +14,7 @@ from strictpy.semantic.facts import (
     UnionT,
     Variable,
 )
-from strictpy.semantic.properties import TypeJudge
+from purist.semantic.properties import TypeJudge
 
 INT: Final = NamedT("builtins.int")
 STR: Final = NamedT("builtins.str")

@@ -6,9 +6,9 @@ import unittest
 from pathlib import Path
 from typing import Final, override
 
-from strictpy.model.diagnostics import Diagnostic, Span
-from strictpy.suppress.comments import Suppression
-from strictpy.suppress.diff import new_suppressions, only_changed, parse_unified_diff
+from purist.model.diagnostics import Diagnostic, Span
+from purist.suppress.comments import Suppression
+from purist.suppress.diff import new_suppressions, only_changed, parse_unified_diff
 from tests.test_cli import run
 
 DIFF: Final = """\
@@ -71,7 +71,7 @@ def total(xs: tuple[int, ...]) -> int:
 
 
 def label(x: int) -> str:
-    print(x)  # strictpy: allow[EFF001] reason="debug"
+    print(x)  # purist: allow[EFF001] reason="debug"
     return str(x)
 
 
@@ -87,7 +87,7 @@ class DiffModeCliTest(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.project = Path(self.directory.name)
         (self.project / "pyproject.toml").write_text(
-            '[tool.strictpy]\ncore = ["app"]\n', encoding="utf-8"
+            '[tool.purist]\ncore = ["app"]\n', encoding="utf-8"
         )
         package = self.project / "src" / "app"
         package.mkdir(parents=True)

@@ -2,8 +2,8 @@ import dataclasses
 import unittest
 from typing import Final
 
-from strictpy.config.model import ProjectKind, Zone
-from strictpy.syntax.rules import sumtypes
+from purist.config.model import ProjectKind, Zone
+from purist.syntax.rules import sumtypes
 from tests.support import DEFAULT_CONFIG, RuleTestCase, run_typed
 
 TYPED: Final = tuple(rule for rule in sumtypes.RULES if rule.meta.id != "SUM004")

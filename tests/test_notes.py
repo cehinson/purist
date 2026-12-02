@@ -3,9 +3,9 @@
 import unittest
 from typing import Final
 
-from strictpy.catalog import RULES_BY_ID
-from strictpy.model.diagnostics import Autofix, Diagnostic, Edit, Span
-from strictpy.output.notes import coverage_note, summary
+from purist.catalog import RULES_BY_ID
+from purist.model.diagnostics import Autofix, Diagnostic, Edit, Span
+from purist.output.notes import coverage_note, summary
 
 FIX: Final = Autofix((Edit(Span("a.py", 1, 0, 1, 0), "x"),), frozenset())
 
@@ -26,7 +26,7 @@ class SummaryTest(unittest.TestCase):
         one = (_found("EFF001", "a.py", fixable=True),)
         self.assertEqual(
             summary(one, RULES_BY_ID),
-            "Found 1 problem. [*] 1 fixable with `strictpy check --fix`.\n",
+            "Found 1 problem. [*] 1 fixable with `purist check --fix`.\n",
         )
         two = (_found("EFF001", "a.py"), _found("EFF001", "b.py"))
         self.assertEqual(summary(two, RULES_BY_ID), "Found 2 problems in 2 files.\n")
@@ -43,7 +43,7 @@ class SummaryTest(unittest.TestCase):
         text = summary(found, RULES_BY_ID, has_baseline=False)
         lines = text.splitlines()
         self.assertEqual(
-            lines[0], "Found 63 problems in 56 files. [*] 31 fixable with `strictpy check --fix`."
+            lines[0], "Found 63 problems in 56 files. [*] 31 fixable with `purist check --fix`."
         )
         self.assertEqual(lines[1], "")
         self.assertRegex(
@@ -52,8 +52,8 @@ class SummaryTest(unittest.TestCase):
         self.assertRegex(lines[3], r"^  MOD003      30  .+  24 in tests/data/$")
         self.assertRegex(lines[4], r"^  EFF001       2  .+  1 fixable$")
         self.assertEqual(lines[5], "  XYZ999       1")
-        self.assertIn("set `baseline` in [tool.strictpy] and run `strictpy baseline`", text)
-        self.assertNotIn("strictpy baseline", summary(found, RULES_BY_ID))
+        self.assertIn("set `baseline` in [tool.purist] and run `purist baseline`", text)
+        self.assertNotIn("purist baseline", summary(found, RULES_BY_ID))
 
 
 class CoverageNoteTest(unittest.TestCase):
@@ -66,10 +66,10 @@ class CoverageNoteTest(unittest.TestCase):
         note = coverage_note(untyped_share=0.25, missing=names, without_types=("lib",))
         self.assertEqual(
             note,
-            "strictpy: types for 75% of calls. mypy can't find 10 imported packages: p0, p1, "
+            "purist: types for 75% of calls. mypy can't find 10 imported packages: p0, p1, "
             "p2, p3, p4, p5, p6, p7, …. 1 package installed without type information: lib "
             "(add their stubs, `types-...`). Install the project's dependencies where "
-            "strictpy runs to check the rest.\n",
+            "purist runs to check the rest.\n",
         )
 
     def test_low_share_still_names_packages(self) -> None:
@@ -79,8 +79,8 @@ class CoverageNoteTest(unittest.TestCase):
         stubs = coverage_note(untyped_share=None, missing=(), without_types=("b", "c"))
         self.assertEqual(
             stubs,
-            "strictpy: 2 packages installed without type information: b, c (add their stubs, "
-            "`types-...`). Install the project's dependencies where strictpy runs to check "
+            "purist: 2 packages installed without type information: b, c (add their stubs, "
+            "`types-...`). Install the project's dependencies where purist runs to check "
             "the rest.\n",
         )
 

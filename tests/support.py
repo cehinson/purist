@@ -10,14 +10,14 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
-from strictpy.backends.mypy_backend import MypyBackend
-from strictpy.check import Source, check_sources
-from strictpy.config.model import Config, Zone, zone_of
-from strictpy.io.allowlist_file import allowlist_patterns, load_allowlist
-from strictpy.model.diagnostics import Diagnostic
-from strictpy.syntax.context import FileContext, build_context
-from strictpy.syntax.engine import SyntaxRule, run_syntax_rules
-from strictpy.syntax.index import EMPTY_INDEX, ProjectIndex
+from purist.backends.mypy_backend import MypyBackend
+from purist.check import Source, check_sources
+from purist.config.model import Config, Zone, zone_of
+from purist.io.allowlist_file import allowlist_patterns, load_allowlist
+from purist.model.diagnostics import Diagnostic
+from purist.syntax.context import FileContext, build_context
+from purist.syntax.engine import SyntaxRule, run_syntax_rules
+from purist.syntax.index import EMPTY_INDEX, ProjectIndex
 
 MARK: Final = re.compile(r"#\s*E:\s*([A-Z0-9, ]+)")
 

@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from strictpy import cli
-from strictpy.backends.support import is_supported, mypy_minimum, mypy_requirement
+from purist import cli
+from purist.backends.support import is_supported, mypy_minimum, mypy_requirement
 
 
 class SupportedRangeTest(unittest.TestCase):
@@ -32,10 +32,10 @@ class SupportedRangeTest(unittest.TestCase):
 
 
 def _check(version: str, *, breaks: bool) -> tuple[list[str], str]:
-    """Run `strictpy check` in a small project as if `version` of mypy were installed."""
+    """Run `purist check` in a small project as if `version` of mypy were installed."""
     with tempfile.TemporaryDirectory() as directory:
         project = Path(directory)
-        (project / "pyproject.toml").write_text('[tool.strictpy]\ncore = ["app"]\n')
+        (project / "pyproject.toml").write_text('[tool.purist]\ncore = ["app"]\n')
         (project / "app").mkdir()
         (project / "app" / "__init__.py").write_text("")
         (project / "app" / "rates.py").write_text(
@@ -44,7 +44,7 @@ def _check(version: str, *, breaks: bool) -> tuple[list[str], str]:
         out, err = io.StringIO(), io.StringIO()
         failure = AttributeError("'MypyFile' object has no attribute 'names'")
         analyze = mock.patch(
-            "strictpy.backends.mypy_backend.MypyBackend.analyze", side_effect=failure
+            "purist.backends.mypy_backend.MypyBackend.analyze", side_effect=failure
         )
         with (
             contextlib.chdir(project),
@@ -61,7 +61,7 @@ class UntestedMypyTest(unittest.TestCase):
     def test_untested_mypy_is_tried_with_a_warning(self) -> None:
         rules, err = _check("2.9.0", breaks=False)
         self.assertEqual(rules, ["EFF001", "IMM005"])  # IMM005 needs types: the tier ran
-        self.assertIn("mypy 2.9.0 is untested; strictpy supports mypy>=2.4.1,<2.5", err)
+        self.assertIn("mypy 2.9.0 is untested; purist supports mypy>=2.4.1,<2.5", err)
 
     def test_untested_mypy_that_breaks_falls_back_to_syntax_rules(self) -> None:
         rules, err = _check("2.9.0", breaks=True)

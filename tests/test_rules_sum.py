@@ -2,11 +2,11 @@ import ast
 import dataclasses
 import unittest
 
-from strictpy.config.model import ProjectKind, Zone
-from strictpy.syntax.classes import class_entries
-from strictpy.syntax.engine import run_syntax_rules
-from strictpy.syntax.index import build_index
-from strictpy.syntax.rules import sumtypes
+from purist.config.model import ProjectKind, Zone
+from purist.syntax.classes import class_entries
+from purist.syntax.engine import run_syntax_rules
+from purist.syntax.index import build_index
+from purist.syntax.rules import sumtypes
 from tests.support import DEFAULT_CONFIG, RuleTestCase, make_context
 
 

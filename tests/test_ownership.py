@@ -4,9 +4,9 @@ import ast
 import unittest
 from typing import Final
 
-from strictpy.model.diagnostics import Span
-from strictpy.semantic.allowlist import EMPTY_ALLOWLIST
-from strictpy.semantic.ownership import (
+from purist.model.diagnostics import Span
+from purist.semantic.allowlist import EMPTY_ALLOWLIST
+from purist.semantic.ownership import (
     IMMUTABLE,
     LIMIT,
     OWN,
@@ -26,7 +26,7 @@ from strictpy.semantic.ownership import (
     resolve_returns,
     returned,
 )
-from strictpy.semantic.purity import (
+from purist.semantic.purity import (
     PURE,
     CallSite,
     FunctionNode,
@@ -37,7 +37,7 @@ from strictpy.semantic.purity import (
     changes_parameter,
     receiver_for,
 )
-from strictpy.syntax.ownership import Ownership
+from purist.syntax.ownership import Ownership
 from tests.support import make_context
 
 SELF: Final = Owner(Parameter("self", 0, is_self=True))

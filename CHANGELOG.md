@@ -1,9 +1,14 @@
 # Changelog
 
-All notable changes to strictpy. Versions follow [semantic versioning](https://semver.org/);
+All notable changes to purist. Versions follow [semantic versioning](https://semver.org/);
 before 1.0, a minor version may add rules or change what a rule reports.
 
 ## 0.5.0
+
+Renamed from strictpy to **purist**: the package, the `purist` command, the
+`[tool.purist]` settings table, `# purist: allow[...]` suppressions, the `.purist_cache/`
+folder, the `purist-fast` pre-commit hook and the `source.fixAll.purist` code action.
+Earlier entries use the new name.
 
 ### New rules
 
@@ -24,7 +29,7 @@ before 1.0, a minor version may add rules or change what a rule reports.
 - Purity counts changes to shared state (module-level values, class attributes, imported
   modules) and calls to methods that change an object the function was given.
 - Which libraries do I/O is also worked out from their installed source. The result is
-  cached in `.strictpy_cache/`.
+  cached in `.purist_cache/`.
 - One note says what the type tier couldn't see: the share of calls with types, and the
   imported packages mypy can't find. Missing types don't look like a clean result.
 - Test files are found by convention too: any `tests` or `test` directory, `test_*.py`,
@@ -84,20 +89,20 @@ before 1.0, a minor version may add rules or change what a rule reports.
 
 ### Commands and settings
 
-- `strictpy zones --suggest` lists modules that are ready to be core: pure, and with
+- `purist zones --suggest` lists modules that are ready to be core: pure, and with
   nothing more the core rules would report. Modules that are close come with what to fix.
-- `strictpy check` ends with a summary by rule, showing what `--fix` handles and where a
+- `purist check` ends with a summary by rule, showing what `--fix` handles and where a
   rule's findings cluster.
 - New setting `enable` for rules that are off by default.
-- `strictpy server`, a language server (install `strictpy[lsp]`). Editors show findings as
+- `purist server`, a language server (install `purist[lsp]`). Editors show findings as
   you work and offer the fixes as quick fixes. The rules that need types run on save; the
   others as you type. The README shows the setup for VS Code, PyCharm and Neovim.
-- Rule titles (`strictpy rules`, `strictpy explain`) now use the same words as the
+- Rule titles (`purist rules`, `purist explain`) now use the same words as the
   headings in `docs/RULES.md`.
 - `--fix` does more, still only where the result is certain to mean the same: it adds
   `Final` to class constants (IMM006), removes unused suppressions (SUP003), and rewrites
   `open(path).read()` as `Path(path).read_text()` (RES001) when `Path` names the same file.
-- A pre-commit hook, `strictpy-fast`.
+- A pre-commit hook, `purist-fast`.
 - Files named on the command line are skipped if `exclude` covers them.
 
 ### Output
@@ -106,10 +111,10 @@ The text output changed. Scripts that read it should use `--format json` or
 `--format concise`.
 
 - Each finding shows its line of code with the problem underlined, then the fix. A rule's
-  why is shown the first time it comes up in a run; `strictpy explain` gives it in full.
+  why is shown the first time it comes up in a run; `purist explain` gives it in full.
 - The location ends with a colon (`path:line:col: RULE`), so editors and `errorformat` can
   read it.
-- `[*]` marks the findings that `strictpy check --fix` fixes.
+- `[*]` marks the findings that `purist check --fix` fixes.
 - `--format concise` prints one line per finding.
 - Color in a terminal. `NO_COLOR` turns it off; `FORCE_COLOR` turns it on anywhere else.
 - One report per cause. A method called on what an effectful call returns
@@ -119,19 +124,19 @@ The text output changed. Scripts that read it should use `--format json` or
 - EFF001's fix fits the call: the clock, randomness, I/O, output, the process, dynamic
   code or a debugger.
 - mypy's errors no longer carry a made-up why and fix.
-- `strictpy explain` shows an example for each rule, and says what the rule needs in
+- `purist explain` shows an example for each rule, and says what the rule needs in
   words ("types from mypy; skipped by --fast") instead of a level letter.
 
 ### Packaging
 
 - Licensed under the Apache License 2.0.
 - The `types` extra needs only `mypy>=2.4.1`, so projects that pin their own mypy can
-  install strictpy. A mypy outside the tested range gets a warning.
+  install purist. A mypy outside the tested range gets a warning.
 
 ### Speed
 
 - Each function's scope is worked out once, every graph property spreads to callers in one
-  pass, and library source is read once and cached. A check of strictpy itself takes about
+  pass, and library source is read once and cached. A check of purist itself takes about
   a third less time.
 
 ## 0.4.0 and earlier

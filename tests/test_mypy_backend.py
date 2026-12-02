@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from typing import Final, override
 
-from strictpy.backends.mypy_backend import MypyBackend
-from strictpy.semantic.facts import (
+from purist.backends.mypy_backend import MypyBackend
+from purist.semantic.facts import (
     CallableT,
     LiteralT,
     NamedT,
@@ -19,7 +19,7 @@ from strictpy.semantic.facts import (
     UnionT,
     UnknownT,
 )
-from strictpy.semantic.ownership import Binds, Layers, Owner, Parameter, Returns
+from purist.semantic.ownership import Binds, Layers, Owner, Parameter, Returns
 
 SOURCE: Final = textwrap.dedent(
     """

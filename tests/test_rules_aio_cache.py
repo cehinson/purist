@@ -1,10 +1,10 @@
 import dataclasses
 import unittest
 
-from strictpy.config.model import Zone
-from strictpy.io.allowlist_file import load_allowlist
-from strictpy.semantic.purity import is_blocking_call
-from strictpy.syntax.rules import aio, eff
+from purist.config.model import Zone
+from purist.io.allowlist_file import load_allowlist
+from purist.semantic.purity import is_blocking_call
+from purist.syntax.rules import aio, eff
 from tests.support import DEFAULT_CONFIG, RuleTestCase, run_typed
 
 

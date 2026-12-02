@@ -2,8 +2,8 @@ import dataclasses
 import unittest
 from typing import Final
 
-from strictpy.config.model import Config, ProjectKind, RaisePolicy, Zone
-from strictpy.syntax.rules import err
+from purist.config.model import Config, ProjectKind, RaisePolicy, Zone
+from purist.syntax.rules import err
 from tests.support import DEFAULT_CONFIG, RuleTestCase
 
 

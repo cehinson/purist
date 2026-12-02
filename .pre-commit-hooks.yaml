@@ -1,11 +1,11 @@
 # Hooks for https://pre-commit.com. pre-commit installs a hook in an environment of its own,
 # where mypy can't see the project's packages, so the shipped hook runs the syntax tier only.
-# For the full check, add a local hook that runs strictpy in the project's environment
+# For the full check, add a local hook that runs purist in the project's environment
 # (see the README).
-- id: strictpy-fast
-  name: strictpy (syntax rules)
-  description: Check changed Python files with strictpy's syntax rules.
-  entry: strictpy check --fast
+- id: purist-fast
+  name: purist (syntax rules)
+  description: Check changed Python files with purist's syntax rules.
+  entry: purist check --fast
   language: python
   types: [python]
   require_serial: true

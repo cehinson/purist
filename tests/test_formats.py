@@ -3,9 +3,9 @@
 import json
 from typing import Final
 
-from strictpy.catalog import RULES_BY_ID
-from strictpy.model.diagnostics import Autofix, Diagnostic, Span
-from strictpy.output.formats import Style, render_concise, render_rule, render_sarif, render_text
+from purist.catalog import RULES_BY_ID
+from purist.model.diagnostics import Autofix, Diagnostic, Span
+from purist.output.formats import Style, render_concise, render_rule, render_sarif, render_text
 
 NO_EDITS: Final = Autofix(edits=())
 

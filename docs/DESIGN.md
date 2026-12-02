@@ -1,6 +1,6 @@
-# strictpy design
+# purist design
 
-This document explains the design strictpy enforces, what makes a good rule, and how the
+This document explains the design purist enforces, what makes a good rule, and how the
 checker works. It sticks to ideas. The rules themselves are in [RULES.md](RULES.md), the
 settings are in the [README](../README.md#settings), and changes are in the
 [changelog](../CHANGELOG.md).
@@ -11,26 +11,26 @@ settings are in the [README](../README.md#settings), and changes are in the
 2. [The design it enforces](#2-the-design-it-enforces)
 3. [Rules](#3-rules)
 4. [How it works](#4-how-it-works)
-5. [Adopting strictpy](#5-adopting-strictpy)
-6. [Running strictpy](#6-running-strictpy)
+5. [Adopting purist](#5-adopting-purist)
+6. [Running purist](#6-running-purist)
 7. [Other tools](#7-other-tools)
-8. [Testing strictpy](#8-testing-strictpy)
+8. [Testing purist](#8-testing-purist)
 
 ---
 
 ## 1. Goals
 
-strictpy aims to make code easier to read and change, and to prevent common classes of
+purist aims to make code easier to read and change, and to prevent common classes of
 bugs.
 
-- A rule reports only code that breaks it. A false report is a bug in strictpy.
+- A rule reports only code that breaks it. A false report is a bug in purist.
 - Every report says what is wrong, why, and how to fix it.
 - Rules have no thresholds. The controls are zones, per-line suppressions, a baseline, and
   a few rules that are off by default.
 - The rules that don't need types are fast enough to run on every save.
-- When strictpy can't check some code, for example because it has no types, it says so.
+- When purist can't check some code, for example because it has no types, it says so.
 
-strictpy is not a style checker, a formatter or a type checker.
+purist is not a style checker, a formatter or a type checker.
 
 ---
 
@@ -91,11 +91,11 @@ flowchart LR
 | Term | Meaning |
 |---|---|
 | Value class | A frozen dataclass, `NamedTuple`, `Enum`, frozen attrs or pydantic model, or exception. |
-| Service | One of the project's plain classes with evidence of collaborators: it holds a resource, an interface, another service or a library object, or its methods do I/O. Other plain classes are data with methods. There is no marker; strictpy decides from the code. |
+| Service | One of the project's plain classes with evidence of collaborators: it holds a resource, an interface, another service or a library object, or its methods do I/O. Other plain classes are data with methods. There is no marker; purist decides from the code. |
 | Interface | One of the project's `Protocol`s or abstract classes. Services depend on these. |
 | Closed type | An `Enum`, a `Literal`, `bool`, a `@final` class, or a union of those. |
-| Deeply immutable | Can't change at any depth: `int`, `str`, `tuple` and `frozenset` of immutable types, enums, and frozen classes whose fields are all deeply immutable. A library type strictpy knows nothing about counts as mutable. |
-| Pure function | Has no effects and calls only pure functions. strictpy works this out for the project's code and keeps a list for libraries. A library function not on the list counts as impure. |
+| Deeply immutable | Can't change at any depth: `int`, `str`, `tuple` and `frozenset` of immutable types, enums, and frozen classes whose fields are all deeply immutable. A library type purist knows nothing about counts as mutable. |
+| Pure function | Has no effects and calls only pure functions. purist works this out for the project's code and keeps a list for libraries. A library function not on the list counts as impure. |
 
 ### An example
 
@@ -179,7 +179,7 @@ A problem is reported once, at its cause. A parameter whose type is a class that
 frozen is reported at the class (IMM002), not at every function that takes one.
 
 `--format concise` gives one line per finding, `path:line:col: RULE message`, for scripts
-and editors. `[*]` marks findings that `strictpy check --fix` fixes.
+and editors. `[*]` marks findings that `purist check --fix` fixes.
 
 When a function makes the same impure call several times, there is one report, at the
 first call, listing the lines of the others.
@@ -208,7 +208,7 @@ first call, listing the lines of the others.
 
 ### Technology
 
-strictpy is written in Python and has no runtime dependencies. It reads code with the
+purist is written in Python and has no runtime dependencies. It reads code with the
 standard `ast` module. For types it uses mypy as a library, behind a small interface, so
 another type checker could be added later without changing any rule. Other options were
 ruled out: ruff and pyright have no plugin API for this, mypy plugins are not meant for
@@ -233,13 +233,13 @@ flowchart LR
     FILT --> OUT["Output"]
 ```
 
-strictpy loads the config, finds the files and gives each module its zone. It parses every
+purist loads the config, finds the files and gives each module its zone. It parses every
 file, runs mypy once, and turns mypy's results into small, frozen "type facts". From those
 it builds the call graph and works out what each function does. Then it walks each syntax
 tree once, handing each node to the rules that apply in that file's zone, and finally
 removes suppressed and baselined problems. `--fast` skips mypy and the graph.
 
-strictpy follows its own design. Everything is core except reading files, running mypy and
+purist follows its own design. Everything is core except reading files, running mypy and
 git, and the command line.
 
 ### Types
@@ -250,11 +250,11 @@ second walker over mypy's internal trees, which change between releases. When th
 type for a position, the rule does nothing, so a missing type can hide a problem but never
 invent one.
 
-Judging types (is this deeply immutable? is this type closed?) is strictpy's own logic, not
+Judging types (is this deeply immutable? is this type closed?) is purist's own logic, not
 mypy's. mypy only describes the types.
 
 mypy runs with the project's own settings, so its errors match what `mypy` reports alone.
-strictpy uses mypy's internals, which can change in any release. It knows which mypy
+purist uses mypy's internals, which can change in any release. It knows which mypy
 versions it was tested with. With another version it warns and tries anyway, and if the
 type tier fails it says why and runs the other rules.
 
@@ -310,7 +310,7 @@ The decorator expressions themselves run where the function is defined, not when
 called.
 
 Every function then gets a verdict. A direct effect, or a call to a library function that
-is not on the list, makes it **impure**. A call strictpy can't follow, because it has no
+is not on the list, makes it **impure**. A call purist can't follow, because it has no
 type or goes to project code outside the files being checked, makes it **unknown**. Then
 verdicts spread from each function to its callers, one call level at a time, so each
 reason chain is as short as it can be. Impure beats unknown, and unknown beats pure.
@@ -318,7 +318,7 @@ Unknown is never reported. Other properties spread the same way: doing I/O, bloc
 raising, and changing `self`.
 
 Which library modules do I/O comes from a built-in list, the `io_modules` setting, and the
-libraries themselves: strictpy reads, without importing, the installed source of each
+libraries themselves: purist reads, without importing, the installed source of each
 library the project imports, and a module that imports `socket`, `subprocess` or a similar
 module counts as doing I/O. What it reads is cached per library until the library's files
 change. `pathlib` is not on the list, because paths are values: building and joining them
@@ -328,7 +328,7 @@ is pure. Its methods that touch the file system (`read_text`, `exists`, `glob`, 
 ### Limits
 
 - On lines with non-ASCII characters, mypy's column numbers are neither bytes nor
-  characters. strictpy pairs mypy's expressions with `ast`'s by where they start, their
+  characters. purist pairs mypy's expressions with `ast`'s by where they start, their
   kind and their nesting, and drops the types of any that don't line up.
 - The ownership model loses track of a value made of parts with different owners
   (`[self.a, param.b]`), of objects passed through library code without annotations, and
@@ -338,9 +338,9 @@ is pure. Its methods that touch the file system (`read_text`, `exists`, `glob`, 
 
 ---
 
-## 5. Adopting strictpy
+## 5. Adopting purist
 
-With no config, every module is shell and only the shell rules run. `strictpy zones
+With no config, every module is shell and only the shell rules run. `purist zones
 --suggest` uses the call graph to find modules that are pure, then runs the core rules on
 each as if it were core. A module is ready only if that adds nothing to what it is told
 now, so moving it never brings a wave of new problems. Modules that are close are listed
@@ -354,7 +354,7 @@ A suppression allows one rule on one line, and must give a reason. There are no
 file-wide suppressions: to relax a whole area, put it in a different zone.
 
 ```python
-total = vendor.apply(rates)  # strictpy: allow[EFF002] reason="vendored, pure, not annotated"
+total = vendor.apply(rates)  # purist: allow[EFF002] reason="vendored, pure, not annotated"
 ```
 
 A baseline records the problems a project has today, so only new ones fail. Each entry is a
@@ -368,7 +368,7 @@ new suppression beyond `suppression_budget`.
 
 ---
 
-## 6. Running strictpy
+## 6. Running purist
 
 Output comes as text, JSON, SARIF (for code scanning) or the `hook` format for agent
 hooks, which writes to stderr. The exit status is 0 when clean, 1 for problems and 2 for
@@ -379,13 +379,13 @@ adding `Final` to module constants.
 
 | Where | How |
 |---|---|
-| Agent hook after each edit | `strictpy check --fast --format=hook <file>` |
-| pre-commit | the `strictpy-fast` hook, or a local hook that runs the full check |
-| Before merging | `strictpy check --diff=origin/main` |
+| Agent hook after each edit | `purist check --fast --format=hook <file>` |
+| pre-commit | the `purist-fast` hook, or a local hook that runs the full check |
+| Before merging | `purist check --diff=origin/main` |
 
 - The rules that need only syntax are fast enough to run on every save.
 - The full check with mypy is meant for before a commit. It uses mypy's cache.
-- strictpy's own work grows linearly with the project: each function is analyzed once, and
+- purist's own work grows linearly with the project: each function is analyzed once, and
   the call graph is walked once per property.
 - There is no daemon or language server.
 
@@ -393,8 +393,8 @@ adding `Final` to module constants.
 
 ## 7. Other tools
 
-strictpy doesn't rebuild what other tools do well. We recommend these settings for mypy
-and ruff; strictpy doesn't apply them for you.
+purist doesn't rebuild what other tools do well. We recommend these settings for mypy
+and ruff; purist doesn't apply them for you.
 
 ```toml
 [tool.mypy]
@@ -424,11 +424,11 @@ extend-select = [
 ]
 ```
 
-strictpy recommends mypy rather than another type checker because it already runs mypy.
+purist recommends mypy rather than another type checker because it already runs mypy.
 
 ---
 
-## 8. Testing strictpy
+## 8. Testing purist
 
 The tests require full line and branch coverage, including the command line run as a
 separate process. They come in layers:
@@ -442,7 +442,7 @@ separate process. They come in layers:
 | Crash corpus | Files that use as many language features as possible, and the whole standard library. Every crash found becomes a corpus file. |
 | Docs | Every rule is in RULES.md with its level, and every setting is in the README. |
 
-strictpy checks its own code and tests with all its rules.
+purist checks its own code and tests with all its rules.
 
 A rule change is judged on real open-source projects: every report that disappears should
 have been wrong, and every new one should be right.

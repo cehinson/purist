@@ -1,7 +1,7 @@
 import unittest
 
-from strictpy.config.model import Zone
-from strictpy.syntax.rules import res
+from purist.config.model import Zone
+from purist.syntax.rules import res
 from tests.support import RuleTestCase, run_typed
 
 

@@ -10,10 +10,10 @@ from pathlib import Path
 from typing import Final, override
 
 PYPROJECT: Final = """
-[tool.strictpy]
+[tool.purist]
 core = ["app.domain"]
 composition_root = "app.main"
-baseline = ".strictpy-baseline.json"
+baseline = ".purist-baseline.json"
 """
 
 CORE: Final = """
@@ -32,7 +32,7 @@ def run(
 ) -> subprocess.CompletedProcess[str]:
     clean = {k: v for k, v in os.environ.items() if k not in {"NO_COLOR", "FORCE_COLOR"}}
     return subprocess.run(
-        [sys.executable, "-m", "strictpy", *args],
+        [sys.executable, "-m", "purist", *args],
         cwd=project,
         env={**clean, **(env or {})},
         capture_output=True,
@@ -163,13 +163,13 @@ class CliTest(unittest.TestCase):
         result = run(self.project, "baseline", "--fast", "--dry-run")
         self.assertEqual(result.returncode, 0)
         self.assertIn("Would write 1 entries", result.stdout)
-        self.assertFalse((self.project / ".strictpy-baseline.json").exists())
+        self.assertFalse((self.project / ".purist-baseline.json").exists())
 
     def test_fix_writes_fixes_and_reports_what_is_left(self) -> None:
         shell = self.project / "src" / "app" / "settings.py"
         shell.write_text("RETRIES = 3\nNAMES = ['a']\n", encoding="utf-8")
         before = run(self.project, "check", "--fast")
-        self.assertIn("2 fixable with `strictpy check --fix`.", before.stdout)
+        self.assertIn("2 fixable with `purist check --fix`.", before.stdout)
         result = run(self.project, "check", "--fast", "--fix")
         self.assertIn("Fixed 2 problems in 1 file.", result.stderr)
         self.assertEqual(
@@ -214,7 +214,7 @@ class CliTest(unittest.TestCase):
     def test_version_flag_prints_version(self) -> None:
         result = run(self.project, "--version")
         self.assertEqual(result.returncode, 0)
-        self.assertTrue(result.stdout.startswith("strictpy "))
+        self.assertTrue(result.stdout.startswith("purist "))
 
     def test_zones_and_explain(self) -> None:
         zones = run(self.project, "zones").stdout

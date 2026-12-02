@@ -1,8 +1,8 @@
 import unittest
 from typing import Final
 
-from strictpy.config.load import parse_config
-from strictpy.config.model import (
+from purist.config.load import parse_config
+from purist.config.model import (
     Config,
     ConfigError,
     ProjectKind,

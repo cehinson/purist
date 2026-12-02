@@ -1,7 +1,7 @@
-"""Crash corpus: as many Python constructs as possible, written to stress strictpy.
+"""Crash corpus: as many Python constructs as possible, written to stress purist.
 
 This file is test data. It must parse, but it is not linted or type-checked, and much of
-it breaks strictpy's rules on purpose. Add a construct here whenever strictpy crashes on
+it breaks purist's rules on purpose. Add a construct here whenever purist crashes on
 real code.
 """
 

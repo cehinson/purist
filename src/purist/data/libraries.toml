@@ -1,0 +1,72 @@
+# What purist knows about common third-party libraries, so that idiomatic code using
+# them needs no configuration. Projects add their own entries with the keys of the same
+# names in [tool.purist]. Names are the full names mypy uses (where a class is defined,
+# not where it is re-exported). A listed class also covers its subclasses.
+
+# Functions and constructors with no effects.
+pure = [
+    "fastapi.param_functions.*",        # Depends, Query, Path, Body, Header, Security, ...
+    "pydantic.fields.Field",
+    "pydantic.config.ConfigDict",
+    "pydantic.functional_validators.*", # field_validator, model_validator, ...
+    "pydantic.type_adapter.TypeAdapter.*",
+    # Validation and serialization: values in, values out. (Not model_rebuild, which
+    # changes the class.)
+    "pydantic.main.BaseModel.model_construct",
+    "pydantic.main.BaseModel.model_copy",
+    "pydantic.main.BaseModel.model_dump",
+    "pydantic.main.BaseModel.model_dump_json",
+    "pydantic.main.BaseModel.model_json_schema",
+    "pydantic.main.BaseModel.model_validate",
+    "pydantic.main.BaseModel.model_validate_json",
+    "pydantic.main.BaseModel.model_validate_strings",
+    "hypothesis.strategies.*",          # strategies are lazy descriptions of data
+    "hypothesis._settings.settings",
+]
+
+# Types whose values never change after they are built.
+immutable = [
+    "hypothesis.strategies._internal.strategies.SearchStrategy",
+    "hypothesis._settings.settings",
+    "pydantic.type_adapter.TypeAdapter",
+    "pydantic.config.ConfigDict",  # a TypedDict, but pydantic copies it when it builds the
+                                   # model, so a shared `STRICT = ConfigDict(...)` is a constant
+]
+
+# Context managers with close() that need no `with` (RES001): their resources are
+# released when the body has been read.
+not_resources = [
+    "requests.models.Response",
+    "httpx._models.Response",
+    "sqlalchemy.engine.result.ResultInternal",  # results close once fully read
+    "sqlalchemy.engine.base.Transaction",       # ended by commit() or rollback(); `with`
+                                                # commits, and the connection's `with`
+                                                # rolls back what is left
+    "psycopg.cursor.Cursor",                    # client-side: results are buffered
+    "psycopg.cursor_async.AsyncCursor",
+    "starlette.testclient.TestClient",          # in memory; `with` only runs lifespan events
+]
+
+# Subclasses of the above that do hold something open (the nearest listed class in the
+# MRO decides).
+resources = [
+    "psycopg._server_cursor_base.ServerCursorMixin",  # a named cursor lives on the server
+]
+
+# Mutable objects a framework expects at module level: apps, routers, command groups,
+# table definitions. Shell modules may declare them at import time (MOD001, MOD003).
+# Core and kernel modules may not.
+framework_globals = [
+    "fastapi.applications.FastAPI",
+    "fastapi.routing.APIRouter",
+    "starlette.applications.Starlette",
+    "starlette.routing.Router",
+    "flask.app.Flask",
+    "flask.blueprints.Blueprint",
+    "typer.main.Typer",
+    "click.core.Command",               # also groups
+    "celery.app.base.Celery",
+    "sqlalchemy.sql.schema.MetaData",
+    "sqlalchemy.sql.selectable.FromClause",  # Table, and aliases of tables
+    "sqlalchemy.orm.decl_api.registry",
+]

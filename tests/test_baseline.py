@@ -2,9 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from strictpy.io.baseline_file import BaselineError, read_baseline, write_baseline
-from strictpy.model.diagnostics import Diagnostic, Span
-from strictpy.suppress.baseline import fingerprints, new_violations, shrink
+from purist.io.baseline_file import BaselineError, read_baseline, write_baseline
+from purist.model.diagnostics import Diagnostic, Span
+from purist.suppress.baseline import fingerprints, new_violations, shrink
 
 
 def located(line: int, rule_id: str, text: str, path: str = "a.py") -> tuple[Diagnostic, str]:

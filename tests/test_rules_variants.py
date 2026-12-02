@@ -6,10 +6,10 @@ import unittest
 from pathlib import Path
 from typing import Final
 
-from strictpy.backends.mypy_backend import MypyBackend
-from strictpy.check import Source, check_sources
-from strictpy.config.model import Config, Zone
-from strictpy.syntax.rules import variants
+from purist.backends.mypy_backend import MypyBackend
+from purist.check import Source, check_sources
+from purist.config.model import Config, Zone
+from purist.syntax.rules import variants
 from tests.support import RuleTestCase, run_typed
 
 SUM006_RULES: Final = tuple(rule for rule in variants.RULES if rule.meta.id == "SUM006")

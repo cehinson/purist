@@ -4,9 +4,9 @@ generators, locks across `await`, one-pass iterators, and collections changed un
 import dataclasses
 import unittest
 
-from strictpy.config.model import Zone
-from strictpy.syntax.engine import SyntaxRule
-from strictpy.syntax.rules import aio, eff, res, use
+from purist.config.model import Zone
+from purist.syntax.engine import SyntaxRule
+from purist.syntax.rules import aio, eff, res, use
 from tests.support import DEFAULT_CONFIG, RuleTestCase
 
 

@@ -1,7 +1,7 @@
 import unittest
 
-from strictpy.config.model import Zone
-from strictpy.syntax.rules import use
+from purist.config.model import Zone
+from purist.syntax.rules import use
 from tests.support import RuleTestCase
 
 
@@ -211,7 +211,7 @@ class Use001Test(RuleTestCase):
                 cube(1)  # E: USE001
                 half(1)  # E: USE001
                 Box.unit()  # E: USE001
-                box.area()  # a cached method: strictpy can't tell which
+                box.area()  # a cached method: purist can't tell which
                 quarter(1)  # E: USE001
                 fifth(1)  # a decorator with no name isn't followed
             """,

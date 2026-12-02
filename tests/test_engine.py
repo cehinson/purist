@@ -2,11 +2,11 @@ import ast
 import unittest
 from typing import Final
 
-from strictpy.config.model import ALL_ZONES, PURE_ZONES, Config, Zone
-from strictpy.model.diagnostics import Diagnostic
-from strictpy.model.rules import Level, RuleMeta
-from strictpy.syntax.context import FileContext
-from strictpy.syntax.engine import SyntaxRule, parse_source
+from purist.config.model import ALL_ZONES, PURE_ZONES, Config, Zone
+from purist.model.diagnostics import Diagnostic
+from purist.model.rules import Level, RuleMeta
+from purist.syntax.context import FileContext
+from purist.syntax.engine import SyntaxRule, parse_source
 from tests.support import RuleTestCase, make_context
 
 META: Final = RuleMeta(
