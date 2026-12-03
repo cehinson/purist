@@ -10,7 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
-from purist.catalog import RULES_BY_ID, rule_meta
+from purist.catalog import KNOWN_IDS, RULES_BY_ID, rule_meta
 from purist.check import (
     Source,
     UntypedCalls,
@@ -24,7 +24,7 @@ from purist.io.baseline_file import BaselineError, read_baseline, write_baseline
 from purist.io.files import discover, load_sources, module_name, write_source
 from purist.io.git import GitError, changed_lines
 from purist.model.diagnostics import Diagnostic, sort_key
-from purist.model.rules import MYPY_EXPLAINED, MYPY_RULE_ID
+from purist.model.rules import MYPY_EXPLAINED, MYPY_RULE_ID, is_selected
 from purist.output.formats import (
     PLAIN,
     Format,
@@ -218,6 +218,7 @@ def _check(
         )
         added = new_suppressions(suppressions, changed, config.suppression_budget)
         shown = tuple(sorted((*only_changed(shown, changed), *added), key=sort_key))
+    shown = tuple(d for d in shown if is_selected(d.rule_id, args.select, args.ignore))
     if args.fix and first:
         fixes = _fixes(sources, shown)
         if args.dry_run:
@@ -237,7 +238,8 @@ def _check(
         advice = root_note(shown, {s.path: s.module for s in sources}) + advice
     told += advice
     aside = (f"{fixed_note(fixed)}\n" if fixed else "") + advice
-    return _report(shown, sources, Format(args.format), told, aside)
+    code = _report(shown, sources, Format(args.format), told, aside)
+    return EXIT_CLEAN if args.exit_zero and code == EXIT_VIOLATIONS else code
 
 
 def _report(
@@ -269,6 +271,18 @@ def _report(
             sys.stderr.write(aside)
             return EXIT_CLEAN
     return EXIT_VIOLATIONS if shown else EXIT_CLEAN
+
+
+def _rule_codes(text: str) -> tuple[str, ...]:
+    """`--select` and `--ignore`: comma-separated rule IDs or prefixes, each naming at
+    least one rule."""
+    codes = tuple(code.strip().upper() for code in text.split(",") if code.strip())
+    known = KNOWN_IDS | {MYPY_RULE_ID}
+    for code in codes:
+        if not any(rule.startswith(code) for rule in known):
+            message = f"no rule starts with `{code}` (`purist rules` lists them)"
+            raise argparse.ArgumentTypeError(message)
+    return codes
 
 
 def _style(*, is_terminal: bool) -> Style:
@@ -435,6 +449,7 @@ examples:
   purist check --format sarif        SARIF 2.1.0, for GitHub code scanning
   purist check --format hook FILE    agent hooks: problems on stderr, exit 2
   purist check --no-baseline         include problems recorded in the baseline
+  purist check --select EFF,MOD002   only these rules (IDs or prefixes); --ignore leaves out
   purist check --diff origin/main    only lines this branch changed; no new suppressions
   purist check --fix                 apply safe fixes (`Final`, unused suppressions, ...)
   purist check --fix --dry-run       show the fixes as a diff; change nothing
@@ -486,6 +501,23 @@ def _parser() -> argparse.ArgumentParser:
         metavar="REF",
         help="only report problems on lines changed since REF (e.g. origin/main), "
         "and new suppressions (SUP004)",
+    )
+    check.add_argument(
+        "--select",
+        metavar="RULES",
+        type=_rule_codes,
+        default=(),
+        help="only these rules: IDs or prefixes, comma-separated (e.g. EFF,MOD002)",
+    )
+    check.add_argument(
+        "--ignore",
+        metavar="RULES",
+        type=_rule_codes,
+        default=(),
+        help="leave out these rules: IDs or prefixes, comma-separated",
+    )
+    check.add_argument(
+        "--exit-zero", action="store_true", help="exit 0 even when there are problems"
     )
     check.add_argument(
         "--fix",

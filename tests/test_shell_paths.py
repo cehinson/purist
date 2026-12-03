@@ -17,6 +17,7 @@ from purist.io import git
 from purist.io.baseline_file import BaselineError, read_baseline, write_baseline
 from purist.io.files import discover, load_sources, module_name, relative_display
 from purist.io.git import GitError, changed_lines
+from purist.model.rules import is_selected
 
 CORE_CODE: Final = "def total(xs: tuple[int, ...]) -> int:\n    print(xs)\n    return sum(xs)\n"
 
@@ -373,3 +374,35 @@ def test_cli_zones_says_when_none_are_set(
     (tmp_path / "pyproject.toml").write_text('[tool.purist]\ncore = ["app"]\n', "utf-8")
     _, _, err = run_cli(tmp_path, monkeypatch, capsys, "zones")
     assert "no zones are set" not in err
+
+
+def test_is_selected_most_specific_match_wins() -> None:
+    assert is_selected("EFF004", (), ())
+    assert is_selected("EFF004", ("EFF",), ())
+    assert not is_selected("MOD002", ("EFF",), ())
+    assert not is_selected("EFF004", ("EFF",), ("EFF004",))
+    assert is_selected("EFF004", ("EFF004",), ("EFF",))
+    assert not is_selected("EFF004", (), ("EFF",))
+
+
+def test_cli_select_ignore_and_exit_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_project(tmp_path, 'core = ["app"]\n')
+    shell = tmp_path / "src" / "app" / "settings.py"
+    shell.write_text("RETRIES = 3\n", encoding="utf-8")
+    _, out, _ = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast", "--format", "json")
+    assert {item["rule"] for item in json.loads(out)} == {"EFF001", "MOD002"}
+    args = ("check", "--fast", "--format", "json")
+    _, out, _ = run_cli(tmp_path, monkeypatch, capsys, *args, "--select", "eff")
+    assert {item["rule"] for item in json.loads(out)} == {"EFF001"}
+    _, out, _ = run_cli(tmp_path, monkeypatch, capsys, *args, "--ignore", "MOD002")
+    assert {item["rule"] for item in json.loads(out)} == {"EFF001"}
+    code, _, _ = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast", "--exit-zero")
+    assert code == 0
+    run_cli(tmp_path, monkeypatch, capsys, "check", "--fast", "--fix", "--select", "EFF")
+    assert shell.read_text(encoding="utf-8") == "RETRIES = 3\n"  # MOD002 not selected
+    with pytest.raises(SystemExit) as exited:
+        run_cli(tmp_path, monkeypatch, capsys, "check", "--select", "XYZ")
+    assert exited.value.code == 2
+    assert "no rule starts with `XYZ`" in capsys.readouterr().err
