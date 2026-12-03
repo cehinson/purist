@@ -369,6 +369,7 @@ class Use003Test(RuleTestCase):
         self.assert_typed_marks(
             """
             from collections.abc import Iterator
+            from itertools import groupby
             from pathlib import Path
 
             def numbers() -> Iterator[int]:
@@ -415,6 +416,23 @@ class Use003Test(RuleTestCase):
                         if x == y:
                             break
                     total += sum(it)
+                return total
+
+            def all_equal(xs: list[int]) -> bool:
+                pairs = groupby(xs)
+                for _first in pairs:
+                    for _second in pairs:  # the rest of the same iterator, on purpose
+                        return False
+                    return True
+                return True
+
+            def outer_again(xs: list[int]) -> int:
+                pairs = groupby(xs)
+                total = 0
+                for _ in range(2):
+                    for _first in pairs:  # E: USE003
+                        for _second in pairs:
+                            total += 1
                 return total
 
             def lists(xs: list[int]) -> int:

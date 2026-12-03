@@ -375,6 +375,12 @@ def _before_in_block(first: ast.Name, second: ast.Name, ctx: FileContext) -> boo
     )
 
 
+def _loops_over(loop: ast.For | ast.While, name: str) -> bool:
+    """`for first in it:` around `for second in it:`: the outer loop shares the iterator,
+    so it ends when the inner loop empties it, and there is no second pass."""
+    return isinstance(loop, ast.For) and isinstance(loop.iter, ast.Name) and loop.iter.id == name
+
+
 def _repeats(use: ast.Name, binding: ast.stmt, ctx: FileContext) -> bool:
     """`use` is inside a loop body that doesn't contain the binding: each pass after the
     first finds the iterator empty."""
@@ -385,6 +391,12 @@ def _repeats(use: ast.Name, binding: ast.stmt, ctx: FileContext) -> bool:
         ctx.ancestors(use),
     )
     for ancestor in in_function:
+        if (
+            isinstance(ancestor, ast.For | ast.While)
+            and child in ancestor.body
+            and _loops_over(ancestor, use.id)
+        ):
+            return False  # the outer loop's own use is the one a repeat would report
         if (
             isinstance(ancestor, ast.For | ast.While)
             and ancestor not in binding_loops

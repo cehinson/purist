@@ -19,6 +19,8 @@ before 1.0, a minor version may add rules or change what a rule reports.
 - **SUM005** reports only matches on a union, an enum or `bool`. On a single class, mypy's
   complaint is about a pattern it can't check, such as `__match_args__` from a decorator
   it can't see, not a missing variant.
+- **USE003** no longer reports `for b in it:` nested in `for a in it:`. The inner loop
+  takes the rest of the same iterator on purpose, and the outer loop then ends.
 
 ## 0.6.0
 
