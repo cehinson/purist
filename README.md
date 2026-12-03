@@ -38,8 +38,9 @@ To pin a release, add its tag: `git+https://github.com/cehinson/purist@v0.5.0`.
    uv run purist check
    ```
 
-   It first says what it couldn't check, and ends with a summary by rule and a count. Where a rule's
-   findings sit in one folder, the summary says so: often test data to add to `exclude`.
+   It first says what it couldn't check, and ends with a summary by rule and a count.
+   Where a rule's findings sit in one folder, the summary says so: often test data to add
+   to `exclude`.
 
    ```text
    purist: types for 75% of calls. mypy can't find 3 imported packages: click, jinja2,
