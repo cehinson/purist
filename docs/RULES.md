@@ -361,8 +361,9 @@ Data can't change once it is built.
 **Zones:** core · **Level:** S
 
 Core holds data and decisions, not objects with changing state. Allowed: frozen
-dataclasses, `NamedTuple`, `Enum`, frozen attrs or pydantic models, `Protocol`s and
-exceptions.
+dataclasses, `NamedTuple`, `Enum`, frozen attrs or pydantic models, `Protocol`s, abstract
+classes without state, and exceptions. A parameter typed as such an ABC counts as
+immutable, as a `Protocol` does (IMM005): the classes implementing it are checked.
 
 ```python
 class Cart:                     # ❌ a plain mutable class
@@ -650,7 +651,9 @@ def area(shape: Shape) -> float: ...
 **Zones:** all, not in tests · **Level:** S
 
 Inheriting from a concrete class spreads behavior across files and keeps types open. Only
-`Protocol`, `Exception`, `Enum` and fully abstract classes may be subclassed. Off with
+`Protocol`, `Exception`, `Enum` and abstract classes may be subclassed: an ABC whose
+methods are all abstract, or one with an abstract method and no state of its own, such as
+abstract hooks beside concrete methods built on them. Off with
 `kind = "library"`, since users extend a library by subclassing.
 
 ```python

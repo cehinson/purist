@@ -16,6 +16,8 @@ from purist.syntax.classes import (
     TYPED_DICT_BASES,
     base_name,
     classify,
+    holds_state,
+    is_interface,
     local_exception_names,
     record_decorator,
 )
@@ -58,7 +60,7 @@ IMM001: Final = RuleMeta(
     zones=frozenset({Zone.CORE}),
     level=Level.SYNTAX,
     why="core holds data and decisions, not stateful objects.",
-    fix="make it a frozen dataclass, NamedTuple, Enum, Protocol, or exception.",
+    fix="make it a frozen dataclass, NamedTuple, Enum, Protocol, ABC without state, or exception.",
 )
 IMM002: Final = RuleMeta(
     id="IMM002",
@@ -91,6 +93,8 @@ IMM007: Final = RuleMeta(
 def _check_core_class(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
     if classify(node, ctx, local_exception_names(ctx.tree, ctx)) is not Kind.PLAIN:
         return ()
+    if is_interface(node, ctx) and not holds_state(node):
+        return ()  # an interface without state; the classes implementing it are checked
     if any(base_name(base, ctx) in TYPED_DICT_BASES for base in node.bases):
         what = f"core class `{node.name}` is a `TypedDict`, a plain dict at runtime"
     else:

@@ -51,9 +51,26 @@ class Sum004Test(RuleTestCase):
             class PartlyAbstract(ABC):
                 @abstractmethod
                 def a(self): ...
+                def b(self): return self.a()
+
+            class Concrete(PartlyAbstract):  # an ABC without state is an interface
+                def a(self): ...
+
+            class Stateful(ABC):
+                def __init__(self): self.count = 0
+                @abstractmethod
+                def a(self): ...
+
+            class Counted(Stateful):  # E: SUM004
+                def a(self): ...
+
+            class WithField(ABC):
+                limit = 3
+                @abstractmethod
+                def a(self): ...
                 def b(self): ...
 
-            class Concrete(PartlyAbstract):  # E: SUM004
+            class Limited(WithField):  # E: SUM004
                 def a(self): ...
 
             class AppError(Exception):

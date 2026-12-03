@@ -11,7 +11,7 @@ class Imm001Test(RuleTestCase):
     def test_plain_classes_in_core(self) -> None:
         self.assert_marks(
             """
-            from abc import ABC
+            from abc import ABC, abstractmethod
             from dataclasses import dataclass
             from enum import Enum
             from typing import NamedTuple, Protocol
@@ -21,6 +21,28 @@ class Imm001Test(RuleTestCase):
 
             class Base(ABC):  # E: IMM001
                 pass
+
+            class Store(ABC):
+                @abstractmethod
+                def get(self, key: str) -> str: ...
+
+            class Repo(ABC):
+                @abstractmethod
+                def load(self, key: str) -> str: ...
+                def load_or(self, key: str, default: str) -> str:
+                    return self.load(key) or default
+
+            class Counter(ABC):  # E: IMM001
+                def __init__(self) -> None:
+                    self.count = 0
+                @abstractmethod
+                def step(self) -> None: ...
+
+            class Legacy:  # E: IMM001
+                def __init__(self) -> None:
+                    self.items = []
+                def add(self) -> None:
+                    raise NotImplementedError
 
             @dataclass(frozen=True)
             class Item:

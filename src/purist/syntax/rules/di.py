@@ -43,7 +43,7 @@ DI002: Final = RuleMeta(
     zones=ALL_ZONES,
     level=Level.TYPED,
     why="depending on a concrete class couples the service to one implementation.",
-    fix="type the parameter as a Protocol that the concrete class satisfies.",
+    fix="type the parameter as a Protocol or ABC that the concrete class implements.",
 )
 DI003: Final = RuleMeta(
     id="DI003",
