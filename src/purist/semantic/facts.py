@@ -248,7 +248,18 @@ class ClassFacts:
     has_unknown_base: bool = False
     """A base class could not be resolved (a missing library), so the class is half-known."""
     has_state: bool = True
-    """The class itself defines variables (typed or not), in its body or via `self.x = ...`."""
+    """The class itself defines variables (typed or not), in its body or via `self.x = ...`.
+    A `Final` constant isn't state, nor is a `ClassVar` declared without a value."""
+    abstract_methods: frozenset[str] = frozenset()
+    """Methods and properties marked `@abstractmethod`, its own and inherited, that it
+    doesn't implement. A protocol's methods with empty bodies aren't among them: Python
+    doesn't enforce those."""
+    is_abc: bool = False
+    """Its metaclass is `ABCMeta`, so Python refuses to create it while `abstract_methods`
+    has any."""
+    inherited_methods: tuple[tuple[str, str], ...] = ()
+    """(method, base) for each method a base defines, with the nearest base defining it;
+    `object` is left out."""
     is_stdlib: bool = False
     """Defined in the standard library."""
 

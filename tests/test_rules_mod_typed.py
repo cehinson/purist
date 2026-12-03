@@ -22,9 +22,15 @@ class Mod001TypedTest(RuleTestCase):
                 return {}
 
             class Registry:
-                pass
+                def __init__(self) -> None:
+                    self.names: list[str] = []
+
+            class Stateless:
+                def name(self) -> str:
+                    return "x"
 
             SETTINGS: Final = load()  # E: MOD001
+            STATELESS: Final = Stateless()
             REGISTRY: Final = Registry()  # E: MOD001
             NAMES: Final = ["a"]  # E: MOD001
             CODES: Final = frozenset({1, 2})

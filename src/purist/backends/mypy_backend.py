@@ -28,6 +28,7 @@ from mypy.nodes import (
     ARG_STAR,
     ARG_STAR2,
     FUNC_NO_INFO,
+    IS_ABSTRACT,
     AssignmentStmt,
     Block,
     CallExpr,
@@ -348,6 +349,18 @@ def _defined_as(name: str, files: dict[str, MypyFile]) -> str | None:
     return None
 
 
+def _inherited_methods(info: TypeInfo) -> tuple[tuple[str, str], ...]:
+    """Each method a base defines, with the nearest base that does, leaving out `object`."""
+    found: dict[str, str] = {}
+    for base in info.mro[1:]:
+        if base.fullname == "builtins.object":
+            continue
+        for key, symbol in base.names.items():
+            if isinstance(symbol.node, FuncDef | Decorator | OverloadedFuncDef):
+                found.setdefault(key, base.fullname)
+    return tuple(sorted(found.items()))
+
+
 def _not_implemented_interface(info: TypeInfo) -> bool:
     """A class whose public methods all just `raise NotImplementedError`: an interface."""
     public = tuple(
@@ -628,9 +641,18 @@ class _Lowering:
             attribute_types=tuple(self.type(var_type) for _, _, var_type in variables),
             has_unknown_base=info.fallback_to_any,
             has_state=any(
-                isinstance(symbol.node, Var) and "-" not in key and not _is_dunder(key)
+                isinstance(symbol.node, Var)
+                and "-" not in key
+                and not _is_dunder(key)
+                and not symbol.node.is_final
+                and not (symbol.node.is_classvar and not symbol.node.has_explicit_value)
                 for key, symbol in info.names.items()
             ),
+            abstract_methods=frozenset(
+                name for name, status in info.abstract_attributes if status == IS_ABSTRACT
+            ),
+            is_abc=info.metaclass_type is not None
+            and info.metaclass_type.type.has_base("abc.ABCMeta"),
             is_stdlib=info.module_name.split(".", maxsplit=1)[0] in sys.stdlib_module_names,
             methods=frozenset(
                 key
@@ -638,6 +660,7 @@ class _Lowering:
                 for key, symbol in base.names.items()
                 if isinstance(symbol.node, FuncDef | Decorator | OverloadedFuncDef)
             ),
+            inherited_methods=_inherited_methods(info),
         )
         self._pending.discard(name)
 

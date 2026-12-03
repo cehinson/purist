@@ -23,7 +23,7 @@ from purist.semantic.view import Picker, SemanticView
 from purist.suppress.baseline import Located
 from purist.suppress.comments import apply_suppressions, parse_suppressions
 from purist.syntax.callgraph import function_nodes
-from purist.syntax.classes import class_entries, config_constants
+from purist.syntax.classes import class_entries, config_constants, registered_names
 from purist.syntax.context import FileContext, build_context, with_scopes
 from purist.syntax.engine import SyntaxRule, parse_source, run_syntax_rules, unchecked_rule_ids
 from purist.syntax.index import ProjectIndex, build_index
@@ -138,9 +138,12 @@ def analyze_sources(
     index = build_index(
         (entry for _, ctx in contexts for entry in class_entries(ctx)),
         (constant for _, ctx in contexts for constant in config_constants(ctx)),
+        (name for _, ctx in contexts for name in registered_names(ctx)),
     )
     resolved = None if facts is None else resolve_models(facts, index.frozen_configs)
-    judge = type_judge(sources, config, resolved)
+    judge = dataclasses.replace(
+        type_judge(sources, config, resolved), open_classes=index.registered
+    )
     typed = tuple(
         (source, _typed_context(ctx, index, semantic_view(ctx.module, resolved, judge)))
         for source, ctx in contexts

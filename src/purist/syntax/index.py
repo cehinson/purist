@@ -33,7 +33,21 @@ class ClassEntry:
     qualname: str
     kind: Kind
     is_interface: bool
-    """An ABC whose methods are all abstract."""
+    """An ABC with an abstract method and no state (see `classes.is_interface`)."""
+    bases: tuple[str, ...] = ()
+    """Full names of the direct bases."""
+    abc_marked: bool = False
+    """`ABC`, `ABCMeta` or `Protocol` among its own bases or metaclass."""
+    is_record: bool = False
+    """A dataclass or attrs class: its decorator writes `__init__` from its fields."""
+    init_sets: frozenset[str] = frozenset()
+    """What its own `__init__` sets on `self`, or for a dataclass, its fields."""
+    class_names: frozenset[str] = frozenset()
+    """Names its body assigns: class attributes, which are also each instance's default."""
+    reads: tuple[tuple[str, frozenset[str]], ...] = ()
+    """Each method it defines, with the attributes of `self` the method reads."""
+    logic_methods: frozenset[str] = frozenset()
+    """Methods with logic a subclass could replace (see `classes.logic_methods`)."""
 
     @property
     def subclassable(self) -> bool:
@@ -49,19 +63,29 @@ class ProjectIndex:
     classes: MappingProxyType[str, ClassEntry]
     frozen_configs: MappingProxyType[str, bool] = MappingProxyType({})
     """Module-level pydantic config constants, by full name: whether they set frozen=True."""
+    registered: frozenset[str] = frozenset()
+    """Project classes some code calls `.register(...)` on: ABCs with virtual subclasses,
+    so their subclasses can't all be found."""
 
     def merged(self, entries: Iterable[ClassEntry]) -> ProjectIndex:
         """A new index with `entries` added."""
-        return build_index((*self.classes.values(), *entries), self.frozen_configs.items())
+        return build_index(
+            (*self.classes.values(), *entries), self.frozen_configs.items(), self.registered
+        )
 
 
 def build_index(
-    entries: Iterable[ClassEntry], configs: Iterable[tuple[str, bool]] = ()
+    entries: Iterable[ClassEntry],
+    configs: Iterable[tuple[str, bool]] = (),
+    registered: Iterable[str] = (),
 ) -> ProjectIndex:
-    """An index of the given class entries and pydantic config constants."""
+    """An index of the given class entries, pydantic config constants, and the names
+    `.register` is called on (kept when they are classes of the index)."""
+    classes = MappingProxyType({entry.qualname: entry for entry in entries})
     return ProjectIndex(
-        MappingProxyType({entry.qualname: entry for entry in entries}),
+        classes,
         MappingProxyType(dict(configs)),
+        frozenset(name for name in registered if name in classes),
     )
 
 

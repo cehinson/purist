@@ -138,6 +138,12 @@ class _Lenience:
     """Framework globals, for module-level values in the shell."""
 
 
+STATELESS_BASES: Final = frozenset(
+    {"builtins.object", "abc.ABC", "typing.Generic", "typing_extensions.Generic"}
+)
+"""Bases that add no state to a class."""
+
+
 @final
 @dataclass(frozen=True, slots=True)
 class _Culprit:
@@ -175,6 +181,9 @@ class TypeJudge:
     why (`purity.io_functions`)."""
     service_interfaces: frozenset[str] = frozenset()
     """First-party interfaces that a service implements (`with_service_interfaces`)."""
+    open_classes: frozenset[str] = frozenset()
+    """First-party ABCs given virtual subclasses with `.register`: their subclasses can't
+    all be found, even in an application."""
 
     def with_service_interfaces(self) -> TypeJudge:
         """This judge, knowing which interfaces are service interfaces.
@@ -573,22 +582,52 @@ class TypeJudge:
             return None  # a pydantic config purist could not resolve
         if facts.frozen_record is False:
             return _Culprit(label, "is not frozen", unfrozen=name)
-        if self._is_stateless_interface(facts):
-            return None  # like a first-party protocol: the classes implementing it are checked
+        if self._holds_no_state(facts):
+            return self._implementer_culprit(name, seen | {name}, ok=ok)
         return _Culprit(label, "is not a frozen value class")
 
-    def _is_stateless_interface(self, facts: ClassFacts) -> bool:
-        """A first-party abstract class that, with its first-party bases, defines no
-        variables."""
+    def _holds_no_state(self, facts: ClassFacts) -> bool:
+        """A first-party class that defines no variables, nor do its bases: nothing in it
+        can change. Its bases are the project's, `object`, `ABC` or `Generic`."""
+        bases = facts.ancestors[1:]
         return (
-            facts.is_abstract
-            and self._is_first_party(facts)
-            and not any(
-                f.has_state
-                for a in facts.ancestors
-                if (f := self.classes.get(a)) is not None and self._is_first_party(f)
+            self._is_first_party(facts)
+            and not facts.has_state
+            and not facts.has_unknown_base
+            and all(
+                base in STATELESS_BASES
+                or (
+                    (known := self.classes.get(base)) is not None
+                    and self._is_first_party(known)
+                    and not known.has_state
+                )
+                for base in bases
             )
         )
+
+    def _implementer_culprit(
+        self, name: str, seen: frozenset[str], *, ok: _Lenience
+    ) -> _Culprit | None:
+        """For a class without state: the first project subclass that isn't immutable. A
+        subclass names its base, so an application has all of them; a library's users add
+        more, and `.register` adds ones that don't name it, so there it is judged like a
+        protocol: the classes implementing it are checked."""
+        if not self.closed_world or name in self.open_classes:
+            return None
+        subclasses = sorted(
+            sub
+            for sub, facts in self.classes.items()
+            if name in facts.ancestors[1:] and self._is_first_party(facts)
+        )
+        for sub in subclasses:
+            culprit = self._class_culprit(sub, seen, ok=ok)
+            if culprit is not None:
+                return _Culprit(
+                    f"`{_short(name)}`",
+                    f"has a subclass {culprit.label} that {culprit.why}",
+                    unfrozen=culprit.unfrozen,
+                )
+        return None
 
     def _field_culprit(
         self, facts: ClassFacts, seen: frozenset[str], *, ok: _Lenience
