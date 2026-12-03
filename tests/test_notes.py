@@ -5,7 +5,7 @@ from typing import Final
 
 from purist.catalog import RULES_BY_ID
 from purist.model.diagnostics import Autofix, Diagnostic, Edit, Span
-from purist.output.notes import coverage_note, summary
+from purist.output.notes import Coverage, coverage_note, incomplete_note, summary
 
 FIX: Final = Autofix((Edit(Span("a.py", 1, 0, 1, 0), "x"),), frozenset())
 
@@ -77,12 +77,12 @@ class SummaryTest(unittest.TestCase):
 
 class CoverageNoteTest(unittest.TestCase):
     def test_nothing_worth_saying(self) -> None:
-        self.assertEqual(coverage_note(untyped_share=0.04, missing=(), without_types=()), "")
-        self.assertEqual(coverage_note(untyped_share=None, missing=(), without_types=()), "")
+        self.assertEqual(coverage_note(Coverage(0.04)), "")
+        self.assertEqual(coverage_note(Coverage(None)), "")
 
     def test_share_and_packages(self) -> None:
         names = tuple(f"p{i}" for i in range(10))
-        note = coverage_note(untyped_share=0.25, missing=names, without_types=("lib",))
+        note = coverage_note(Coverage(0.25, names, ("lib",)))
         self.assertEqual(
             note,
             "purist: types for 75% of calls. mypy can't find 10 imported packages: p0, p1, "
@@ -91,11 +91,20 @@ class CoverageNoteTest(unittest.TestCase):
             "purist runs to check the rest.\n",
         )
 
+    def test_incomplete_note_closes_the_run(self) -> None:
+        self.assertEqual(incomplete_note(Coverage(0.01)), "")
+        self.assertEqual(
+            incomplete_note(Coverage(0.18, ("fastapi", "httpx"), ("yaml",))),
+            "Results may be incomplete (types for 82% of calls, mypy can't find 2 "
+            "packages, 1 package without types). Install the project's dependencies where "
+            "purist runs to check everything.\n",
+        )
+
     def test_low_share_still_names_packages(self) -> None:
-        note = coverage_note(untyped_share=0.01, missing=("a",), without_types=())
+        note = coverage_note(Coverage(0.01, ("a",)))
         self.assertNotIn("% of calls", note)
         self.assertIn("mypy can't find 1 imported package: a.", note)
-        stubs = coverage_note(untyped_share=None, missing=(), without_types=("b", "c"))
+        stubs = coverage_note(Coverage(None, (), ("b", "c")))
         self.assertEqual(
             stubs,
             "purist: 2 packages installed without type information: b, c (add their stubs, "

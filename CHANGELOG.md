@@ -106,6 +106,8 @@ Earlier entries use the new name.
 
 ### Output
 
+- When types were incomplete (packages mypy can't find, or few calls with types), the
+  run ends by saying so, since the note at the start has scrolled away by then.
 - mypy's type errors (`MYPY`) are reported only when the project configures mypy, and
   never for imports mypy can't find: the note at the start names those packages once.
   `purist explain MYPY` says how this works. A project's `mypy.ini` or `setup.cfg` is
