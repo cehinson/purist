@@ -5,7 +5,20 @@ from typing import Final
 
 from purist.config.model import NOT_ROOT, PURE_ZONES, ProjectKind, RaisePolicy, Zone
 from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import NamedT, TupleT, TypeRef
+from purist.semantic.facts import (
+    AnyT,
+    CallableT,
+    LiteralT,
+    NamedT,
+    NoneT,
+    TupleT,
+    TypeObjT,
+    TypeRef,
+    TypeVarT,
+    UnionT,
+    UnknownT,
+    as_named,
+)
 from purist.semantic.view import SemanticView
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on, on_typed
@@ -197,7 +210,29 @@ PARSES: Final = frozenset({"builtins.int", "builtins.float"})
 
 
 def _named(t: TypeRef | None) -> str | None:
-    return t.fullname if isinstance(t, NamedT) else None
+    named = as_named(t)
+    return None if named is None else named.fullname
+
+
+def _index_raises(t: TypeRef | None) -> bool:
+    """`.index()` on it raises `ValueError` when the item isn't there."""
+    match t:
+        case TupleT():
+            return True
+        case NamedT(fullname=name):
+            return name in INDEX_RAISES
+        case (
+            UnionT()
+            | LiteralT()
+            | CallableT()
+            | TypeObjT()
+            | NoneT()
+            | TypeVarT()
+            | AnyT()
+            | UnknownT()
+            | None
+        ):
+            return False
 
 
 def _guarded(node: ast.Subscript, ctx: FileContext) -> bool:
@@ -235,8 +270,7 @@ def _check_hidden_raise_call(node: ast.Call, ctx: FileContext, view: SemanticVie
                 shown = name.removeprefix("builtins.")
                 what = f"`{shown}()` of a string raises `ValueError` when it isn't a number"
         case ast.Attribute(value=receiver, attr="index"):
-            receiver_type = view.type_of(receiver)
-            if isinstance(receiver_type, TupleT) or _named(receiver_type) in INDEX_RAISES:
+            if _index_raises(view.type_of(receiver)):
                 what = "`.index()` raises `ValueError` when the item isn't there"
         case _:
             pass

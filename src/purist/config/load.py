@@ -76,37 +76,54 @@ def parse_config(raw: Mapping[str, object]) -> ConfigResult:
     budget = _count(raw, "suppression_budget")
     if isinstance(budget, ConfigError):
         return budget
-    kind = _choice(raw, "kind", ProjectKind, ProjectKind.APPLICATION)
-    if isinstance(kind, ConfigError):
-        return kind
+    match _kind_and_policy(raw):
+        case ConfigError() as error:
+            return error
+        case (kind, policy):
+            return Config(
+                core=lists["core"],
+                kernel=lists["kernel"],
+                composition_root=lists["composition_root"],
+                core_tests=lists["core_tests"],
+                tests=lists["tests"],
+                immutable_types=frozenset(lists["immutable_types"]),
+                pure_functions=lists["pure_functions"],
+                framework_globals=frozenset(lists["framework_globals"]),
+                not_resources=frozenset(lists["not_resources"]),
+                resources=frozenset(lists["resources"]),
+                source_roots=lists["source_roots"],
+                exclude=lists["exclude"],
+                baseline=baseline,
+                suppression_budget=budget,
+                disable=frozenset(lists["disable"]),
+                enable=frozenset(lists["enable"]),
+                kind=kind,
+                raise_policy=policy,
+                io_modules=frozenset(lists["io_modules"]),
+                allowed_raises=frozenset(
+                    name if "." in name else f"builtins.{name}" for name in lists["allowed_raises"]
+                ),
+            )
+
+
+def _kind_and_policy(raw: Mapping[str, object]) -> tuple[ProjectKind, RaisePolicy] | ConfigError:
+    """`kind`, and `raise_policy`, which defaults to what the kind needs."""
+    match _choice(raw, "kind", ProjectKind, ProjectKind.APPLICATION):
+        case ConfigError() as error:
+            return error
+        case ProjectKind() as kind:
+            return _with_policy(raw, kind)
+
+
+def _with_policy(
+    raw: Mapping[str, object], kind: ProjectKind
+) -> tuple[ProjectKind, RaisePolicy] | ConfigError:
     preset = RaisePolicy.PRECONDITIONS if kind is ProjectKind.LIBRARY else RaisePolicy.VALUES
-    policy = _choice(raw, "raise_policy", RaisePolicy, preset)
-    if isinstance(policy, ConfigError):
-        return policy
-    return Config(
-        core=lists["core"],
-        kernel=lists["kernel"],
-        composition_root=lists["composition_root"],
-        core_tests=lists["core_tests"],
-        tests=lists["tests"],
-        immutable_types=frozenset(lists["immutable_types"]),
-        pure_functions=lists["pure_functions"],
-        framework_globals=frozenset(lists["framework_globals"]),
-        not_resources=frozenset(lists["not_resources"]),
-        resources=frozenset(lists["resources"]),
-        source_roots=lists["source_roots"],
-        exclude=lists["exclude"],
-        baseline=baseline,
-        suppression_budget=budget,
-        disable=frozenset(lists["disable"]),
-        enable=frozenset(lists["enable"]),
-        kind=kind,
-        raise_policy=policy,
-        io_modules=frozenset(lists["io_modules"]),
-        allowed_raises=frozenset(
-            name if "." in name else f"builtins.{name}" for name in lists["allowed_raises"]
-        ),
-    )
+    match _choice(raw, "raise_policy", RaisePolicy, preset):
+        case ConfigError() as error:
+            return error
+        case RaisePolicy() as policy:
+            return kind, policy
 
 
 def _choice[E: Enum](

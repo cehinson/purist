@@ -74,13 +74,14 @@ def load_project(start: Path) -> Project | ConfigError:
     pyproject = find_pyproject(start)
     if pyproject is None:
         return Project(start, with_library_defaults(Config()))
-    config = load_config(pyproject)
-    if isinstance(config, ConfigError):
-        return config
-    unknown = unknown_rules(config, KNOWN_IDS | {MYPY_RULE_ID})
-    if unknown is not None:
-        return unknown
-    return Project(pyproject.parent, with_library_defaults(config))
+    match load_config(pyproject):
+        case ConfigError() as error:
+            return error
+        case Config() as config:
+            unknown = unknown_rules(config, KNOWN_IDS | {MYPY_RULE_ID})
+            if unknown is not None:
+                return unknown
+            return Project(pyproject.parent, with_library_defaults(config))
 
 
 def type_facts(files: tuple[Path, ...], project: Project, *, fast: bool) -> Types:

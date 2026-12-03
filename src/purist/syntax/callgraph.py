@@ -28,8 +28,9 @@ from purist.semantic.facts import (
     TypeVarT,
     UnionT,
     UnknownT,
+    as_class_object,
 )
-from purist.semantic.ownership import Owner, Result
+from purist.semantic.ownership import Held, Owner, Parameter, Result, is_call_result
 from purist.semantic.purity import (
     WRAPPER,
     CallSite,
@@ -286,7 +287,7 @@ def _receiver(call: ast.Call, ownership: Ownership, view: SemanticView) -> Owner
     if not isinstance(call.func, ast.Attribute):
         return None
     target = call.func.value
-    if isinstance(view.type_of(target), TypeObjT):
+    if as_class_object(view.type_of(target)) is not None:
         if not call.args:
             return None  # a class or static method: it gets no object to change
         target = call.args[0]
@@ -314,7 +315,7 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
         if changed is not None and whose is Receiver.SHARED:
             what = f"changes `{ast.unparse(changed)}`, which outlives the call"
             effects.append(Effect(what, ctx.span(node), shares=True))
-        if changed is not None and owner is not None and isinstance(owner.base, Result):
+        if changed is not None and is_call_result(owner):
             results.append(ResultChange(owner, f"changes `{ast.unparse(changed)}`", ctx.span(node)))
         # A parameter's changes are `parameter_mutation`'s, below.
         match node:
@@ -370,9 +371,13 @@ def _cleans_up_after_yield(func: Function) -> bool:
 
 
 def _with_receiver(site: CallSite, owner: Owner | None) -> CallSite:
-    if owner is not None and isinstance(owner.base, Result):
-        return dataclasses.replace(site, result_receiver=owner)
-    return dataclasses.replace(site, receiver=None if owner is None else receiver_for(owner))
+    if owner is None:
+        return dataclasses.replace(site, receiver=None)
+    match owner.base:
+        case Result():
+            return dataclasses.replace(site, result_receiver=owner)
+        case Held() | Parameter():
+            return dataclasses.replace(site, receiver=receiver_for(owner))
 
 
 def _changed_object(node: ast.AST, view: SemanticView) -> ast.expr | None:

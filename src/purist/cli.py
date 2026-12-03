@@ -58,7 +58,7 @@ from purist.runner import (
 from purist.semantic.facts import TypeFacts
 from purist.suppress.baseline import entries, update
 from purist.suppress.comments import parse_suppressions
-from purist.suppress.diff import new_suppressions, only_changed
+from purist.suppress.diff import ChangedLines, new_suppressions, only_changed
 
 EXIT_CLEAN: Final = 0
 EXIT_VIOLATIONS: Final = 1
@@ -96,10 +96,16 @@ def _run(args: argparse.Namespace) -> int:
     if args.command == "check" and args.dry_run and not args.fix:
         sys.stderr.write("purist: --dry-run only works with --fix\n")
         return EXIT_ERROR
-    project = load_project(Path.cwd())
-    if isinstance(project, ConfigError):
-        sys.stderr.write(f"purist: {project.message}\n")
-        return EXIT_ERROR
+    match load_project(Path.cwd()):
+        case ConfigError(message=message):
+            sys.stderr.write(f"purist: {message}\n")
+            return EXIT_ERROR
+        case Project() as project:
+            return _run_in(project, args)
+
+
+def _run_in(project: Project, args: argparse.Namespace) -> int:
+    """The commands that read the project's files."""
     root, config = project.root, project.config
     paths = tuple(Path(p) for p in args.paths) or (root,)
     missing = tuple(path for path in paths if not path.exists())
@@ -130,6 +136,21 @@ def _run(args: argparse.Namespace) -> int:
             return _baseline(project, sources, facts, dry_run=args.dry_run, add=args.add)
         case _:
             return _check(project, files, args)
+
+
+def _in_diff(
+    shown: tuple[Diagnostic, ...],
+    sources: tuple[Source, ...],
+    changed: ChangedLines,
+    budget: int,
+) -> tuple[Diagnostic, ...]:
+    """For `--diff`: the problems on changed lines, and the suppressions added past the
+    budget."""
+    suppressions = tuple(
+        s for source in sources for s in parse_suppressions(source.text, source.path).suppressions
+    )
+    added = new_suppressions(suppressions, changed, budget)
+    return tuple(sorted((*only_changed(shown, changed), *added), key=sort_key))
 
 
 def _warn_about_files(
@@ -207,17 +228,12 @@ def _check(
     shown = without_baseline(diagnostics, sources, baseline)
     hidden = len(diagnostics) - len(shown)
     if args.diff is not None:
-        changed = changed_lines(root, args.diff)
-        if isinstance(changed, GitError):
-            sys.stderr.write(f"purist: --diff {args.diff}: {changed.message}\n")
-            return EXIT_ERROR
-        suppressions = tuple(
-            s
-            for source in sources
-            for s in parse_suppressions(source.text, source.path).suppressions
-        )
-        added = new_suppressions(suppressions, changed, config.suppression_budget)
-        shown = tuple(sorted((*only_changed(shown, changed), *added), key=sort_key))
+        match changed_lines(root, args.diff):
+            case GitError(message=message):
+                sys.stderr.write(f"purist: --diff {args.diff}: {message}\n")
+                return EXIT_ERROR
+            case ChangedLines() as changed:
+                shown = _in_diff(shown, sources, changed, config.suppression_budget)
     shown = tuple(d for d in shown if is_selected(d.rule_id, args.select, args.ignore))
     if args.fix and first:
         fixes = _fixes(sources, shown)

@@ -8,7 +8,7 @@ from typing import Final
 from purist.config.model import ALL_ZONES, Zone
 from purist.model.diagnostics import Autofix, Diagnostic
 from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import CallableT, ClassFacts, NamedT, TypeRef
+from purist.semantic.facts import ClassFacts, TypeRef, as_named, is_callable
 from purist.semantic.properties import with_reason
 from purist.semantic.view import SemanticView
 from purist.syntax.autofixes import add_final, bound_by, scope_nodes
@@ -228,10 +228,11 @@ def _check_returns(node: Function, ctx: FileContext, view: SemanticView) -> Diag
     if signature is None or _is_dunder(node.name):
         return ()
     returns = signature.returns
-    if isinstance(returns, NamedT) and returns.fullname in LAZY_SEQUENCES:
+    lazy = as_named(returns)
+    if lazy is not None and lazy.fullname in LAZY_SEQUENCES:
         # A fresh lazy sequence per call, owned by the caller: what it yields must be
         # immutable (and, for a generator, what it returns), not the iterator itself.
-        args = returns.args
+        args = lazy.args
         produced = (args[0], *args[2:3]) if args else ()
         culprit = next((t for t in produced if judge.mutable_reason(t) is not None), None)
     else:
@@ -283,7 +284,7 @@ def _check_typed_class_attributes(
                 or _declares_field(value, ctx)
                 or judge.is_descriptor(attribute.type)
                 # `visit_Neg = _make_unop("-")` or `__radd__ = __add__`: a method, not a value
-                or isinstance(attribute.type, CallableT)
+                or is_callable(attribute.type)
             ):
                 continue
             reason = judge.mutable_reason(attribute.type)
@@ -327,10 +328,11 @@ def _set_on_instances(fullname: str, ctx: FileContext, view: SemanticView) -> fr
 
 
 def _is_instance(t: TypeRef | None, fullname: str, view: SemanticView) -> bool:
-    if not isinstance(t, NamedT):
+    named = as_named(t)
+    if named is None:
         return False
-    facts = view.class_facts(t.fullname)
-    return t.fullname == fullname or (facts is not None and fullname in facts.ancestors)
+    facts = view.class_facts(named.fullname)
+    return named.fullname == fullname or (facts is not None and fullname in facts.ancestors)
 
 
 def _final_fix(stmt: ast.stmt, name: str, node: ast.ClassDef, ctx: FileContext) -> Autofix | None:

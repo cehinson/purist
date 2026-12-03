@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final, final
 
-from purist.semantic.facts import NamedT, TypeObjT
+from purist.semantic.facts import TypeObjT, as_named
 from purist.semantic.ownership import (
     IMMUTABLE,
     OWN,
@@ -145,8 +145,8 @@ class Owners:
         class rather than a stored attribute. What it returns is that method's to say: for
         a project class, its code; otherwise it counts as new."""
         view = self.view
-        t = None if view is None else view.type_of(value)
-        if view is None or not isinstance(t, NamedT):
+        t = None if view is None else as_named(view.type_of(value))
+        if view is None or t is None:
             return None
         facts = view.class_facts(t.fullname)
         return f"{t.fullname}.{attr}" if facts is not None and attr in facts.methods else None

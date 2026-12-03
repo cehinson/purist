@@ -279,6 +279,24 @@ type Verdict = Pure | Impure | Unknown
 PURE: Final = Pure()
 
 
+def is_impure(verdict: Verdict | None) -> bool:
+    """Whether `verdict` says impure."""
+    match verdict:
+        case Impure():
+            return True
+        case Pure() | Unknown() | None:
+            return False
+
+
+def is_pure(verdict: Verdict | None) -> bool:
+    """Whether `verdict` says pure: not impure, and not unknown."""
+    match verdict:
+        case Pure():
+            return True
+        case Impure() | Unknown() | None:
+            return False
+
+
 def infer_purity(
     functions: Iterable[FunctionNode], allowlist: Allowlist, first_party: frozenset[str]
 ) -> MappingProxyType[str, Verdict]:

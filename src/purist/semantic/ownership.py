@@ -26,7 +26,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from enum import Enum
 from types import MappingProxyType
-from typing import Final, final
+from typing import Final, TypeGuard, final
 
 LIMIT: Final = 8
 """Beyond this many new layers a value counts as the function's own (it bounds loops like
@@ -163,6 +163,17 @@ class Owner:
                 return self.base
             case Held.OWN | Held.IMMUTABLE | Result():
                 return None
+
+
+def is_call_result(owner: Owner | None) -> TypeGuard[Owner]:
+    """Whether `owner` is what a call to a project function returned."""
+    if owner is None:
+        return False
+    match owner.base:
+        case Result():
+            return True
+        case Held() | Parameter():
+            return False
 
 
 OWN: Final = Owner(Held.OWN)

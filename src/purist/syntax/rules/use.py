@@ -21,9 +21,13 @@ from purist.semantic.facts import (
     TypeVarT,
     UnionT,
     UnknownT,
+    as_class_object,
+    as_named,
+    as_union,
+    is_callable,
 )
 from purist.semantic.properties import TypeJudge
-from purist.semantic.purity import CallSite, Pure, PurityTable
+from purist.semantic.purity import CallSite, PurityTable, is_pure
 from purist.semantic.view import SemanticView
 from purist.syntax.callgraph import call_site
 from purist.syntax.context import FileContext
@@ -89,11 +93,11 @@ def _passes_function(
     for argument in (*call.args, *(k.value for k in call.keywords)):
         if isinstance(argument, ast.Lambda):
             return True
-        if not isinstance(view.type_of(argument), CallableT):
+        if not is_callable(view.type_of(argument)):
             continue
         definition = view.definition_of(argument)
         site = CallSite(definition, ast.unparse(argument), ctx.span(argument))
-        if not isinstance(purity.of_call(site), Pure):
+        if not is_pure(purity.of_call(site)):
             return True
     return False
 
@@ -158,8 +162,8 @@ def _check_dropped_pure(
     returns = view.type_of(call)
     if not _returns_something(returns) or _outcomes(returns, view.judge):
         return ()  # an outcome union is USE002's
-    built = view.type_of(call.func)
-    if isinstance(built, TypeObjT) and built.fullname.split(".")[0] in purity.first_party:
+    built = as_class_object(view.type_of(call.func))
+    if built is not None and built.fullname.split(".")[0] in purity.first_party:
         return ()  # building the project's object may register it, or check its arguments
     if _may_have_effects(call) or _inputs_may_change(call, view):
         return ()
@@ -172,16 +176,17 @@ def _check_dropped_pure(
         return ()
     if _aliased_method_of_mutable(call, site.callee, view):
         return ()
-    if not isinstance(purity.of_call(site), Pure):
+    if not is_pure(purity.of_call(site)):
         return ()
     return (ctx.diagnostic(USE001, call, f"the result of pure `{site.shown}(...)` is dropped"),)
 
 
 def _outcomes(t: TypeRef | None, judge: TypeJudge) -> tuple[str, ...]:
     """The first-party classes of a union of outcomes: two or more besides `None`."""
-    if not isinstance(t, UnionT):
+    union = as_union(t)
+    if union is None:
         return ()
-    members = tuple(m for m in t.members if not isinstance(m, NoneT))
+    members = tuple(m for m in union.members if m != NoneT())
     names = tuple(_first_party_class(m, judge) for m in members)
     if len(members) < 2 or None in names:
         return ()
@@ -304,10 +309,11 @@ def _is_cursor(value: ast.expr, ctx: FileContext) -> bool:
 
 
 def _is_iterator(t: TypeRef | None, view: SemanticView) -> bool:
-    if not isinstance(t, NamedT):
+    named = as_named(t)
+    if named is None:
         return False
-    facts = view.class_facts(t.fullname)
-    names = (t.fullname,) if facts is None else facts.ancestors
+    facts = view.class_facts(named.fullname)
+    names = (named.fullname,) if facts is None else facts.ancestors
     if any(name in REWINDABLE for name in names):
         return False
     return any(name in ITERATORS or name == "typing.Generator" for name in names)
