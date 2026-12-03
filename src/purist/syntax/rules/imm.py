@@ -13,8 +13,6 @@ from purist.semantic.properties import with_reason
 from purist.semantic.view import SemanticView
 from purist.syntax.autofixes import add_final, bound_by, scope_nodes
 from purist.syntax.classes import (
-    TYPED_DICT_BASES,
-    base_name,
     classify,
     declared_fields,
     holds_state,
@@ -93,15 +91,31 @@ IMM007: Final = RuleMeta(
 
 
 def _check_core_class(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
-    if classify(node, ctx, local_exception_names(ctx.tree, ctx)) is not Kind.PLAIN:
+    what = _mutable_class(node, classify(node, ctx, local_exception_names(ctx.tree, ctx)))
+    if what is None:
         return ()
     if is_interface(node, ctx) and not holds_state(node, ctx):
         return ()  # an interface without state; the classes implementing it are checked
-    if any(base_name(base, ctx) in TYPED_DICT_BASES for base in node.bases):
-        what = f"core class `{node.name}` is a `TypedDict`, a plain dict at runtime"
-    else:
-        what = f"core class `{node.name}` is a plain class"
     return (ctx.diagnostic(IMM001, node, what),)
+
+
+def _mutable_class(node: ast.ClassDef, kind: Kind) -> str | None:
+    """What makes a core class of this kind mutable, if it is."""
+    match kind:
+        case Kind.PLAIN:
+            return f"core class `{node.name}` is a plain class"
+        case Kind.TYPED_DICT:
+            return f"core class `{node.name}` is a `TypedDict`, a plain dict at runtime"
+        case (
+            Kind.FROZEN_VALUE
+            | Kind.MUTABLE_RECORD
+            | Kind.ENUM
+            | Kind.NAMED_TUPLE
+            | Kind.PROTOCOL
+            | Kind.EXCEPTION
+            | Kind.UNKNOWN
+        ):
+            return None
 
 
 def _check_frozen(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:

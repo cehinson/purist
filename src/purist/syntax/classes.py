@@ -146,6 +146,8 @@ def classify(cls: ast.ClassDef, ctx: FileContext, local_exceptions: frozenset[st
         return Kind.NAMED_TUPLE
     if any(name in PROTOCOL_BASES for name in bases):
         return Kind.PROTOCOL
+    if any(name in TYPED_DICT_BASES for name in bases):
+        return Kind.TYPED_DICT
     if any(
         _is_exception_base(base, name, local_exceptions)
         for base, name in zip(cls.bases, bases, strict=True)

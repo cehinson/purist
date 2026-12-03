@@ -62,6 +62,29 @@ class Sum004Test(RuleTestCase):
             """,
         )
 
+    def test_typed_dict_subclasses_only_add_keys(self) -> None:
+        self.assert_marks(
+            """
+            from typing import TypedDict
+
+            class Terms(TypedDict):
+                price: int
+
+            class Contract(Terms):
+                title: str
+
+            class Offer(Contract, total=False):
+                note: str
+
+            class Counter:
+                def __init__(self) -> None:
+                    self.count = 0
+
+            class Fast(Counter):  # E: SUM004
+                pass
+            """,
+        )
+
     def test_same_file_hierarchies(self) -> None:
         self.assert_marks(
             """

@@ -13,6 +13,7 @@ before 1.0, a minor version may add rules or change what a rule reports.
 - **INH001** no longer reports an attribute the subclass defines itself, as a property,
   method or class attribute, or one read only by base methods that can't run on the
   subclass, because it overrides every method that calls them.
+- **SUM004** no longer reports a TypedDict's subclass: it only adds keys.
 
 ## 0.6.0
 
