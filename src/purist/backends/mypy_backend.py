@@ -53,6 +53,7 @@ from mypy.nodes import (
     WhileStmt,
     WithStmt,
 )
+from mypy.options import Options
 from mypy.server.subexpr import get_subexpressions
 from mypy.typeops import get_all_type_vars
 from mypy.types import (
@@ -79,6 +80,7 @@ from purist.backends.columns import mypy_spans, source_lines
 from purist.io.files import relative_display
 from purist.model.diagnostics import Diagnostic, Span
 from purist.model.rules import MYPY_RULE_ID
+from purist.semantic.backend import TypesStopped
 from purist.semantic.facts import (
     AnyT,
     CallableT,
@@ -105,6 +107,10 @@ EXHAUSTIVE: Final = "exhaustive-match"
 MISSING_IMPORTS: Final = frozenset({"import", "import-not-found", "import-untyped"})
 """mypy's errors for packages it can't find or that have no types. The coverage note names
 those packages once, instead of one finding per import."""
+MAX_BLOCKED: Final = 20
+"""Files the type tier leaves out before it gives up: past this, the project's setup is
+wrong (its source roots, say), not a few files."""
+BLOCKING_LINE: Final = re.compile(r"^(?P<path>.+?\.pyi?)(?::\d+){0,2}: error: (?P<message>.*)$")
 ERROR_LINE: Final = re.compile(
     r"^(?P<path>.+?):(?P<line>\d+):(?P<col>\d+): error: "
     r"(?P<message>.*?)(?:  \[(?P<code>[\w-]+)\])?$"
@@ -128,7 +134,9 @@ class MypyBackend:
         gets its types, and the project may check types some other way, or not at all."""
         config = _config_file(root)
         args = ["--show-column-numbers", "--no-error-summary", *_config_args(root, config)]
-        sources, options = process_options([*args, *(str(f) for f in files)])
+        found, options = process_options([*args, *(str(f) for f in files)])
+        named = [_named_from_roots(source, search_paths) for source in found]
+        sources, shadowed = _unique_modules(named, root)
         # SUM005 needs mypy's exhaustiveness check. Unless the project turned it on itself,
         # its errors are purist's to report, not the project's type errors.
         # The config's codes are still names here; mypy resolves them when the build starts.
@@ -144,12 +152,7 @@ class MypyBackend:
         # installed in site-packages (an editable install) and skips them as untyped.
         options.mypy_path = [*options.mypy_path, *(str(p) for p in search_paths)]
         checked = frozenset(relative_display(f.resolve(), root) for f in files)
-        try:
-            result = build.build(sources, options)
-        except CompileError as error:
-            return TypeFacts(
-                MappingProxyType({}), MappingProxyType({}), _errors(error.messages, root)
-            )
+        result, sources, blocked = _build(sources, options, root)
         texts = {source.module: source.text or "" for source in sources}
         lowering = _Lowering(frozenset(texts))
         errors = _errors(result.errors, root)
@@ -176,7 +179,109 @@ class MypyBackend:
             canonical_names=MappingProxyType(_canonical_names(names, result.files)),
             unresolved=_unresolved(result, frozenset(texts)),
             returns=MappingProxyType(dict(lowering.returns)),
+            notes=(*_shadowed_note(shadowed), *_blocked_note(blocked)),
         )
+
+
+def _named_from_roots(source: BuildSource, roots: tuple[Path, ...]) -> BuildSource:
+    """The file named the way purist names it (`module_name`): from the deepest source root
+    that holds it. mypy's own way climbs through `__init__.py` files, which in a
+    namespace package (`src/poetry/core/...` without `src/poetry/__init__.py`) gives
+    `core...` for a file the project imports as `poetry.core...`: mypy then stops, as it
+    finds one file under two names, and the types it has are under names purist doesn't
+    look up."""
+    path = None if source.path is None else Path(source.path).resolve()
+    containing = tuple(r for r in roots if path is not None and path.is_relative_to(r))
+    if path is None or not containing:
+        return source
+    base = max(containing, key=lambda r: len(r.parts))
+    parts = path.relative_to(base).with_suffix("").parts
+    module = ".".join(parts[:-1] if parts[-1:] == ("__init__",) else parts)
+    return BuildSource(source.path, module or source.module, source.text, str(base))
+
+
+def _unique_modules(
+    sources: list[BuildSource], root: Path
+) -> tuple[list[BuildSource], tuple[tuple[str, str, str], ...]]:
+    """One file per module name, and (module, left out, kept) for the rest. mypy stops at
+    the first two files with one name (`examples/a/handlers.py` and `examples/b/handlers.py`,
+    each run as a script), so the whole project would go without types. The shallowest
+    file keeps the name."""
+    by_module: dict[str, list[BuildSource]] = {}
+    for source in sources:
+        by_module.setdefault(source.module, []).append(source)
+    kept: list[BuildSource] = []
+    shadowed: list[tuple[str, str, str]] = []
+    for module, group in by_module.items():
+        ordered = sorted(group, key=lambda s: (len(Path(s.path or "").parts), s.path or ""))
+        kept.append(ordered[0])
+        shown = relative_display(Path(ordered[0].path or "").resolve(), root)
+        shadowed.extend(
+            (module, relative_display(Path(s.path or "").resolve(), root), shown)
+            for s in ordered[1:]
+        )
+    return kept, tuple(shadowed)
+
+
+def _shadowed_note(shadowed: tuple[tuple[str, str, str], ...]) -> tuple[str, ...]:
+    if not shadowed:
+        return ()
+    module, left_out, kept = shadowed[0]
+    more = f" and {len(shadowed) - 1} more" if len(shadowed) > 1 else ""
+    return (
+        f"{len(shadowed)} file(s) have a module name another file has, so the rules that "
+        f"need types skip them: {left_out} is `{module}`, like {kept}{more}. Set "
+        "`exclude` for scripts and examples, or add `__init__.py` files.",
+    )
+
+
+def _build(
+    sources: list[BuildSource], options: Options, root: Path
+) -> tuple[build.BuildResult, list[BuildSource], tuple[tuple[str, str], ...]]:
+    """mypy's build, leaving out each file it stops on, with (file, why) for each. One
+    file mypy can't take (found under two module names, a syntax error it can't skip)
+    stops the whole build: without it, the rest of the project still gets types. The
+    blocking error is the last one mypy reports. Raises `TypesStopped` when the error
+    names no file being checked, or too many files block."""
+    blocked: list[tuple[str, str]] = []
+    for _ in range(MAX_BLOCKED + 1):
+        try:
+            return build.build(sources, options), sources, tuple(blocked)
+        except CompileError as error:
+            path, reason = _blocking_error(error.messages)
+            left = [s for s in sources if s.path is None or Path(s.path).resolve() != path]
+            if path is None or len(left) == len(sources) or len(blocked) == MAX_BLOCKED:
+                raise TypesStopped(_stop_reason(error.messages, root)) from error
+            blocked.append((relative_display(path, root), reason))
+            sources = left
+    raise AssertionError("unreachable: the loop returns or raises")
+
+
+def _blocking_error(messages: Sequence[str]) -> tuple[Path | None, str]:
+    for message in reversed(messages):
+        match = BLOCKING_LINE.match(message)
+        if match is not None:
+            return Path(match.group("path")).resolve(), match.group("message")
+    return None, ""
+
+
+def _blocked_note(blocked: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
+    if not blocked:
+        return ()
+    path, reason = blocked[0]
+    more = f" and {len(blocked) - 1} more" if len(blocked) > 1 else ""
+    return (
+        f"mypy can't check {len(blocked)} file(s), so the rules that need types skip "
+        f"them: {path} ({reason}){more}.",
+    )
+
+
+def _stop_reason(messages: Sequence[str], root: Path) -> str:
+    """mypy's blocking error, with the project's paths made relative."""
+    path, reason = _blocking_error(messages)
+    if path is None:
+        return messages[-1] if messages else "mypy reported a blocking error"
+    return f"{relative_display(path, root)}: {reason}"
 
 
 def _is_inexhaustive(error: Diagnostic) -> bool:

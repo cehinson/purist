@@ -6,6 +6,11 @@ from typing import Protocol
 from purist.semantic.facts import TypeFacts
 
 
+class TypesStopped(Exception):  # noqa: N818 (a stop, not a bug)
+    """The type checker stopped before it had types for any file: a blocking error, such
+    as a syntax error mypy can't skip. The message says why, for the user."""
+
+
 class TypeBackend(Protocol):
     """Type-checks a project and lowers the results into `TypeFacts`."""
 
@@ -22,6 +27,7 @@ class TypeBackend(Protocol):
         `search_paths` are the project's source roots: imports of its own modules resolve
         there, as source, even when only some files are checked. Type errors are reported
         for `files` only. `names` are full names (`socket.htons`, `vendor.*`) to resolve to
-        where they are defined (`TypeFacts.canonical_names`).
+        where they are defined (`TypeFacts.canonical_names`). Raises `TypesStopped`
+        when the checker stops before it has types.
         """
         ...

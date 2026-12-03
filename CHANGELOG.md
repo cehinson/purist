@@ -26,6 +26,13 @@ Earlier entries use the new name.
 
 ### Better checks
 
+- **The type tier no longer stops silently.** mypy stops for the whole project at one file
+  it can't take, such as two scripts with one module name (`examples/a/handlers.py` and
+  `examples/b/handlers.py`), a file it finds under two names, or a syntax error it can't
+  skip. purist then had no types, and the rules that need them didn't run, without a
+  word. Now modules are named from the source roots, as purist names them (which also
+  gives types to namespace-package layouts such as `src/poetry/core/...`), and a file
+  mypy stops on is left out with a note saying which.
 - **SUM002** also reports a single `isinstance` on a closed type that decides an `if`,
   `while` or conditional expression, naming the variants that fall through. When the check
   picks one variant and gives the rest a default, it suggests a helper function written as

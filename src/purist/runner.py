@@ -33,7 +33,7 @@ from purist.io.packages import read_library_imports
 from purist.model.diagnostics import Diagnostic
 from purist.model.rules import MYPY_RULE_ID
 from purist.semantic.allowlist import Allowlist
-from purist.semantic.backend import TypeBackend
+from purist.semantic.backend import TypeBackend, TypesStopped
 from purist.semantic.facts import TypeFacts
 from purist.semantic.io_inference import infer_io_modules
 from purist.suppress.baseline import new_violations
@@ -92,12 +92,13 @@ def type_facts(files: tuple[Path, ...], project: Project, *, fast: bool) -> Type
         return Types(None, ("mypy is not installed; running syntax rules only",))
     version = importlib.metadata.version("mypy")
     if is_supported(version):
-        return Types(_analyze(files, project))
+        return _checked(files, project)
     untested = (
         f"mypy {version} is untested; purist supports mypy{mypy_requirement()}. Trying it anyway."
     )
     try:
-        return Types(_analyze(files, project), (untested,))
+        checked = _checked(files, project)
+        return Types(checked.facts, (untested, *checked.notes))
     # A crash handler for the callers' entry points: a mypy whose internals changed must
     # not stop the syntax tier.
     except Exception as error:  # noqa: BLE001
@@ -162,6 +163,16 @@ def version() -> str:
         return importlib.metadata.version("purist")
     except importlib.metadata.PackageNotFoundError:
         return "unknown"
+
+
+def _checked(files: tuple[Path, ...], project: Project) -> Types:
+    """The type tier's facts, or why it stopped. A stop is the project's to fix (two files
+    with one module name, a syntax error), so it is said, not hidden."""
+    try:
+        facts = _analyze(files, project)
+    except TypesStopped as stopped:
+        return Types(None, (f"the type tier stopped: {stopped}; running syntax rules only",))
+    return Types(facts, facts.notes)
 
 
 def _analyze(files: tuple[Path, ...], project: Project) -> TypeFacts:
