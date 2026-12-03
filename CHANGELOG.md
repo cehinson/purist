@@ -94,7 +94,8 @@ Earlier entries use the new name.
 - New setting `enable` for rules that are off by default.
 - `purist server`, a language server (install `purist[lsp]`). Editors show findings as
   you work and offer the fixes as quick fixes. The rules that need types run on save; the
-  others as you type. The README shows the setup for VS Code, PyCharm and Neovim.
+  others as you type. The README shows the setup for VS Code, IntelliJ IDEA and
+  PyCharm, and Neovim.
 - Rule titles (`purist rules`, `purist explain`) now use the same words as the
   headings in `docs/RULES.md`.
 - `--fix` does more, still only where the result is certain to mean the same: it adds

@@ -205,14 +205,17 @@ extension and set, in `.vscode/settings.json`:
 
 That extension runs one server at a time.
 
-### PyCharm
+### IntelliJ IDEA and PyCharm
 
-Install the [LSP4IJ](https://plugins.jetbrains.com/plugin/23257-lsp4ij) plugin. In the
-language server settings (Languages & Frameworks → Language Servers), add a server with
-`+`:
+JetBrains IDEs have a built-in language server client. In Settings → Languages &
+Frameworks → Language Servers, click **Add LSP Server** and set:
 
-- **Server** tab: name `purist`, command `$PROJECT_DIR$/.venv/bin/purist server`.
-- **Mappings** tab: the Python language, or the file name pattern `*.py`.
+- **Executable**: the path to `purist` only, such as `$PROJECT_DIR$/.venv/bin/purist`.
+- **Arguments**: `server`.
+- **File name patterns**: `*.py`.
+
+Keep the default stdio connection. On older IDEs without the built-in client, the
+[LSP4IJ](https://plugins.jetbrains.com/plugin/23257-lsp4ij) plugin works the same way.
 
 ### Neovim
 
