@@ -85,9 +85,23 @@ def source_root_dirs(root: Path, config: Config) -> tuple[Path, ...]:
 
 def module_name(file: Path, root: Path, config: Config) -> tuple[str, bool]:
     """Dotted module name for a file, from the most specific source root that contains it."""
-    roots = sorted(source_root_dirs(root, config))
+    named = named_from_roots(file, source_root_dirs(root, config))
+    return named[1:] if named is not None else named_from_base(file, file.parent)
+
+
+def named_from_roots(file: Path, roots: tuple[Path, ...]) -> tuple[Path, str, bool] | None:
+    """The deepest of `roots` that holds `file`, with the module name and whether it is a
+    package, from there; None when no root holds it. The one way purist names modules:
+    mypy is given the same names."""
     containing = tuple(r for r in roots if file.is_relative_to(r))
-    base = max(containing, key=lambda r: len(r.parts)) if containing else file.parent
+    if not containing:
+        return None
+    base = max(containing, key=lambda r: len(r.parts))
+    return (base, *named_from_base(file, base))
+
+
+def named_from_base(file: Path, base: Path) -> tuple[str, bool]:
+    """`app.store` for `base/app/store.py`, and `app` (a package) for `base/app/__init__.py`."""
     parts = file.relative_to(base).with_suffix("").parts
     is_package = parts[-1:] == ("__init__",)
     return ".".join(parts[:-1] if is_package else parts), is_package

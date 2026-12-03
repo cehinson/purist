@@ -4,7 +4,8 @@ import ast
 import unittest
 from typing import Final
 
-from purist.backends.columns import mypy_spans, source_lines
+from purist.backends.columns import mypy_spans
+from purist.model.lines import source_lines
 from purist.semantic.facts import SpanKey
 
 

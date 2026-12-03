@@ -7,6 +7,7 @@ from typing import Final, final
 
 from purist.config.model import ALL_ZONES
 from purist.model.diagnostics import Autofix, Diagnostic, Edit, Span, sort_key
+from purist.model.lines import split_lines
 from purist.model.rules import Level, RuleMeta
 
 MARKER: Final = re.compile(r"purist\s*:")
@@ -75,7 +76,7 @@ class ParsedComments:
 
 def parse_suppressions(source: str, path: str) -> ParsedComments:
     """Find all `purist:` comments in a file."""
-    lines = iter(source.splitlines(keepends=True))
+    lines = iter(split_lines(source))
     try:
         comments = tuple(
             token

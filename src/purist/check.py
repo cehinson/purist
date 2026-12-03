@@ -12,6 +12,7 @@ from typing import final
 from purist.catalog import KNOWN_IDS
 from purist.config.model import PURE_ZONES, Config, ProjectKind, Zone, zone_of
 from purist.model.diagnostics import Diagnostic, root_causes, sort_key
+from purist.model.lines import source_lines
 from purist.model.rules import MYPY_RULE_ID
 from purist.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
 from purist.semantic.facts import ClassFacts, NoneT, Param, Signature, TypeFacts, UnionT
@@ -197,7 +198,7 @@ def with_line_text(
     diagnostics: tuple[Diagnostic, ...], sources: tuple[Source, ...]
 ) -> tuple[Located, ...]:
     """Pair each diagnostic with its source line, for baseline fingerprints."""
-    lines = {source.path: source.text.splitlines() for source in sources}
+    lines = {source.path: source_lines(source.text) for source in sources}
     return tuple(
         (diagnostic, _line(lines.get(diagnostic.span.path, ()), diagnostic.span.line))
         for diagnostic in diagnostics
