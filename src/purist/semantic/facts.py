@@ -309,6 +309,8 @@ class TypeFacts:
     unresolved: frozenset[str] = frozenset()
     """Top-level packages the checked files import that the backend could not find. Their
     classes and functions have no types, so rules that need types say nothing about them."""
+    notes: tuple[str, ...] = ()
+    """What the user should know about files the backend left out, and why."""
     returns: MappingProxyType[str, tuple[Returns, ...]] = MappingProxyType({})
     """Library functions the checked files call whose result may point into an argument,
     by their declared signatures, one per overload: `heapq.heappop` returns an item of its
