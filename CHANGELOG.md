@@ -3,6 +3,14 @@
 All notable changes to purist. Versions follow [semantic versioning](https://semver.org/);
 before 1.0, a minor version may add rules or change what a rule reports.
 
+## Unreleased
+
+### Fixes
+
+- **MYPY reports only the files the project's mypy checks**: those in mypy's `files`
+  setting, when set, and not matching its `exclude`. mypy still sees every file, so the
+  other rules keep their types. On click, this removed 1,536 errors from outside `src`.
+
 ## 0.6.0
 
 ### New rules

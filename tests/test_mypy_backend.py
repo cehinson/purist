@@ -161,6 +161,24 @@ class MypyBackendTest(unittest.TestCase):
                 (error,) = MypyBackend().analyze((root / "m.py",), root).type_errors
                 self.assertIn("[assignment]", error.what)
 
+    def test_analyze_reports_type_errors_only_in_mypys_files_and_not_excluded(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for folder in ("app", "app/generated", "other", "typing_tests"):
+                (root / folder).mkdir(parents=True)
+            for path in ("app/m.py", "app/generated/g.py", "other/m.py", "typing_tests/t.py"):
+                (root / path).write_text('X: int = "a"\n', encoding="utf-8")
+            (root / "pyproject.toml").write_text(
+                '[tool.mypy]\nfiles = ["app", "typing_*"]\nexclude = ["generated/"]\n',
+                encoding="utf-8",
+            )
+            files = tuple(sorted(root.rglob("*.py")))
+            facts = MypyBackend().analyze(files, root)
+        self.assertEqual(
+            sorted(e.span.path for e in facts.type_errors), ["app/m.py", "typing_tests/t.py"]
+        )
+        self.assertIn("m", facts.modules)  # mypy still gives types for the rest
+
     def test_analyze_two_files_with_one_module_name_keeps_types_for_the_rest(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

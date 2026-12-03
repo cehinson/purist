@@ -13,6 +13,7 @@ import re
 import sys
 import tomllib
 from collections.abc import Mapping, Sequence
+from fnmatch import fnmatch
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, final
@@ -78,7 +79,7 @@ from mypy.types import (
 )
 
 from purist.backends.columns import mypy_spans
-from purist.io.files import named_from_roots, relative_display
+from purist.io.files import is_under, named_from_roots, relative_display
 from purist.model.diagnostics import Diagnostic, Span
 from purist.model.lines import source_lines
 from purist.model.rules import MYPY_RULE_ID
@@ -153,7 +154,11 @@ class MypyBackend:
         # Without the source roots, checking one file finds the project's own packages
         # installed in site-packages (an editable install) and skips them as untyped.
         options.mypy_path = [*options.mypy_path, *(str(p) for p in search_paths)]
-        checked = frozenset(relative_display(f.resolve(), root) for f in files)
+        checked = frozenset(
+            path
+            for f in files
+            if _in_mypy_scope(path := relative_display(f.resolve(), root), options, root)
+        )
         result, sources, blocked = _build(sources, options, root)
         texts = {source.module: source.text or "" for source in sources}
         lowering = _Lowering(frozenset(texts))
@@ -403,6 +408,15 @@ def _config_file(root: Path) -> Path | None:
         if parser.has_section("mypy"):
             return setup
     return None
+
+
+def _in_mypy_scope(path: str, options: Options, root: Path) -> bool:
+    """Whether the project's own mypy run checks `path`: it is inside the config's `files`,
+    when set, and matches none of its `exclude` patterns. purist gives mypy every file, for
+    types, but only the errors in these are the project's."""
+    files = tuple(relative_display((root / f).resolve(), root) for f in options.files or ())
+    inside = not files or is_under(path, files) or any(fnmatch(path, f) for f in files)
+    return inside and not any(re.search(pattern, path) for pattern in options.exclude)
 
 
 def _config_args(root: Path, config: Path | None) -> tuple[str, ...]:
