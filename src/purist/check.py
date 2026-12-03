@@ -5,7 +5,7 @@ import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final, final
+from typing import final
 
 from purist.catalog import KNOWN_IDS
 from purist.config.model import PURE_ZONES, Config, ProjectKind, Zone, zone_of
@@ -26,8 +26,6 @@ from purist.syntax.engine import SyntaxRule, parse_source, run_syntax_rules, unc
 from purist.syntax.index import ProjectIndex, build_index
 from purist.syntax.rules import ALL_RULES
 from purist.syntax.rules.variants import string_tests
-
-IGNORED_AS_CORE: Final = frozenset({"LAY001"})
 
 
 @final
@@ -79,34 +77,6 @@ def check_analysis(
     )
     type_errors = () if facts is None or MYPY_RULE_ID in config.disable else facts.type_errors
     return tuple(sorted(root_causes((*analysis.failures, *type_errors, *found)), key=sort_key))
-
-
-def findings_as_core(
-    source: Source,
-    ctx: FileContext,
-    config: Config,
-    rules: tuple[SyntaxRule, ...] = ALL_RULES,
-) -> tuple[Diagnostic, ...]:
-    """What a module would be told if it were core, and isn't told now, after its
-    suppressions: what moving it adds. LAY001 (core imports shell) is left out: whether its
-    imports can be core too is a question about the other modules (`suggest_core`)."""
-    suppressions = parse_suppressions(source.text, source.path)
-
-    def told(zone: Zone) -> tuple[Diagnostic, ...]:
-        in_zone = dataclasses.replace(ctx, zone=zone)
-        found = run_syntax_rules(in_zone, rules)
-        return apply_suppressions(
-            found, suppressions, KNOWN_IDS, unchecked_rule_ids(in_zone, rules)
-        )
-
-    now = frozenset((d.rule_id, d.span) for d in told(ctx.zone))
-    return tuple(
-        diagnostic
-        for diagnostic in told(Zone.CORE)
-        if diagnostic.rule_id not in config.disable | IGNORED_AS_CORE
-        and not diagnostic.rule_id.startswith("SUP")
-        and (diagnostic.rule_id, diagnostic.span) not in now
-    )
 
 
 @final
