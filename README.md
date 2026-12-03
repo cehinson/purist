@@ -38,18 +38,18 @@ To pin a release, add its tag: `git+https://github.com/cehinson/purist@v0.5.0`.
    uv run purist check
    ```
 
-   It first says what it couldn't check, then ends with a summary by rule. Where a rule's
+   It first says what it couldn't check, and ends with a summary by rule and a count. Where a rule's
    findings sit in one folder, the summary says so: often test data to add to `exclude`.
 
    ```text
    purist: types for 75% of calls. mypy can't find 3 imported packages: click, jinja2,
    yaml. Install the project's dependencies where purist runs to check the rest.
    ...
-   Found 412 problems in 57 files. [*] 120 fixable with `purist check --fix`.
-
      MOD002     120  Module-level constants are Final          all fixable
      MOD003      64  No side effects at import time            47 in tests/scripts/
      ...
+
+   Found 412 problems in 57 files. [*] 120 fixable with `purist check --fix`.
    ```
 
 2. Name the packages that hold your domain logic as `core`, and the entry point as the
