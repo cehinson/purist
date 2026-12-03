@@ -24,6 +24,7 @@ from purist.io.baseline_file import BaselineError, read_baseline, write_baseline
 from purist.io.files import discover, load_sources, write_source
 from purist.io.git import GitError, changed_lines
 from purist.model.diagnostics import Diagnostic, sort_key
+from purist.model.rules import MYPY_EXPLAINED, MYPY_RULE_ID
 from purist.output.formats import (
     PLAIN,
     Format,
@@ -341,6 +342,9 @@ def _serve() -> int:
 
 
 def _explain(rule_id: str) -> int:
+    if rule_id.upper() == MYPY_RULE_ID:
+        sys.stdout.write(MYPY_EXPLAINED)
+        return EXIT_CLEAN
     meta = rule_meta(rule_id)
     if meta is None:
         sys.stderr.write(f"purist: unknown rule `{rule_id}` (see `purist rules`)\n")

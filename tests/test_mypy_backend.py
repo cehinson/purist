@@ -72,6 +72,7 @@ class MypyBackendTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "sample.py").write_text(SOURCE, encoding="utf-8")
+            (root / "pyproject.toml").write_text("[tool.mypy]\n", encoding="utf-8")
             cls.facts = MypyBackend().analyze((root / "sample.py",), root)
 
     def test_analyze_signatures_keyed_by_def_line(self) -> None:
@@ -138,6 +139,34 @@ class MypyBackendTest(unittest.TestCase):
         self.assertEqual(errors[0].span.path, "sample.py")
         self.assertIn("return-value", errors[0].what)
 
+    def test_analyze_type_errors_only_with_mypy_configured(self) -> None:
+        source = 'X: int = "a"\n'
+        configs = {
+            "pyproject.toml": ("[tool.purist]\n", "[tool.mypy]\n"),
+            "setup.cfg": ("[flake8]\n", "[mypy]\n"),
+            "mypy.ini": (None, "[mypy]\n"),
+            ".mypy.ini": (None, "[mypy]\n"),
+        }
+        for name, (without, with_mypy) in configs.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "m.py").write_text(source, encoding="utf-8")
+                if without is not None:
+                    (root / name).write_text(without, encoding="utf-8")
+                    self.assertEqual(MypyBackend().analyze((root / "m.py",), root).type_errors, ())
+                (root / name).write_text(with_mypy, encoding="utf-8")
+                (error,) = MypyBackend().analyze((root / "m.py",), root).type_errors
+                self.assertIn("[assignment]", error.what)
+
+    def test_analyze_reads_mypy_ini_before_pyproject(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "m.py").write_text("def f(x):\n    return x\n", encoding="utf-8")
+            (root / "pyproject.toml").write_text("[tool.mypy]\n", encoding="utf-8")
+            (root / "mypy.ini").write_text("[mypy]\ndisallow_untyped_defs = True\n")
+            (error,) = MypyBackend().analyze((root / "m.py",), root).type_errors
+        self.assertIn("[no-untyped-def]", error.what)
+
     def test_analyze_records_function_definitions_by_span(self) -> None:
         definitions = self.facts.modules["sample"].definitions
         names = frozenset(definitions.values())
@@ -156,9 +185,11 @@ class MypyBackendTest(unittest.TestCase):
             (root / "tests").mkdir()
             test_file = root / "tests" / "test_core.py"
             test_file.write_text("from app.core import total\n\nname: str = total()\n")
+            (root / "mypy.ini").write_text("[mypy]\n", encoding="utf-8")
             alone = MypyBackend().analyze((test_file,), root)
             found = MypyBackend().analyze((test_file,), root, search_paths=(root / "src",))
-        self.assertIn("import-not-found", alone.type_errors[0].what)
+        # A missing import is left to the coverage note, not reported as a type error.
+        self.assertEqual((alone.unresolved, alone.type_errors), (frozenset({"app"}), ()))
         # `app.core` was read as source: its type is known, and its own error is not ours.
         (error,) = found.type_errors
         self.assertEqual(error.span.path, "tests/test_core.py")

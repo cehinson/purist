@@ -106,6 +106,10 @@ Earlier entries use the new name.
 
 ### Output
 
+- mypy's type errors (`MYPY`) are reported only when the project configures mypy, and
+  never for imports mypy can't find: the note at the start names those packages once.
+  `purist explain MYPY` says how this works. A project's `mypy.ini` or `setup.cfg` is
+  now read; before, only `pyproject.toml` was.
 The text output changed. Scripts that read it should use `--format json` or
 `--format concise`.
 

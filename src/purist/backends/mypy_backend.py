@@ -7,9 +7,11 @@ mypy is compiled with mypyc, so its visitor classes can't be subclassed here. Ex
 come from `get_subexpressions`, and definitions from a small walk over statements.
 """
 
+import configparser
 import dataclasses
 import re
 import sys
+import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
@@ -100,6 +102,9 @@ from purist.semantic.facts import (
 from purist.semantic.ownership import LIMIT, SAME, Binds, Owner, Parameter, Returns
 
 EXHAUSTIVE: Final = "exhaustive-match"
+MISSING_IMPORTS: Final = frozenset({"import", "import-not-found", "import-untyped"})
+"""mypy's errors for packages it can't find or that have no types. The coverage note names
+those packages once, instead of one finding per import."""
 ERROR_LINE: Final = re.compile(
     r"^(?P<path>.+?):(?P<line>\d+):(?P<col>\d+): error: "
     r"(?P<message>.*?)(?:  \[(?P<code>[\w-]+)\])?$"
@@ -118,8 +123,11 @@ class MypyBackend:
         search_paths: tuple[Path, ...] = (),
         names: tuple[str, ...] = (),
     ) -> TypeFacts:
-        """Type-check `files` and lower mypy's results into facts."""
-        args = ["--show-column-numbers", "--no-error-summary", *_config_args(root)]
+        """Type-check `files` and lower mypy's results into facts. mypy's own errors are
+        the project's only if it configures mypy: otherwise mypy is only where purist
+        gets its types, and the project may check types some other way, or not at all."""
+        config = _config_file(root)
+        args = ["--show-column-numbers", "--no-error-summary", *_config_args(root, config)]
         sources, options = process_options([*args, *(str(f) for f in files)])
         # SUM005 needs mypy's exhaustiveness check. Unless the project turned it on itself,
         # its errors are purist's to report, not the project's type errors.
@@ -158,7 +166,12 @@ class MypyBackend:
             modules=MappingProxyType(modules),
             classes=MappingProxyType(dict(lowering.classes)),
             type_errors=tuple(
-                e for e in errors if e.span.path in checked and not (ours and _is_inexhaustive(e))
+                e
+                for e in errors
+                if config is not None
+                and e.span.path in checked
+                and not (ours and _is_inexhaustive(e))
+                and not _is_missing_import(e)
             ),
             canonical_names=MappingProxyType(_canonical_names(names, result.files)),
             unresolved=_unresolved(result, frozenset(texts)),
@@ -168,6 +181,10 @@ class MypyBackend:
 
 def _is_inexhaustive(error: Diagnostic) -> bool:
     return error.what.endswith(f"[{EXHAUSTIVE}]")
+
+
+def _is_missing_import(error: Diagnostic) -> bool:
+    return any(error.what.endswith(f"[{code}]") for code in MISSING_IMPORTS)
 
 
 def _inexhaustive_matches(
@@ -253,9 +270,32 @@ def _raises_not_implemented(func: FuncDef) -> bool:
             return False
 
 
-def _config_args(root: Path) -> tuple[str, ...]:
+def _config_file(root: Path) -> Path | None:
+    """The project's mypy configuration, found as mypy finds it: `mypy.ini`, then
+    `.mypy.ini`, then `[tool.mypy]` in `pyproject.toml`, then `[mypy]` in `setup.cfg`."""
+    for name in ("mypy.ini", ".mypy.ini"):
+        if (root / name).is_file():
+            return root / name
     pyproject = root / "pyproject.toml"
-    return ("--config-file", str(pyproject)) if pyproject.is_file() else ()
+    if pyproject.is_file():
+        with pyproject.open("rb") as file:
+            if "mypy" in tomllib.load(file).get("tool", {}):
+                return pyproject
+    setup = root / "setup.cfg"
+    if setup.is_file():
+        parser = configparser.ConfigParser()
+        parser.read(setup, encoding="utf-8")
+        if parser.has_section("mypy"):
+            return setup
+    return None
+
+
+def _config_args(root: Path, config: Path | None) -> tuple[str, ...]:
+    """Point mypy at the project's configuration. Without one, `pyproject.toml` still
+    stops mypy from reading settings from the user's home folder."""
+    pyproject = root / "pyproject.toml"
+    chosen = config if config is not None else pyproject if pyproject.is_file() else None
+    return () if chosen is None else ("--config-file", str(chosen))
 
 
 def _errors(lines: list[str], root: Path) -> tuple[Diagnostic, ...]:

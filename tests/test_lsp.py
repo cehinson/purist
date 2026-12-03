@@ -24,7 +24,7 @@ CAPABILITIES: Final = types.ClientCapabilities(
         )
     ),
 )
-PYPROJECT: Final = '[tool.purist]\ncore = ["app.core"]\n'
+PYPROJECT: Final = '[tool.mypy]\n\n[tool.purist]\ncore = ["app.core"]\n'
 SHELL: Final = 'LIMIT = 3\n\n\ndef load() -> str:\n    return open("cfg.toml").read()\n'
 CORE: Final = (
     "from app.helpers import double\n\n\ndef quadruple(x: int) -> int:\n"

@@ -8,7 +8,7 @@ from typing import Final
 
 from purist.config.model import is_test_path
 from purist.model.diagnostics import Diagnostic
-from purist.model.rules import RuleMeta
+from purist.model.rules import MYPY_RULE_ID, MYPY_TITLE, RuleMeta
 
 TABLE_FROM: Final = 20
 """Above this many findings, the run ends with a table by rule."""
@@ -85,7 +85,7 @@ def fixed_note(fixed: Sequence[Diagnostic]) -> str:
 def _row(
     rule: str, found: Sequence[Diagnostic], meta: RuleMeta | None, tests: tuple[str, ...]
 ) -> str:
-    title = "" if meta is None else meta.title
+    title = meta.title if meta is not None else MYPY_TITLE if rule == MYPY_RULE_ID else ""
     fixable = sum(d.autofix is not None for d in found)
     notes = (
         *(("all fixable",) if fixable == len(found) else ()),
