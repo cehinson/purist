@@ -70,8 +70,13 @@ EXIT_INTERRUPTED: Final = 130
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run purist and return the process exit code."""
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.command is None:  # as other tools do: say what there is to run
+        parser.print_help()
+        return EXIT_ERROR
     try:
-        return _run(_parser().parse_args(argv))
+        return _run(args)
     except KeyboardInterrupt:
         sys.stderr.write("purist: interrupted\n")
         return EXIT_INTERRUPTED
@@ -411,6 +416,7 @@ examples:
   purist explain EFF005                what a rule checks and how to fix it
 
 exit status: 0 clean, 1 problems found, 2 usage or configuration error.
+  With --format hook, problems exit 2, which agent hooks read as "show this to the agent".
 configuration: [tool.purist] in pyproject.toml (see README).
 """
 CHECK_EXAMPLES: Final = """\
@@ -425,7 +431,6 @@ examples:
   purist check --diff origin/main    only lines this branch changed; no new suppressions
   purist check --fix                 apply safe fixes (`Final`, unused suppressions, ...)
   purist check --fix --dry-run       show the fixes as a diff; change nothing
-  purist server                      the language server, for editors (`purist[lsp]`)
 """
 BASELINE_EXAMPLES: Final = """\
 examples:
@@ -449,7 +454,7 @@ def _parser() -> argparse.ArgumentParser:
     if sys.version_info >= (3, 14):
         parser.suggest_on_error = True  # "maybe you meant 'check'?" on typos
     parser.add_argument("--version", action="version", version=f"purist {version()}")
-    commands = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    commands = parser.add_subparsers(dest="command", metavar="COMMAND")
 
     check = commands.add_parser(
         "check",
