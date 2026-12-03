@@ -652,7 +652,10 @@ class _Lowering:
             is_model=pydantic is not None,
             config_ref=config_ref,
             is_typed_dict=info.typeddict_type is not None,
-            attribute_types=tuple(self.type(var_type) for _, _, var_type in variables),
+            attributes=tuple(
+                Variable(key, self.type(var_type), is_final=node.is_final)
+                for key, node, var_type in variables
+            ),
             has_unknown_base=info.fallback_to_any,
             has_state=any(
                 isinstance(symbol.node, Var)

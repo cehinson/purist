@@ -311,7 +311,12 @@ class TypeJudge:
         bases purist can't resolve are never services: what they hold is unknown, and an
         unresolved base may be an ORM model's.
         """
-        return self._is_service(name, frozenset())
+        return self.service_reason(name) is not None
+
+    def service_reason(self, name: str) -> str | None:
+        """Why a class is a service (see `is_service`), for messages: "it does I/O: ...",
+        "it implements `Clock`", or "it holds `repo`, a service `OrderRepo`"."""
+        return self._service_reason(name, frozenset())
 
     def io_reason(self, name: str) -> str | None:
         """Why a class does I/O, if one of its instance methods does (see `does_io`)."""
@@ -364,39 +369,67 @@ class TypeJudge:
             ):
                 return False
 
-    def _is_service(self, name: str, seen: frozenset[str]) -> bool:
+    def _service_reason(self, name: str, seen: frozenset[str]) -> str | None:
         facts = self.classes.get(name)
         if facts is None or name in seen or not facts.is_plain or not self._is_first_party(facts):
-            return False
+            return None
         if self.has_unknown_base(facts):
-            return False
+            return None
         lineage = tuple(f for a in facts.ancestors if (f := self.classes.get(a)) is not None)
         own = tuple(f for f in lineage if self._is_first_party(f))
-        mapped = any(self.is_descriptor(t) for f in own for t in f.attribute_types)
-        if self.io_reason(name) is not None and not mapped:
-            return True
-        if any(a in self.service_interfaces for a in facts.ancestors):
-            return True
+        mapped = any(self.is_descriptor(v.type) for f in own for v in f.attributes)
+        io = self.io_reason(name)
+        if io is not None and not mapped:
+            return f"it does I/O: {io}"
+        interface = next((a for a in facts.ancestors if a in self.service_interfaces), None)
+        if interface is not None:
+            return f"it implements `{_short(interface)}`, as services do"
         inner = seen | {name}
-        return any(self._holds_collaborator(t, inner) for f in own for t in f.attribute_types)
+        return next(
+            (
+                f"it holds `{v.name}`, {what}"
+                for f in own
+                for v in f.attributes
+                if (what := self._collaborator(v.type, inner)) is not None
+            ),
+            None,
+        )
 
-    def _holds_collaborator(self, t: TypeRef, seen: frozenset[str]) -> bool:
+    def _collaborator(self, t: TypeRef, seen: frozenset[str]) -> str | None:
+        """What makes an attribute's type a collaborator, if it is one."""
         match t:
             case NamedT(fullname=name):
+                shown = self.describe(t)
                 if self.is_mutable_container(t):
-                    return False
-                return (
-                    self.is_resource(t)
-                    or self._is_dependency_protocol(name)
-                    or self._is_service(name, seen)  # a service interface counts here too
-                    or self._is_library_object(name)
-                )
+                    return None
+                if self.is_resource(t):
+                    return f"a resource `{shown}`"
+                if self._is_dependency_protocol(name):
+                    return f"typed as Protocol `{shown}`"
+                if self._service_reason(name, seen) is not None:  # a service interface too
+                    return f"a service `{shown}`"
+                if self._is_library_object(name):
+                    return f"a library object `{shown}`"
+                return None
             case UnionT(members=members):
                 # `X | None` is an optional or back-reference, set later if at all: a real
                 # optional dependency shows itself when used, as I/O.
                 if any(isinstance(member, NoneT) for member in members):
-                    return False
-                return any(self._holds_collaborator(member, seen) for member in members)
+                    return None
+                found = tuple((m, self._collaborator(m, seen)) for m in members)
+                if all(what is not None for _, what in found):
+                    return found[0][1]
+                # Beside plain data, a Protocol is a value interface (`Renderable | str`): a
+                # string can take its place. A concrete service still counts (`Clock | float`).
+                return next(
+                    (
+                        what
+                        for m, what in found
+                        if what is not None
+                        and not (isinstance(m, NamedT) and self._is_dependency_protocol(m.fullname))
+                    ),
+                    None,
+                )
             case (
                 TupleT()
                 | LiteralT()
@@ -407,7 +440,7 @@ class TypeJudge:
                 | AnyT()
                 | UnknownT()
             ):
-                return False
+                return None
 
     def _is_dependency_protocol(self, name: str) -> bool:
         """A first-party Protocol: what an injected dependency is typed as (DI002). Its

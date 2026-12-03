@@ -243,8 +243,8 @@ class ClassFacts:
     """Names of the class's methods, including inherited ones."""
     is_typed_dict: bool = False
     """A `TypedDict`: a plain `dict` at runtime."""
-    attribute_types: tuple[TypeRef, ...] = ()
-    """Types of every variable the class itself defines, including `self.x = ...`."""
+    attributes: tuple[Variable, ...] = ()
+    """Every variable the class itself defines, including `self.x = ...`."""
     has_unknown_base: bool = False
     """A base class could not be resolved (a missing library), so the class is half-known."""
     has_state: bool = True

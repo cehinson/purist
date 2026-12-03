@@ -405,6 +405,74 @@ def build() -> tuple[Pool, Client]:
             )
         )
 
+    def test_di001_protocol_beside_plain_data_is_a_value(self) -> None:
+        self.assert_typed_marks(
+            SERVICES
+            + """
+class Renderable(Protocol):
+    def render(self) -> str: ...
+
+class Panel:
+    def __init__(self, content: Renderable | str) -> None:
+        self.content = content
+
+class Service:
+    def __init__(self, repo: OrderRepo) -> None:
+        self.repo = repo
+
+class Either:
+    def __init__(self, repo: OrderRepo | PostgresOrderRepo) -> None:  # E: DI002
+        self.repo = repo
+
+def build(repo: OrderRepo) -> None:
+    print(Panel("x"), Service(repo), Either(repo))  # E: DI001, DI001
+""",
+            zone=Zone.SHELL,
+        )
+
+    def test_di001_message_says_what_the_service_holds_or_implements(self) -> None:
+        source = (
+            SERVICES
+            + """
+class Service:
+    def __init__(self, repo: OrderRepo) -> None:
+        self.repo = repo
+
+class Reader:
+    def __init__(self, repo: PostgresOrderRepo) -> None:
+        self.repo = repo
+
+class FrozenClock(Clock):
+    def now(self) -> float:
+        return 0.0
+
+def build(repo: OrderRepo, postgres: PostgresOrderRepo) -> None:
+    print(Service(repo), Reader(postgres), FrozenClock(), SystemClock())
+"""
+        )
+        found = {
+            d.what.split(";")[0]: d.what.split("; ")[1]
+            for d in run_typed(source, self.rules, zone=Zone.SHELL)
+            if d.rule_id == "DI001"
+        }
+        self.assertEqual(
+            found,
+            {
+                "builds service `Service` outside the composition root": (
+                    "it holds `repo`, typed as Protocol `OrderRepo`"
+                ),
+                "builds service `Reader` outside the composition root": (
+                    "it holds `repo`, a service `PostgresOrderRepo`"
+                ),
+                "builds service `FrozenClock` outside the composition root": (
+                    "it implements `Clock`, as services do"
+                ),
+                "builds service `SystemClock` outside the composition root": (
+                    "it does I/O: `SystemClock.now`: calls `time.time`"
+                ),
+            },
+        )
+
     def test_di001_reason_is_a_shortest_chain_whatever_the_order(self) -> None:
         source = """
 import socket
