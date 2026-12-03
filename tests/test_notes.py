@@ -5,7 +5,7 @@ from typing import Final
 
 from purist.catalog import RULES_BY_ID
 from purist.model.diagnostics import Autofix, Diagnostic, Edit, Span
-from purist.output.notes import Coverage, coverage_note, incomplete_note, summary
+from purist.output.notes import Coverage, coverage_note, incomplete_note, root_note, summary
 
 FIX: Final = Autofix((Edit(Span("a.py", 1, 0, 1, 0), "x"),), frozenset())
 
@@ -49,6 +49,23 @@ class SummaryTest(unittest.TestCase):
             "Found 2 problems in 2 files. None can be fixed automatically.\n",
         )
         self.assertEqual(summary((), RULES_BY_ID, fixed=()), "All checks passed.\n")
+
+    def test_root_note_names_the_module_most_services_are_built_in(self) -> None:
+        modules = {"app/wiring.py": "app.wiring", "app/cli.py": "app.cli"}
+        found = (
+            *(_found("DI001", "app/wiring.py") for _ in range(3)),
+            _found("DI001", "app/cli.py"),
+        )
+        note = root_note(found, modules)
+        self.assertTrue(note.startswith("3 of 4 DI001 findings are in app.wiring."), note)
+        self.assertIn('set `composition_root = ["app.wiring"]`', note)
+        self.assertIn('`kind = "library"`', note)
+
+    def test_root_note_without_one_likely_module(self) -> None:
+        spread = (_found("DI001", "a.py"), _found("DI001", "b.py"), _found("DI001", "c.py"))
+        note = root_note(spread, {"a.py": "a", "b.py": "b", "c.py": "c"})
+        self.assertTrue(note.startswith("No `composition_root` is set"), note)
+        self.assertEqual(root_note((_found("EFF001", "a.py"),), {"a.py": "a"}), "")
 
     def test_table_by_rule_with_clusters(self) -> None:
         found = (

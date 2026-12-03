@@ -106,6 +106,8 @@ Earlier entries use the new name.
 
 ### Output
 
+- Without a `composition_root`, the run says once what to set, naming the module where
+  most DI001 findings are, instead of adding a hint about `kind = "library"` to each.
 - When types were incomplete (packages mypy can't find, or few calls with types), the
   run ends by saying so, since the note at the start has scrolled away by then.
 - mypy's type errors (`MYPY`) are reported only when the project configures mypy, and
