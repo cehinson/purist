@@ -28,6 +28,7 @@ from purist.config.load import find_pyproject, load_config
 from purist.config.model import Config, ConfigError, unknown_rules
 from purist.io.allowlist_file import allowlist_patterns, load_allowlist, with_library_defaults
 from purist.io.baseline_file import BaselineError, read_baseline
+from purist.io.files import source_root_dirs
 from purist.io.packages import read_library_imports
 from purist.model.diagnostics import Diagnostic
 from purist.model.rules import MYPY_RULE_ID
@@ -167,6 +168,6 @@ def _analyze(files: tuple[Path, ...], project: Project) -> TypeFacts:
 
     backend: TypeBackend = MypyBackend()
     config, root = project.config, project.root
-    roots = tuple(root / r for r in config.source_roots if (root / r).is_dir())
+    roots = source_root_dirs(root, config)
     names = allowlist_patterns(config.pure_functions)
     return backend.analyze(files, root, search_paths=roots, names=names)

@@ -71,9 +71,21 @@ def write_source(file: Path, text: str) -> str | None:
     return None
 
 
+def source_root_dirs(root: Path, config: Config) -> tuple[Path, ...]:
+    """The `source_roots` folders that exist. A folder with an `__init__.py` is a package
+    the project imports by name (`from src.app import x`), not a root to import from, so
+    it isn't one; the project folder always is."""
+    return tuple(
+        directory
+        for directory in ((root / name).resolve() for name in config.source_roots)
+        if directory.is_dir()
+        and (directory == root.resolve() or not (directory / "__init__.py").is_file())
+    )
+
+
 def module_name(file: Path, root: Path, config: Config) -> tuple[str, bool]:
     """Dotted module name for a file, from the most specific source root that contains it."""
-    roots = sorted((root / source_root).resolve() for source_root in config.source_roots)
+    roots = sorted(source_root_dirs(root, config))
     containing = tuple(r for r in roots if file.is_relative_to(r))
     base = max(containing, key=lambda r: len(r.parts)) if containing else file.parent
     parts = file.relative_to(base).with_suffix("").parts
