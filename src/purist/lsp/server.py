@@ -43,6 +43,7 @@ from purist.lsp.results import (
     while_editing,
 )
 from purist.model.diagnostics import Diagnostic, Edit
+from purist.model.lines import source_lines
 from purist.model.rules import MYPY_RULE_ID
 from purist.runner import (
     Baseline,
@@ -253,7 +254,7 @@ class Session:
         encoding = self.encoding()
         for path in changed(state.published, new):
             found = new.get(path, FileFindings("", ()))
-            lines = tuple(found.text.splitlines())
+            lines = source_lines(found.text)
             self.server.text_document_publish_diagnostics(
                 lsp.PublishDiagnosticsParams(
                     uri=uris.from_fs_path(str(state.project.root / path)) or path,
@@ -280,7 +281,7 @@ class Session:
         self, uri: str, path: str, found: FileFindings, params: lsp.CodeActionParams
     ) -> list[lsp.CodeAction]:
         encoding = self.encoding()
-        lines = tuple(found.text.splitlines())
+        lines = source_lines(found.text)
         fixable = tuple(d for d in found.diagnostics if d.autofix is not None)
         wanted = params.range
         actions = [

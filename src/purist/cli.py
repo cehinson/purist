@@ -27,6 +27,7 @@ from purist.io.baseline_file import BaselineError, Hashed, Listed, read_recorded
 from purist.io.files import discover, load_sources, module_name, write_source
 from purist.io.git import GitError, changed_lines
 from purist.model.diagnostics import Diagnostic, sort_key
+from purist.model.lines import split_lines
 from purist.model.rules import MYPY_EXPLAINED, MYPY_RULE_ID, Level, is_selected
 from purist.output.formats import (
     PLAIN,
@@ -339,8 +340,8 @@ def _show_fixes(fixes: tuple[tuple[Source, Fixed], ...]) -> int:
     for source, fixed in fixes:
         sys.stdout.writelines(
             difflib.unified_diff(
-                source.text.splitlines(keepends=True),
-                fixed.text.splitlines(keepends=True),
+                split_lines(source.text),
+                split_lines(fixed.text),
                 f"a/{source.path}",
                 f"b/{source.path}",
             )

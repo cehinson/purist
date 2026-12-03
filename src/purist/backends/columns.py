@@ -15,14 +15,13 @@ expression.
 """
 
 import ast
-import re
 from collections.abc import Iterable, Sequence
 from types import MappingProxyType
 from typing import Final
 
+from purist.model.lines import source_lines
 from purist.semantic.facts import SpanKey
 
-LINE_BREAK: Final = re.compile(r"\r\n|\r|\n")
 NO_SPANS: Final[MappingProxyType[SpanKey, SpanKey]] = MappingProxyType({})
 
 type Start = tuple[int, int, int]
@@ -62,12 +61,6 @@ MYPY_KINDS: Final = MappingProxyType(
         "StarExpr": "Starred",
     }
 )
-
-
-def source_lines(text: str) -> tuple[str, ...]:
-    """The lines of a source file, split where Python splits them (`str.splitlines` also
-    splits at form feeds and other characters that Python treats as part of a line)."""
-    return tuple(LINE_BREAK.split(text))
 
 
 def mypy_spans(

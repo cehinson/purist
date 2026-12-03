@@ -76,9 +76,10 @@ from mypy.types import (
     get_proper_type,
 )
 
-from purist.backends.columns import mypy_spans, source_lines
-from purist.io.files import relative_display
+from purist.backends.columns import mypy_spans
+from purist.io.files import named_from_roots, relative_display
 from purist.model.diagnostics import Diagnostic, Span
+from purist.model.lines import source_lines
 from purist.model.rules import MYPY_RULE_ID
 from purist.semantic.backend import TypesStopped
 from purist.semantic.facts import (
@@ -190,13 +191,10 @@ def _named_from_roots(source: BuildSource, roots: tuple[Path, ...]) -> BuildSour
     `core...` for a file the project imports as `poetry.core...`: mypy then stops, as it
     finds one file under two names, and the types it has are under names purist doesn't
     look up."""
-    path = None if source.path is None else Path(source.path).resolve()
-    containing = tuple(r for r in roots if path is not None and path.is_relative_to(r))
-    if path is None or not containing:
+    named = None if source.path is None else named_from_roots(Path(source.path).resolve(), roots)
+    if named is None:
         return source
-    base = max(containing, key=lambda r: len(r.parts))
-    parts = path.relative_to(base).with_suffix("").parts
-    module = ".".join(parts[:-1] if parts[-1:] == ("__init__",) else parts)
+    base, module, _ = named
     return BuildSource(source.path, module or source.module, source.text, str(base))
 
 
@@ -244,7 +242,7 @@ def _build(
     blocking error is the last one mypy reports. Raises `TypesStopped` when the error
     names no file being checked, or too many files block."""
     blocked: list[tuple[str, str]] = []
-    for _ in range(MAX_BLOCKED + 1):
+    while True:
         try:
             return build.build(sources, options), sources, tuple(blocked)
         except CompileError as error:
@@ -254,7 +252,6 @@ def _build(
                 raise TypesStopped(_stop_reason(error.messages, root)) from error
             blocked.append((relative_display(path, root), reason))
             sources = left
-    raise AssertionError("unreachable: the loop returns or raises")
 
 
 def _blocking_error(messages: Sequence[str]) -> tuple[Path | None, str]:

@@ -36,6 +36,10 @@ Earlier entries use the new name.
   word. Now modules are named from the source roots, as purist names them (which also
   gives types to namespace-package layouts such as `src/poetry/core/...`), and a file
   mypy stops on is left out with a note saying which.
+- **Lines are numbered as Python numbers them.** A form feed, ` ` or another
+  character that `str.splitlines` breaks at but Python doesn't (in a comment or a string)
+  put `--fix` edits on the wrong line, dropped every suppression in the file, and gave
+  baseline fingerprints and editor ranges the wrong line's text.
 - **SUM002** also reports a single `isinstance` on a closed type that decides an `if`,
   `while` or conditional expression, naming the variants that fall through. When the check
   picks one variant and gives the rest a default, it suggests a helper function written as

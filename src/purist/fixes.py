@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import final
 
 from purist.model.diagnostics import Diagnostic, Edit, Span, sort_key
+from purist.model.lines import split_lines
 
 
 @final
@@ -62,7 +63,7 @@ def fix_edits(
 
 def apply_edits(text: str, edits: Sequence[Edit]) -> str:
     """Apply non-overlapping edits. Insertions at the same point keep their order."""
-    lines = text.splitlines(keepends=True)
+    lines = split_lines(text)
     starts = [0]
     for line in lines:
         starts.append(starts[-1] + len(line))

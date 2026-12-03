@@ -32,7 +32,7 @@ class Range:
 
 def to_range(span: Span, lines: tuple[str, ...], encoding: Encoding) -> Range:
     """`span` in the editor's units. `lines` is the text the span was found in, as
-    `str.splitlines()` gives it."""
+    `source_lines` gives it."""
     start = to_position(span.line, span.col, lines, encoding)
     return Range(start, max(start, to_position(span.end_line, span.end_col, lines, encoding)))
 
