@@ -171,13 +171,14 @@ class CliTest(unittest.TestCase):
         before = run(self.project, "check", "--fast")
         self.assertIn("2 fixable with `purist check --fix`.", before.stdout)
         result = run(self.project, "check", "--fast", "--fix")
-        self.assertIn("Fixed 2 problems in 1 file.", result.stderr)
+        self.assertIn("Fixed 2 problems in 1 file: MOD002 (2).", result.stdout)
+        self.assertIn("remain", result.stdout.splitlines()[-1])
         self.assertEqual(
             shell.read_text(encoding="utf-8"),
             "from typing import Final\nRETRIES: Final = 3\nNAMES: Final = ['a']\n",
         )
         self.assertIn("MOD001", result.stdout)  # the list is still mutable; not auto-fixable
-        self.assertNotIn("MOD002", result.stdout)
+        self.assertNotRegex(result.stdout, r":\d+:\d+: MOD002")  # fixed: no longer a finding
         self.assertEqual(result.returncode, 1)
 
     def test_fix_dry_run_prints_a_diff_and_writes_nothing(self) -> None:
@@ -192,11 +193,19 @@ class CliTest(unittest.TestCase):
         clean = run(self.project, "check", "--fast", "--fix", "--dry-run")
         self.assertEqual((clean.returncode, clean.stdout), (0, ""))
 
-    def test_fix_with_nothing_fixable_just_reports(self) -> None:
+    def test_fix_with_nothing_fixable_says_so(self) -> None:
         result = run(self.project, "check", "--fast", "--fix")
         self.assertEqual(result.returncode, 1)
         self.assertIn("EFF001", result.stdout)
-        self.assertNotIn("Fixed", result.stderr)
+        self.assertIn("None can be fixed automatically.", result.stdout)
+        self.assertNotIn("Fixed", result.stdout + result.stderr)
+
+    def test_fix_with_json_keeps_stdout_for_findings(self) -> None:
+        shell = self.project / "src" / "app" / "settings.py"
+        shell.write_text("RETRIES = 3\n", encoding="utf-8")
+        result = run(self.project, "check", "--fast", "--fix", "--format", "json")
+        self.assertNotIn("MOD002", [item["rule"] for item in json.loads(result.stdout)])
+        self.assertIn("Fixed 1 problem in 1 file: MOD002 (1).", result.stderr)
 
     def test_fix_unwritable_file_exits_2(self) -> None:
         shell = self.project / "src" / "app" / "settings.py"

@@ -35,7 +35,7 @@ from purist.output.formats import (
     render_sarif,
     render_text,
 )
-from purist.output.notes import coverage_note, summary
+from purist.output.notes import coverage_note, fixed_note, summary
 from purist.runner import (
     Project,
     allowlist,
@@ -96,28 +96,30 @@ def _run(args: argparse.Namespace) -> int:
     files = discover(paths, root, config)
     if not files:
         sys.stderr.write("purist: no Python files found (check the paths and `exclude`)\n")
-    sources, read_errors = load_sources(files, root, config)
     match args.command:
         case "zones":
+            sources, _ = load_sources(files, root, config)
             sys.stdout.write(
                 "".join(f"{source_zone(s, config).value:7} {s.module}\n" for s in sources)
             )
             return EXIT_CLEAN
         case "baseline":
+            sources, _ = load_sources(files, root, config)
             facts = _type_facts(files, project, fast=args.fast)
             _note_coverage(facts, sources, config)
             project = with_inferred_io(project, sources, fast=facts is None)
             return _baseline(project, sources, facts, dry_run=args.dry_run)
         case _:
-            facts = _type_facts(files, project, fast=args.fast)
-            project = with_inferred_io(project, sources, fast=facts is None)
-            return _check(project, sources=sources, read_errors=read_errors, facts=facts, args=args)
+            return _check(project, files, args)
 
 
-def _type_facts(files: tuple[Path, ...], project: Project, *, fast: bool) -> TypeFacts | None:
+def _type_facts(
+    files: tuple[Path, ...], project: Project, *, fast: bool, notes: bool = True
+) -> TypeFacts | None:
     """Run the type tier, telling the user on stderr what kept it from running."""
     types = type_facts(files, project, fast=fast)
-    sys.stderr.writelines(f"purist: {note}\n" for note in types.notes)
+    if notes:
+        sys.stderr.writelines(f"purist: {note}\n" for note in types.notes)
     return types.facts
 
 
@@ -147,15 +149,20 @@ def _note_coverage(
 
 def _check(
     project: Project,
-    *,
-    sources: tuple[Source, ...],
-    read_errors: tuple[Diagnostic, ...],
-    facts: TypeFacts | None,
+    files: tuple[Path, ...],
     args: argparse.Namespace,
+    fixed: tuple[Diagnostic, ...] | None = None,
 ) -> int:
-    root, config = project.root, project.config
-    checked = check_project(project, sources, facts)
-    _note_coverage(facts, sources, config, checked.analysis.untyped_calls())
+    """`purist check`. `fixed` is what `--fix` fixed before this run, which checks the
+    fixed files again: the notes on what couldn't be checked were already given."""
+    first = fixed is None
+    sources, read_errors = load_sources(files, project.root, project.config)
+    facts = _type_facts(files, project, fast=args.fast, notes=first)
+    inferred = with_inferred_io(project, sources, fast=facts is None)
+    root, config = inferred.root, inferred.config
+    checked = check_project(inferred, sources, facts)
+    if first:
+        _note_coverage(facts, sources, config, checked.analysis.untyped_calls())
     diagnostics = (*read_errors, *checked.diagnostics)
     baseline = None if args.no_baseline else read_project_baseline(project)
     if isinstance(baseline, BaselineError):
@@ -175,20 +182,33 @@ def _check(
         )
         added = new_suppressions(suppressions, changed, config.suppression_budget)
         shown = tuple(sorted((*only_changed(shown, changed), *added), key=sort_key))
-    if args.fix:
+    if args.fix and first:
         fixes = _fixes(sources, shown)
         if args.dry_run:
             return _show_fixes(fixes)
         if fixes:
-            return _write_fixes(root, fixes, args)
+            return _write_fixes(project, files, fixes, args)
+        fixed = ()
     told = summary(
         shown,
         RULES_BY_ID,
-        baselined=hidden,
-        has_baseline=config.baseline is not None,
+        baselined=None if config.baseline is None else hidden,
         tests=config.tests,
+        fixed=fixed,
     )
-    output_format = Format(args.format)
+    return _report(shown, sources, Format(args.format), told, fixed or ())
+
+
+def _report(
+    shown: tuple[Diagnostic, ...],
+    sources: tuple[Source, ...],
+    output_format: Format,
+    told: str,
+    fixed: tuple[Diagnostic, ...],
+) -> int:
+    """Print the findings in `output_format`, with `told`, the summary, where people read
+    them. Machine formats keep stdout for the findings, so what was fixed goes to stderr."""
+    done = f"{fixed_note(fixed)}\n" if fixed else ""
     match output_format:
         case Format.TEXT:
             style = _style(is_terminal=sys.stdout.isatty())
@@ -196,13 +216,16 @@ def _check(
         case Format.CONCISE:
             sys.stdout.write(render_concise(shown, _style(is_terminal=sys.stdout.isatty())) + told)
         case Format.JSON:
+            sys.stderr.write(done)
             sys.stdout.write(render_json(shown))
         case Format.SARIF:
+            sys.stderr.write(done)
             sys.stdout.write(render_sarif(shown, RULES_BY_ID, version()))
         case Format.HOOK:
             if shown:
                 sys.stderr.write(render_text(with_line_text(shown, sources), PLAIN) + told)
                 return EXIT_ERROR
+            sys.stderr.write(done)
             return EXIT_CLEAN
     return EXIT_VIOLATIONS if shown else EXIT_CLEAN
 
@@ -229,7 +252,7 @@ def _fixes(
         for source in sources
         if source.path in by_path
     )
-    return tuple((source, result) for source, result in fixed if result.count)
+    return tuple((source, result) for source, result in fixed if result.fixed)
 
 
 def _show_fixes(fixes: tuple[tuple[Source, Fixed], ...]) -> int:
@@ -243,23 +266,26 @@ def _show_fixes(fixes: tuple[tuple[Source, Fixed], ...]) -> int:
                 f"b/{source.path}",
             )
         )
-    count = sum(fixed.count for _, fixed in fixes)
+    count = sum(len(result.fixed) for _, result in fixes)
     sys.stderr.write(f"Would fix {_plural(count, 'problem')} in {_plural(len(fixes), 'file')}.\n")
     return EXIT_VIOLATIONS if fixes else EXIT_CLEAN
 
 
 def _write_fixes(
-    root: Path, fixes: tuple[tuple[Source, Fixed], ...], args: argparse.Namespace
+    project: Project,
+    files: tuple[Path, ...],
+    fixes: tuple[tuple[Source, Fixed], ...],
+    args: argparse.Namespace,
 ) -> int:
-    """Write the fixed files, then check again and report what is left."""
-    for source, fixed in fixes:
-        error = write_source(root / source.path, fixed.text)
+    """Write the fixed files, then check again and report what is left: line numbers
+    move, and a fix can uncover another problem."""
+    for source, result in fixes:
+        error = write_source(project.root / source.path, result.text)
         if error is not None:
             sys.stderr.write(f"purist: {error}\n")
             return EXIT_ERROR
-    count = sum(fixed.count for _, fixed in fixes)
-    sys.stderr.write(f"Fixed {_plural(count, 'problem')} in {_plural(len(fixes), 'file')}.\n")
-    return _run(argparse.Namespace(**{**vars(args), "fix": False}))
+    fixed = tuple(diagnostic for _, result in fixes for diagnostic in result.fixed)
+    return _check(project, files, args, fixed)
 
 
 def _plural(count: int, noun: str) -> str:
