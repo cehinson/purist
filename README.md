@@ -22,7 +22,7 @@ Add purist to the project as a development dependency, from GitHub:
 uv add --dev "purist[types] @ git+https://github.com/cehinson/purist"
 ```
 
-To pin a release, add its tag: `git+https://github.com/cehinson/purist@v0.5.0`.
+To pin a release, add its tag: `git+https://github.com/cehinson/purist@v0.6.0`.
 
 - The `types` extra installs mypy.
 - The `lsp` extra installs pygls, for the language server that editors use (see [Editors](https://github.com/cehinson/purist#editors)).
@@ -160,7 +160,7 @@ The shipped hook runs the rules that don't need types:
 ```yaml
 repos:
   - repo: https://github.com/cehinson/purist
-    rev: v0.5.0
+    rev: v0.6.0
     hooks:
       - id: purist-fast
 ```

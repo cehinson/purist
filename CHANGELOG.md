@@ -3,7 +3,7 @@
 All notable changes to purist. Versions follow [semantic versioning](https://semver.org/);
 before 1.0, a minor version may add rules or change what a rule reports.
 
-## Unreleased
+## 0.6.0
 
 ### New rules
 
