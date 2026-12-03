@@ -21,6 +21,7 @@ from purist.semantic.ownership import (
     Returns,
     apply,
     apply_any,
+    is_call_result,
     join,
     resolve,
     resolve_returns,
@@ -470,6 +471,15 @@ class FunctionReturnsTest(unittest.TestCase):
     def test_plain_function_binds_by_position(self) -> None:
         source = "def f(a, b):\n    return b\n"
         self.assertEqual(_ownership(source).returns, Returns((Owner(Parameter("b", 1)),)))
+
+
+class CallResultTest(unittest.TestCase):
+    def test_is_call_result_only_for_a_project_call_result(self) -> None:
+        result = Owner(Result("app.make", Operands()))
+        self.assertTrue(is_call_result(result))
+        self.assertFalse(is_call_result(Owner(Parameter("x", 0))))
+        self.assertFalse(is_call_result(OWN))
+        self.assertFalse(is_call_result(None))
 
 
 if __name__ == "__main__":

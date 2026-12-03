@@ -358,12 +358,12 @@ def _is_constant(expr: ast.expr) -> bool:
 
 def _next_statement(stmt: ast.stmt, ctx: FileContext) -> ast.stmt | None:
     parent = ctx.parent(stmt)
-    for field in ("body", "orelse", "finalbody"):
-        block = getattr(parent, field, None)
-        if isinstance(block, list) and stmt in block:
-            index = block.index(stmt)
-            return block[index + 1] if index + 1 < len(block) else None
-    return None
+    blocks = (getattr(parent, field, None) for field in ("body", "orelse", "finalbody"))
+    block = next(
+        b for b in blocks if isinstance(b, list) and stmt in b
+    )  # every statement is in one
+    index = block.index(stmt)
+    return block[index + 1] if index + 1 < len(block) else None
 
 
 def _tested_classes(classes: ast.expr, view: SemanticView) -> frozenset[str]:

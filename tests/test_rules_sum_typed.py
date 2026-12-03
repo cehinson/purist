@@ -245,6 +245,25 @@ def inside_and(outcome: Outcome, on: bool) -> int:
 def ternary(outcome: Outcome) -> int:
     return outcome.amount if isinstance(outcome, Paid) else 0  # E: SUM002
 
+def computed(outcome: Outcome) -> int:
+    return outcome.amount if isinstance(outcome, Paid) else len(str(outcome))  # E: SUM002
+
+def bare(outcome: Outcome) -> None:
+    if not isinstance(outcome, Paid):  # E: SUM002
+        return
+    print(outcome.amount)
+
+def longer(outcome: Outcome) -> int:
+    if not isinstance(outcome, Paid):  # E: SUM002
+        print(outcome)
+        return 0
+    return outcome.amount
+
+def either(outcome: Outcome) -> int:
+    if isinstance(outcome, (Paid, Declined)):  # E: SUM002
+        return 1
+    return 0
+
 def loop(outcome: Outcome) -> None:
     while isinstance(outcome, Declined):  # E: SUM002
         break
@@ -266,6 +285,8 @@ def checks(outcome: Outcome, outcomes: list[Outcome], value: int | str) -> bool:
     paid = [o for o in outcomes if isinstance(o, Paid)]
     if isinstance(value, int):
         return bool(paid)
+    if -isinstance(outcome, Paid):
+        return False
     return isinstance(outcome, Declined)
 
 def matched(outcome: Outcome) -> int:
@@ -334,6 +355,9 @@ def amount(outcome: Outcome) -> int:
     if not isinstance(outcome, Paid):
         return 0
     return outcome.amount
+
+def maybe(outcome: Outcome) -> Outcome | None:
+    return outcome
 """
         )
         (found,) = run_typed(source, self.rules, zone=Zone.SHELL)

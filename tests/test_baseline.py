@@ -127,6 +127,14 @@ class BaselineFileTest(unittest.TestCase):
             path.write_text('{"version": 1, "fingerprints": ["x:0"]}', encoding="utf-8")
             self.assertEqual(read_recorded(path), Hashed(frozenset({"x:0"})))
 
+    def test_version_2_problem_without_its_fields_is_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "baseline.json"
+            path.write_text('{"version": 2, "problems": [{"fingerprint": "x:0"}]}')
+            error = read_recorded(path)
+        self.assertIsInstance(error, BaselineError)
+        self.assertIn("rule, path, message and fingerprint", str(error))
+
     def test_invalid_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "baseline.json"

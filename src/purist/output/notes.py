@@ -100,9 +100,7 @@ def root_note(diagnostics: Sequence[Diagnostic], modules: Mapping[str, str]) -> 
 
 
 def fixed_note(fixed: Sequence[Diagnostic]) -> str:
-    """`Fixed 3 problems in 2 files: MOD002 (2), SUP001 (1).`, or empty."""
-    if not fixed:
-        return ""
+    """`Fixed 3 problems in 2 files: MOD002 (2), SUP001 (1).` `fixed` is not empty."""
     files = len({d.span.path for d in fixed})
     by_rule = Counter(d.rule_id for d in fixed)
     rules = ", ".join(

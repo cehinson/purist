@@ -44,6 +44,13 @@ class ShapesTest(RuleTestCase):
                     return True
                 return False
 
+            def mixed(event: Event) -> str:
+                if isinstance(event, Placed):
+                    return "placed"
+                elif isinstance(event, str):
+                    return "text"
+                return "?"
+
             def builtin(value: object) -> str:
                 if isinstance(value, int):
                     return "int"
@@ -168,6 +175,19 @@ def handle(event: Event) -> str:
                     return result.error or ""
                 return str(result.value)
 
+            def truthy(result: Result) -> str:
+                if result.value:
+                    return str(result.value)
+                return result.error or ""
+
+            def no_exit(result: Result) -> str:
+                if result.ok:
+                    text = str(result.value)
+                return result.error or ""
+
+            def loose(text):
+                return text
+
             def one_side(result: Result) -> str:
                 if result.ok:
                     return str(result.value)
@@ -209,6 +229,23 @@ def handle(event: Event) -> str:
                         return message["code"]
                     case "mouse":
                         return message.get("x", "")
+                    case _:
+                        return "?"
+                return "?"
+
+            def grouped(message: dict[str, Any]) -> str:
+                if message["type"] in ("order", "preorder"):  # E: SUM011
+                    return message["sku"]
+                elif message["type"] in {"refund"}:
+                    return message["reason"]
+                elif message["type"] in ("x", 1):
+                    return message["other"]
+                return "?"
+
+            def plain(kind: str) -> str:
+                match kind:
+                    case "a":
+                        return "a"
                 return "?"
 
             def route(scope: dict[str, Any]) -> str:

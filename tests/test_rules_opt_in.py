@@ -33,6 +33,7 @@ class Err005Test(RuleTestCase):
                 text: str,
                 names: tuple[str, ...],
                 number: float,
+                either: list[str] | str,
             ) -> int:
                 a = table["k"]  # E: ERR005
                 b = table["k"] if "k" in table else 0
@@ -44,7 +45,7 @@ class Err005Test(RuleTestCase):
                 f = int(text)  # E: ERR005
                 g = int(number) + float(text)  # E: ERR005
                 h = text.index("x") + names.index("y")  # E: ERR005, ERR005
-                i = text.find("x") + len(names) + shelf.index("y")
+                i = text.find("x") + len(names) + shelf.index("y") + either.index("x")
                 if flag and len(names) > 1:
                     i += table["z"]  # E: ERR005
                 if "y" not in table:
@@ -92,7 +93,11 @@ class Eff009Test(RuleTestCase):
             from typing import Any
 
             def show(
-                names: frozenset[str], ids: set[int], things: set[object], anything: set[Any]
+                names: frozenset[str],
+                ids: set[int],
+                things: set[object],
+                anything: set[Any],
+                pairs: set[tuple[str, int]],
             ) -> tuple[object, ...]:
                 a = tuple(names)  # E: EFF009
                 b = ", ".join(names)  # E: EFF009
@@ -102,7 +107,8 @@ class Eff009Test(RuleTestCase):
                 f = tuple(sorted(names)) + tuple(ids) + tuple(anything)
                 g = sorted([n for n in names])
                 h = len(names) + sum(1 for _ in names)
-                return (a, b, c, d, e, f, g, h)
+                i = list(pairs)  # E: EFF009
+                return (a, b, c, d, e, f, g, h, i)
             """,
             config=ENABLED,
         )
