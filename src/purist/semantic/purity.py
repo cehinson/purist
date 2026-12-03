@@ -54,6 +54,8 @@ class Effect:
     blocks: bool = False
     """Waits on the outside world, so it stalls an event loop (`effects.BLOCKING_CALLS`):
     `open()` does, reading the clock doesn't."""
+    outputs: bool = False
+    """Writes to the console or the warnings system: `print()`, `warnings.warn()`."""
     shares: bool = False
     """Changes state that outlives the call and other code can reach: a module-level
     value, a class attribute, an imported module's state, a `global` or `nonlocal`. Work
@@ -394,6 +396,27 @@ def sharing_functions(functions: Iterable[FunctionNode]) -> MappingProxyType[str
     )
 
 
+def outward_functions(
+    functions: Iterable[FunctionNode],
+    allowlist: Allowlist,
+    first_party: frozenset[str],
+    io_modules: frozenset[str],
+) -> MappingProxyType[str, IoPath]:
+    """The functions with an effect outside the call, directly or through a callee in the
+    graph: I/O, output, logging, or a change to shared state. Being `async`, awaiting, and
+    changing an argument don't count: they are effects only on the caller's terms."""
+
+    def into_io(callee: str) -> bool:
+        return not allowlist.allows(callee) and any(is_within(callee, m) for m in io_modules)
+
+    return _effect_paths(
+        tuple(functions),
+        lambda node: _direct_io(
+            node, first_party, lambda e: e.is_io or e.outputs or e.shares, into_io
+        ),
+    )
+
+
 def is_blocking_call(callee: str, allowlist: Allowlist) -> bool:
     """A library call that waits on I/O: into `BLOCKING_MODULES`, but not their async APIs
     or what is known to be pure (building a `urllib.request.Request` sends nothing)."""
@@ -464,6 +487,8 @@ class PurityTable:
     """The project's plain functions that wait on I/O (`blocking_functions`)."""
     sharing: MappingProxyType[str, IoPath] = MappingProxyType({})
     """The project's functions that change shared state (`sharing_functions`)."""
+    outward: MappingProxyType[str, IoPath] = MappingProxyType({})
+    """The project's functions with an effect outside the call (`outward_functions`)."""
     checking: frozenset[str] = frozenset()
     """The project's functions that raise or assert, themselves or through a callee: called
     for the check, perhaps, rather than for their result."""
@@ -543,6 +568,7 @@ def build_purity_table(
         io=io_functions(nodes, allowlist, first_party, io_modules),
         blocking=blocking_functions(nodes, allowlist, first_party),
         sharing=sharing_functions(nodes),
+        outward=outward_functions(nodes, allowlist, first_party, io_modules),
         checking=raising_functions(nodes),
         changing=changing,
         returns=returns,

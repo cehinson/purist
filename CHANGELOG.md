@@ -16,6 +16,8 @@ before 1.0, a minor version may add rules or change what a rule reports.
   - Off by default: INH004 (a subclass replaces base logic that isn't abstract, a hook or
     `@final`) and INH006 (a class leaves abstract methods unimplemented and nothing
     subclasses it).
+- **DI004**: a subclass that exists only to send a base method's effect elsewhere (a
+  different log, file or output); pass the effect in from the composition root instead.
 
 ### Better checks
 

@@ -45,11 +45,13 @@ from purist.semantic.view import SemanticView
 from purist.syntax.context import FileContext
 from purist.syntax.effects import (
     BLOCKING_CALLS,
+    CALL_EFFECTS,
     EFFECTFUL_CALLS,
     IO_CALLS,
     MUTATING_METHODS,
     parameter_mutation,
 )
+from purist.syntax.effects import Effect as CallEffect
 from purist.syntax.ownership import Ownership
 from purist.syntax.scopes import parameters
 
@@ -331,6 +333,7 @@ def _node(func: Function, fullname: str, ctx: FileContext, view: SemanticView) -
                     ctx.span(node),
                     is_io=name in IO_CALLS,
                     blocks=name in BLOCKING_CALLS,
+                    outputs=CALL_EFFECTS[name] is CallEffect.OUTPUT,
                 )
                 effects.append(effect)
             case ast.Call():

@@ -197,6 +197,18 @@ def __init__(self, repo: OrderRepo) -> None: ...           # ✅ OrderRepo is a 
 def checkout(cart: Cart, clock: Clock) -> Decision: ...      # ❌
 def checkout(cart: Cart, now: datetime) -> Decision: ...     # ✅
 """,
+        "DI004": """\
+class Handler:
+    def log(self, event: Event) -> None:
+        print(event)
+class AuditHandler(Handler):                       # ❌ exists only to log elsewhere
+    def log(self, event: Event) -> None:
+        audit_file.write(str(event))
+
+class Handler:                                     # ✅ the root picks where logs go
+    def __init__(self, log: Callable[[Event], None]) -> None:
+        self.log = log
+""",
         "SUM001": """\
 match status:
     case Status.ACTIVE: ...

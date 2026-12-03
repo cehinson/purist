@@ -20,6 +20,7 @@ from purist.syntax.classes import (
     base_name,
     class_names,
     declared_fields,
+    extends_base,
     is_abc_marked,
     methods,
     record_base,
@@ -260,7 +261,7 @@ def _check_replaced(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
     found = []
     reported: set[str] = set()
     for method in methods(node):
-        if _is_dunder(method.name) or _extends(method) or method.name in reported:
+        if _is_dunder(method.name) or extends_base(method) or method.name in reported:
             continue  # a property's getter and setter are one method
         base = next((e for e in bases if method.name in e.logic_methods), None)
         if base is not None:
@@ -271,19 +272,6 @@ def _check_replaced(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
             found.append(ctx.diagnostic(INH004, method, what))
             reported.add(method.name)
     return tuple(found)
-
-
-def _extends(method: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """The override calls the base's version: `super().name(...)`."""
-    return any(
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr == method.name
-        and isinstance(node.func.value, ast.Call)
-        and isinstance(node.func.value.func, ast.Name)
-        and node.func.value.func.id == "super"
-        for node in ast.walk(method)
-    )
 
 
 # --- INH005 -------------------------------------------------------------------------

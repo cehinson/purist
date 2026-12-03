@@ -637,5 +637,108 @@ def checkout(order: Order, clock: Clock, now: float, head: Node) -> int:  # E: D
         )
 
 
+class Di004Test(RuleTestCase):
+    rules = di.RULES
+
+    SOURCE: Final = """
+        import logging
+        from pathlib import Path
+
+        logger = logging.getLogger(__name__)
+
+        class Handler:
+            def log(self, event: str) -> None:
+                print(event)
+
+            def handle(self, event: str) -> int:
+                self.log(event)
+                return len(event)
+
+        class AuditHandler(Handler):  # E: DI004
+            def log(self, event: str) -> None:
+                Path("audit.log").write_text(event)
+
+        class LoggedHandler(Handler):  # E: DI004
+            def log(self, event: str) -> None:
+                logger.info("%s", event)
+
+        class AlsoLogged(Handler):
+            def log(self, event: str) -> None:
+                super().log(event)
+                logger.info("%s", event)
+
+        class Silent(Handler):
+            def log(self, event: str) -> None:
+                pass
+
+        class Named(Handler):
+            def log(self, event: str) -> None:
+                print("named", event)
+
+            def name(self) -> str:
+                return "named"
+
+        class Prefixed(Handler):
+            prefix = "> "
+
+            def log(self, event: str) -> None:
+                print(self.prefix + event)
+
+        class Hook:
+            def log(self, event: str) -> None:
+                raise NotImplementedError
+
+        class Printed(Hook):
+            def log(self, event: str) -> None:
+                print(event)
+
+        class Counter:
+            def __init__(self) -> None:
+                self.count = 0
+
+            def step(self) -> None:
+                self.count += 1
+
+        class Double(Counter):
+            def step(self) -> None:
+                self.count += 2
+
+        class Waiter:
+            async def wait(self) -> int:
+                return await self.ready()
+
+            async def ready(self) -> int:
+                return 0
+
+        class Quick(Waiter):
+            async def wait(self) -> int:
+                return await self.ready() + 1
+        """
+
+    def test_subclass_that_only_swaps_an_effect_reported(self) -> None:
+        self.assert_typed_marks(self.SOURCE, zone=Zone.SHELL)
+        self.assert_typed_marks(self.SOURCE.replace("  # E: DI004", ""), is_test=True)
+        library = dataclasses.replace(DEFAULT_CONFIG, kind=ProjectKind.LIBRARY)
+        unmarked = self.SOURCE.replace("  # E: DI004", "")
+        self.assert_typed_marks(unmarked, zone=Zone.SHELL, config=library)
+
+    def test_message_names_the_bases_and_methods(self) -> None:
+        source = (
+            "class A:\n"
+            "    def a(self) -> None:\n        print('a')\n"
+            "    def b(self) -> None:\n        print('b')\n"
+            "class B:\n"
+            "    def c(self) -> None:\n        print('c')\n"
+            "class C(A, B):\n"
+            "    def a(self) -> None:\n        print('A')\n"
+            "    def b(self) -> None:\n        print('B')\n"
+            "    def c(self) -> None:\n        print('C')\n"
+        )
+        (found,) = run_typed(source, self.rules, zone=Zone.SHELL)
+        self.assertEqual(
+            found.what, "`C` subclasses `A` and `B` only to change the effect of `a`, `b` and `c`"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
