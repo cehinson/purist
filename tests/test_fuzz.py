@@ -11,6 +11,8 @@ from purist.check import Source, check_sources, with_line_text
 from purist.config.model import Config
 from purist.output.formats import render_json, render_text
 from purist.semantic.allowlist import Allowlist
+from purist.semantic.backend import TypesStopped
+from purist.semantic.facts import TypeFacts
 from tests.strategies import programs
 
 CONFIGS: Final = (
@@ -52,7 +54,10 @@ def test_fuzz_type_tier_random_programs_no_crash(stdlib_allowlist: Allowlist, te
         (root / "app" / "__init__.py").write_text("", encoding="utf-8")
         (package / "__init__.py").write_text("", encoding="utf-8")
         (package / "mod.py").write_text(text, encoding="utf-8")
-        facts = MypyBackend().analyze((package / "mod.py",), root)
+        try:
+            facts: TypeFacts | None = MypyBackend().analyze((package / "mod.py",), root)
+        except TypesStopped:
+            facts = None  # mypy rejects the program outright: the syntax tier still runs
     for config in CONFIGS:
         found = check_sources((_source(text),), config, facts, allowlist=stdlib_allowlist)
         render_text(with_line_text(found, (_source(text),)))

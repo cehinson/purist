@@ -158,6 +158,32 @@ class MypyBackendTest(unittest.TestCase):
                 (error,) = MypyBackend().analyze((root / "m.py",), root).type_errors
                 self.assertIn("[assignment]", error.what)
 
+    def test_analyze_two_files_with_one_module_name_keeps_types_for_the_rest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for folder in ("app", "examples/one", "examples/two"):
+                (root / folder).mkdir(parents=True)
+            (root / "app" / "core.py").write_text("x: int = 1\n", encoding="utf-8")
+            (root / "examples/one/handlers.py").write_text("y = 1\n", encoding="utf-8")
+            (root / "examples/two/handlers.py").write_text("z = 1\n", encoding="utf-8")
+            files = tuple(sorted(root.rglob("*.py")))
+            facts = MypyBackend().analyze(files, root)
+        self.assertIn("core", facts.modules)
+        self.assertIn("handlers", facts.modules)
+        (note,) = facts.notes
+        self.assertIn("`handlers`", note)
+
+    def test_analyze_file_mypy_stops_on_is_left_out_with_a_note(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "bad.py").write_text("def f(:\n", encoding="utf-8")
+            (root / "good.py").write_text("x: int = 1\n", encoding="utf-8")
+            facts = MypyBackend().analyze((root / "bad.py", root / "good.py"), root)
+        self.assertIn("good", facts.modules)
+        self.assertNotIn("bad", facts.modules)
+        (note,) = facts.notes
+        self.assertIn("bad.py", note)
+
     def test_analyze_reads_mypy_ini_before_pyproject(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
