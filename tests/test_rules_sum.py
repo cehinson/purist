@@ -7,7 +7,7 @@ from purist.syntax.classes import class_entries
 from purist.syntax.engine import run_syntax_rules
 from purist.syntax.index import build_index
 from purist.syntax.rules import sumtypes
-from tests.support import DEFAULT_CONFIG, RuleTestCase, make_context
+from tests.support import DEFAULT_CONFIG, RuleTestCase, make_context, run
 
 
 class Sum004Test(RuleTestCase):
@@ -40,7 +40,7 @@ class Sum004Test(RuleTestCase):
                 def render(self) -> str: ...
 
             @dataclass
-            class Note(Draft):  # E: SUM004
+            class Note(Draft):  # a record's fields are declared, not hidden state
                 def render(self) -> str:
                     return self.text
 
@@ -71,9 +71,19 @@ class Sum004Test(RuleTestCase):
             from typing import Protocol
 
             class BaseHandler:
+                def __init__(self): self.handled = 0
                 def log(self): ...
 
             class OrderHandler(BaseHandler):  # E: SUM004
+                pass
+
+            class UrgentHandler(OrderHandler):  # E: SUM004
+                pass
+
+            class Helpers:
+                def log(self): ...
+
+            class Logged(Helpers):
                 pass
 
             @dataclass(frozen=True)
@@ -81,7 +91,7 @@ class Sum004Test(RuleTestCase):
                 name: str
 
             @dataclass(frozen=True)
-            class Circle(Shape):  # E: SUM004
+            class Circle(Shape):
                 radius: float
 
             class Handler(Protocol):
@@ -154,22 +164,28 @@ class Sum004Test(RuleTestCase):
                     return song
 
             class HalfDone:
+                def __init__(self) -> None:
+                    self.name = "half"
+
                 def get(self) -> str:
                     raise NotImplementedError
 
-                def name(self) -> str:
-                    return "half"
+                def label(self) -> str:
+                    return self.name
 
             class Done(HalfDone):  # E: SUM004
                 pass
 
             class NoMethods:
-                pass
+                count = 0
 
             class Empty(NoMethods):  # E: SUM004
                 pass
 
             class Other:
+                def __init__(self) -> None:
+                    self.seen = 0
+
                 def get(self) -> str:
                     raise ValueError
 
@@ -182,7 +198,7 @@ class Sum004Test(RuleTestCase):
     def test_sum004_library_users_extend_by_subclassing(self) -> None:
         source = """
             class Command:
-                def invoke(self): ...
+                def __init__(self): self.params = []
 
             class Group(Command):  # {mark}
                 pass
@@ -191,8 +207,23 @@ class Sum004Test(RuleTestCase):
         library = dataclasses.replace(DEFAULT_CONFIG, kind=ProjectKind.LIBRARY)
         self.assert_marks(source.format(mark="extension"), zone=Zone.SHELL, config=library)
 
+    def test_message_names_where_the_state_comes_from(self) -> None:
+        source = (
+            "class A:\n    def __init__(self): self.n = 0\n"
+            "class B(A):\n    pass\n"
+            "class C(B):\n    pass\n"
+        )
+        found = run(source, self.rules, zone=Zone.SHELL)
+        self.assertEqual(
+            [d.what for d in found],
+            [
+                "`B` inherits mutable state from `A`",
+                "`C` inherits mutable state from `A`, through `B`",
+            ],
+        )
+
     def test_bases_from_other_files_use_the_index(self) -> None:
-        other = make_context("class Base:\n    pass\n", zone=Zone.SHELL, module="app.base")
+        other = make_context("class Base:\n    count = 0\n", zone=Zone.SHELL, module="app.base")
         index = build_index(class_entries(other))
         ctx = make_context(
             "from app.base import Base\n\nclass Child(Base):\n    pass\n",

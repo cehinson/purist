@@ -22,9 +22,6 @@ class Kind(Enum):
     UNKNOWN = "class with unknown bases"
 
 
-SUBCLASSABLE: Final = frozenset({Kind.PROTOCOL, Kind.EXCEPTION, Kind.ENUM, Kind.UNKNOWN})
-
-
 @final
 @dataclass(frozen=True, slots=True)
 class ClassEntry:
@@ -36,6 +33,8 @@ class ClassEntry:
     """An ABC with an abstract method and no state (see `classes.is_interface`)."""
     bases: tuple[str, ...] = ()
     """Full names of the direct bases."""
+    holds_state: bool = False
+    """It defines variables, in its body or on `self` (see `classes.holds_state`)."""
     abc_marked: bool = False
     """`ABC`, `ABCMeta` or `Protocol` among its own bases or metaclass."""
     is_record: bool = False
@@ -51,8 +50,24 @@ class ClassEntry:
 
     @property
     def subclassable(self) -> bool:
-        """Whether other classes may inherit from this one."""
-        return self.is_interface or self.kind in SUBCLASSABLE
+        """Whether other classes may inherit from this one: anything but a plain class
+        that holds state, unless it is an interface."""
+        return self.is_interface or not (self.kind is Kind.PLAIN and self.holds_state)
+
+    def stateful_base(self, index: ProjectIndex) -> ClassEntry | None:
+        """This class, or the nearest project class it inherits from, that may not be
+        subclassed: where a subclass would inherit mutable state."""
+        seen: set[str] = set()
+        pending = [self.qualname]
+        while pending:
+            entry = index.classes.get(pending.pop(0))
+            if entry is None or entry.qualname in seen:
+                continue
+            if not entry.subclassable:
+                return entry
+            seen.add(entry.qualname)
+            pending.extend(entry.bases)
+        return None
 
 
 @final

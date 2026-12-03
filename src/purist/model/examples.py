@@ -226,12 +226,14 @@ type Shape = Circle | Square           # ✅ a closed union
 def area(shape: Shape) -> float: ...
 """,
         "SUM004": """\
-class BaseHandler:            # ❌ a concrete class used as a base
-    def log(self) -> None: ...
+class BaseHandler:                # ❌ OrderHandler inherits `handled`
+    def __init__(self) -> None:
+        self.handled = 0
 class OrderHandler(BaseHandler): ...
 
-class Handler(Protocol):      # ✅
-    def handle(self, e: Event) -> Outcome: ...
+class OrderHandler:               # ✅ holds a handler instead
+    def __init__(self, handler: BaseHandler) -> None:
+        self.handler = handler
 """,
         "SUM005": """\
 match result:      # ❌ `Failed` has no case

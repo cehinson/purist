@@ -352,6 +352,7 @@ def class_entries(ctx: FileContext) -> tuple[ClassEntry, ...]:
             abc_marked=is_abc_marked(stmt, ctx)
             or any(base_name(base, ctx) in PROTOCOL_BASES for base in stmt.bases),
             is_record=record_decorator(stmt, ctx) is not None,
+            holds_state=holds_state(stmt, ctx),
             init_sets=init_sets(stmt, ctx),
             class_names=class_names(stmt),
             reads=tuple((method.name, self_reads(method)) for method in _methods(stmt)),
