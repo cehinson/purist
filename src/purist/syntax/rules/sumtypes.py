@@ -76,7 +76,7 @@ SUM004: Final = RuleMeta(
     level=Level.SYNTAX,
     why="inheriting from a concrete class spreads behavior across files and keeps types open.",
     fix="share behavior by composition; model variants as a union of final classes; "
-    "use a Protocol for interfaces.",
+    "use a Protocol or an ABC for interfaces.",
 )
 
 

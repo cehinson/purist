@@ -573,7 +573,22 @@ class TypeJudge:
             return None  # a pydantic config purist could not resolve
         if facts.frozen_record is False:
             return _Culprit(label, "is not frozen", unfrozen=name)
+        if self._is_stateless_interface(facts):
+            return None  # like a first-party protocol: the classes implementing it are checked
         return _Culprit(label, "is not a frozen value class")
+
+    def _is_stateless_interface(self, facts: ClassFacts) -> bool:
+        """A first-party abstract class that, with its first-party bases, defines no
+        variables."""
+        return (
+            facts.is_abstract
+            and self._is_first_party(facts)
+            and not any(
+                f.has_state
+                for a in facts.ancestors
+                if (f := self.classes.get(a)) is not None and self._is_first_party(f)
+            )
+        )
 
     def _field_culprit(
         self, facts: ClassFacts, seen: frozenset[str], *, ok: _Lenience

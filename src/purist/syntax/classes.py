@@ -170,8 +170,10 @@ def local_exception_names(tree: ast.Module, ctx: FileContext) -> frozenset[str]:
 
 
 def is_interface(cls: ast.ClassDef, ctx: FileContext) -> bool:
-    """An ABC whose methods are all abstract, or a class whose public methods all just
-    `raise NotImplementedError`: the interface Python wrote before `abc`."""
+    """An ABC whose methods are all abstract, an ABC with an abstract method and no state
+    of its own (abstract hooks beside concrete methods built on them), or a class whose
+    public methods all just `raise NotImplementedError`: the interface Python wrote before
+    `abc`."""
     methods = tuple(s for s in cls.body if isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef))
     public = tuple(method for method in methods if not method.name.startswith("_"))
     if public and all(only_raises_not_implemented(method.body, ctx) for method in public):
@@ -182,9 +184,22 @@ def is_interface(cls: ast.ClassDef, ctx: FileContext) -> bool:
     )
     if not any(name in ABC_MARKERS for name in markers):
         return False
-    return bool(methods) and all(
+    abstract = tuple(
         any(ctx.qualified_name(d) in ABSTRACT_DECORATORS for d in method.decorator_list)
         for method in methods
+    )
+    return bool(methods) and (all(abstract) or (any(abstract) and not holds_state(cls)))
+
+
+def holds_state(cls: ast.ClassDef) -> bool:
+    """The class defines variables: in its body, or through `self.x = ...` in a method."""
+    in_body = any(isinstance(s, ast.Assign | ast.AnnAssign | ast.AugAssign) for s in cls.body)
+    return in_body or any(
+        isinstance(node, ast.Attribute)
+        and isinstance(node.ctx, ast.Store)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "self"
+        for node in ast.walk(cls)
     )
 
 

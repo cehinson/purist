@@ -116,6 +116,46 @@ class Imm004And005Test(RuleTestCase):
             """,
         )
 
+    def test_imm005_abstract_class_without_state_is_a_value(self) -> None:
+        self.assert_typed_marks(
+            """
+            from abc import ABC, abstractmethod
+
+            class Shape(ABC):
+                @abstractmethod
+                def area(self) -> float: ...
+
+                def double(self) -> float:
+                    return 2 * self.area()
+
+            class Square(Shape):
+                @abstractmethod
+                def side(self) -> float: ...
+
+            class Counter(ABC):
+                def __init__(self) -> None:
+                    self.count = 0
+
+                @abstractmethod
+                def step(self) -> None: ...
+
+            class Named(Shape):
+                label = "x"
+
+                @abstractmethod
+                def name(self) -> str: ...
+
+            def area(shape: Shape, square: Square) -> float:
+                return shape.area() + square.side()
+
+            def step(counter: Counter) -> None:  # E: IMM005
+                counter.step()
+
+            def name(named: Named) -> str:  # E: IMM005
+                return named.name()
+            """,
+        )
+
     def test_imm004_shell_is_not_checked(self) -> None:
         self.assert_typed_marks("def tags() -> list[str]:\n    return []\n", zone=Zone.SHELL)
 
