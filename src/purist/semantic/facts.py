@@ -5,6 +5,8 @@ see a backend's types. Expression types are keyed by source span, which matches 
 `ast` spans the rules already walk.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import final
@@ -19,7 +21,7 @@ class NamedT:
     """An instance of a class with type arguments, e.g. `NamedT("builtins.list", (INT,))`."""
 
     fullname: str
-    args: tuple["TypeRef", ...] = ()
+    args: tuple[TypeRef, ...] = ()
     alias: str | None = field(default=None, compare=False)
     """The type alias it was written as (`JsonValue`), for messages. Not part of equality."""
 
@@ -29,7 +31,7 @@ class NamedT:
 class TupleT:
     """A tuple. `variadic` means `tuple[T, ...]`, with `items == (T,)`."""
 
-    items: tuple["TypeRef", ...]
+    items: tuple[TypeRef, ...]
     variadic: bool
 
 
@@ -38,7 +40,7 @@ class TupleT:
 class UnionT:
     """A union of types."""
 
-    members: tuple["TypeRef", ...]
+    members: tuple[TypeRef, ...]
     alias: str | None = field(default=None, compare=False)
     """The type alias it was written as (`Detail`), for messages. Not part of equality."""
 

@@ -4,6 +4,8 @@ These are purist's own rules about types. Backends only describe types; they nev
 decide whether one is immutable.
 """
 
+from __future__ import annotations
+
 import dataclasses
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -173,7 +175,7 @@ class TypeJudge:
     service_interfaces: frozenset[str] = frozenset()
     """First-party interfaces that a service implements (`with_service_interfaces`)."""
 
-    def with_service_interfaces(self) -> "TypeJudge":
+    def with_service_interfaces(self) -> TypeJudge:
         """This judge, knowing which interfaces are service interfaces.
 
         An interface is one if a class implementing it is a service. That class may be a
