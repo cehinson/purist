@@ -37,9 +37,9 @@ def summary(
     fixed: Sequence[Diagnostic] | None = None,
 ) -> str:
     """How the check went: one line, and above `TABLE_FROM` findings a table by rule with
-    where each clusters in test code before it, and what to do next after it. `baselined` is how many
-    findings the baseline hides, and None without a baseline. `tests` is the `tests`
-    setting. `fixed` is what `--fix` fixed, and None when it didn't run: the line then
+    where each clusters in test code before it, and what to do next after it. `baselined`
+    is how many findings the baseline hides, and None without a baseline. `tests` is the
+    `tests` setting. `fixed` is what `--fix` fixed, and None when it didn't run: the line then
     starts with the fixes, and `diagnostics` are what remains."""
     hidden = f" ({baselined:,} more in the baseline)" if baselined else ""
     done = f"{fixed_note(fixed)} " if fixed else ""

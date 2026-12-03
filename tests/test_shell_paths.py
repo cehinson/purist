@@ -257,14 +257,24 @@ def test_changed_lines_git_missing_or_failing(
     monkeypatch.setenv("PATH", "")
     assert changed_lines(tmp_path, "HEAD") == GitError("git is not installed")
     monkeypatch.setenv("PATH", os.defpath)
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     real = git._git
 
     def ls_files_fails(root: Path, *args: str) -> str | GitError:
         return GitError("boom") if args[0] == "ls-files" else real(root, *args)
 
+    no_repo = changed_lines(tmp_path, "HEAD")
+    assert isinstance(no_repo, GitError)
+    assert no_repo.message.startswith("not a git repository"), no_repo
+    assert "\n" not in no_repo.message
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    commit = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*commit, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    assert changed_lines(tmp_path, "origin/nope") == GitError(
+        "no branch, tag or commit named `origin/nope` (try `git fetch` if it is on a remote)"
+    )
     monkeypatch.setattr(git, "_git", ls_files_fails)
-    assert changed_lines(tmp_path, "--cached") == GitError("boom")
+    assert changed_lines(tmp_path, "HEAD") == GitError("boom")
 
 
 def test_check_unresolved_imports_warned_by_why(
@@ -341,3 +351,12 @@ def test_module_names_with_src_as_a_root_or_a_package(tmp_path: Path) -> None:
     (tmp_path / "src" / "__init__.py").write_text("", encoding="utf-8")  # `import src.app`
     assert module_name(file, tmp_path, Config()) == ("src.app.core", False)
     assert module_name(tmp_path / "src" / "__init__.py", tmp_path, Config()) == ("src", True)
+
+
+def test_cli_without_a_command_prints_the_help(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _ = run_cli(tmp_path, monkeypatch, capsys)
+    assert code == 2
+    assert out.startswith("usage: purist")
+    assert "check     check files for problems" in out
