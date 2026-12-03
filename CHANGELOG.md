@@ -26,6 +26,10 @@ Earlier entries use the new name.
 
 ### Better checks
 
+- **SUM002** also reports a single `isinstance` on a closed type that decides an `if`,
+  `while` or conditional expression, naming the variants that fall through. When the check
+  picks one variant and gives the rest a default, it suggests a helper function written as
+  a full `match`, or names the project's existing one.
 - Purity counts changes to shared state (module-level values, class attributes, imported
   modules) and calls to methods that change an object the function was given.
 - Which libraries do I/O is also worked out from their installed source. The result is

@@ -610,12 +610,21 @@ match status:
 ### SUM002 — Dispatch on a closed type uses `match`
 **Zones:** all · **Level:** T
 
-`if`/`elif` chains are not checked for missing cases. Two or more branches that test the
-same closed value against its cases should be a `match`.
+`if`/`elif` chains and `isinstance` checks are not checked for missing cases. Two or more
+branches that test the same closed value against its cases should be a `match`, and so
+should a single `isinstance` that decides an `if`, a `while` or a conditional expression:
+the variants it doesn't name fall through to code written for the others. When the check
+picks one variant and gives the rest a default, write the choice once as a function that
+matches every variant (`def as_circle(shape: Shape) -> Circle | None`); the finding names
+such a function when the project has one. `assert isinstance(...)` and comprehension
+filters are not reported.
 
 ```python
 if isinstance(shape, Circle): ...
 elif isinstance(shape, Square): ...   # ❌
+
+if not isinstance(shape, Circle):     # ❌ every other shape gets 0
+    return 0
 
 match shape:
     case Circle(r): ...
