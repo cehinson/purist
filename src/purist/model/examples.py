@@ -265,6 +265,36 @@ class Payment:                                       # ❌
 
 type Payment = CardPayment | BankPayment             # ✅ each case has its fields required
 """,
+        "SUM008": """\
+def handle(event: Event) -> str:                 # ❌ Event is a base class
+    if isinstance(event, Placed): ...
+    elif isinstance(event, Cancelled): ...
+
+type Event = Placed | Cancelled                  # ✅
+def handle(event: Event) -> str:
+    match event:
+        case Placed(): ...
+        case Cancelled(): ...
+""",
+        "SUM009": """\
+@dataclass(frozen=True)
+class Result:                                    # ❌
+    ok: bool
+    value: int | None
+    error: str | None
+
+def parse(text: str) -> tuple[bool, int | None]: # ❌
+
+type Result = Ok | Failed                        # ✅ Ok(value), Failed(error)
+""",
+        "SUM011": """\
+if item["type"] == "keyboard": ...               # ❌
+elif item["type"] == "mouse": ...
+
+match parse_input(item):                         # ✅ KeyboardInput | MouseInput
+    case KeyboardInput(key=key): ...
+    case MouseInput(x=x, y=y): ...
+""",
         "ERR001": """\
 try:
     ...
