@@ -46,6 +46,8 @@ check: lint test selfcheck ## Run lint, tests and selfcheck
 
 VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
 release: check ## Build the package, install it in a fresh environment and run it
+	@! grep -q '^## Unreleased' CHANGELOG.md || \
+		{ echo "CHANGELOG.md has '## Unreleased': set the version in pyproject.toml and use it as that heading"; exit 1; }
 	rm -rf dist
 	uv build -q
 	@tmp=$$(mktemp -d); \

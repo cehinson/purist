@@ -59,11 +59,13 @@ def test_readme_lists_every_setting() -> None:
 
 
 def test_changelog_starts_with_the_current_version() -> None:
+    # Changes since the last release go under `## Unreleased`, above it; `make release`
+    # refuses to build while that heading is there.
     project = tomllib.loads((_root() / "pyproject.toml").read_text(encoding="utf-8"))
     changelog = (_root() / "CHANGELOG.md").read_text(encoding="utf-8")
-    first = re.search(r"^## (\S+)", changelog, re.MULTILINE)
-    assert first is not None
-    assert first.group(1) == project["project"]["version"]
+    headings = re.findall(r"^## (\S+)", changelog, re.MULTILINE)
+    released = headings[1:] if headings[:1] == ["Unreleased"] else headings
+    assert released[:1] == [project["project"]["version"]]
 
 
 def test_pre_commit_hooks_run_valid_commands() -> None:

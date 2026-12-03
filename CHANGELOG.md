@@ -3,6 +3,33 @@
 All notable changes to purist. Versions follow [semantic versioning](https://semver.org/);
 before 1.0, a minor version may add rules or change what a rule reports.
 
+## Unreleased
+
+### New rules
+
+- **INH001 to INH006**: a subclass and its base that silently disagree.
+  - INH001: `__init__` skips the base's, leaving an attribute an inherited method reads
+    unset.
+  - INH002: a dataclass's subclass isn't a dataclass, so its annotations aren't fields.
+  - INH003: a method misspells the base method it means to override (`heder`, `setup`).
+  - INH005: `@abstractmethod` in a class that isn't an `ABC`, which Python doesn't enforce.
+  - Off by default: INH004 (a subclass replaces base logic that isn't abstract, a hook or
+    `@final`) and INH006 (a class leaves abstract methods unimplemented and nothing
+    subclasses it).
+
+### Better checks
+
+- **ABCs are interfaces**, as Protocols are: an ABC with an abstract method and no state of
+  its own may be subclassed (SUM004) and used in core (IMM001). A frozen-dataclass ABC may
+  be a base. `Final` constants and `ClassVar`s declared without a value aren't state.
+- **A class without state is immutable** (IMM004, IMM005, MOD001). In an application, a
+  parameter typed as a base class is immutable when every project subclass is; in a
+  library, or for an ABC given virtual subclasses with `.register`, it is judged like a
+  Protocol.
+- IMM006 no longer offers `Final` for annotations in a dataclass's undecorated subclass,
+  which hid that they aren't fields (INH002 reports them).
+- SUM003, SUM004, DI002 and IMM001 messages name ABCs next to Protocols.
+
 ## 0.5.0
 
 Renamed from strictpy to **purist**: the package, the `purist` command, the
