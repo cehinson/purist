@@ -89,6 +89,9 @@ Earlier entries use the new name.
 
 ### Commands and settings
 
+- A `src/` folder with an `__init__.py` is a package the project imports by name
+  (`from src.app import x`), not a source root: its modules are named `src.app`, so
+  zone entries and imports match them.
 - Rule IDs in `disable` and `enable` that aren't rules are a configuration error, like
   unknown keys. A `core`, `kernel` or `composition_root` entry that matches no module is
   warned about when checking the whole project.

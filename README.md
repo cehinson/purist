@@ -121,7 +121,7 @@ Settings go in `[tool.purist]` in `pyproject.toml`.
 | `framework_globals` | `[]` | Library classes the shell may create at module level. |
 | `not_resources` | `[]` | Classes with `close()` that don't need a `with` block. |
 | `resources` | `[]` | Subclasses of those that do. |
-| `source_roots` | `["src", "."]` | Where module names start. |
+| `source_roots` | `["src", "."]` | Where module names start. A folder with an `__init__.py` is a package, not a root. |
 | `exclude` | `[]` | Paths never checked. |
 | `enable` | `[]` | Rules that are off by default, to turn on. |
 | `disable` | `[]` | Rules to turn off. |
