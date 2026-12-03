@@ -21,7 +21,7 @@ def discover(paths: tuple[Path, ...], root: Path, config: Config) -> tuple[Path,
     for path in paths:
         resolved = path.resolve()
         if resolved.is_file() and resolved.suffix == ".py":
-            if not _under(relative_display(resolved, root), config.exclude):
+            if not is_under(relative_display(resolved, root), config.exclude):
                 found.add(resolved)
         elif resolved.is_dir():
             found.update(
@@ -50,7 +50,7 @@ def load_sources(
                 path=display,
                 module=module,
                 is_package=is_package,
-                is_core_test=_under(display, config.core_tests),
+                is_core_test=is_under(display, config.core_tests),
                 text=text,
                 is_test=is_test_path(display, config.tests),
             )
@@ -115,7 +115,7 @@ def relative_display(file: Path, root: Path) -> str:
         return file.as_posix()
 
 
-def _under(display: str, prefixes: tuple[str, ...]) -> bool:
+def is_under(display: str, prefixes: tuple[str, ...]) -> bool:
     """True if a project-relative path is one of `prefixes` or inside one of them."""
     return any(
         display == prefix.rstrip("/") or display.startswith(prefix.rstrip("/") + "/")
@@ -127,4 +127,4 @@ def _skipped(file: Path, start: Path, root: Path, config: Config) -> bool:
     parts = file.relative_to(start).parts[:-1]
     if any(part.startswith(".") or part in SKIPPED_DIRECTORIES for part in parts):
         return True
-    return _under(relative_display(file, root), config.exclude)
+    return is_under(relative_display(file, root), config.exclude)
