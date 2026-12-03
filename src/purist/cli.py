@@ -114,6 +114,8 @@ def _run(args: argparse.Namespace) -> int:
             sys.stdout.write(
                 "".join(f"{source_zone(s, config).value:7} {s.module}\n" for s in sources)
             )
+            if not (config.core or config.kernel or config.composition_root):
+                sys.stderr.write(NO_ZONES)
             return EXIT_CLEAN
         case "baseline":
             if config.baseline is None:  # before mypy runs, which takes a while
@@ -407,6 +409,11 @@ def _explain(rule_id: str) -> int:
     return EXIT_CLEAN
 
 
+NO_ZONES: Final = (
+    "purist: no zones are set, so every module is shell. Name the packages that hold "
+    'your domain logic in [tool.purist], e.g. `core = ["myapp.domain"]`, and the module '
+    'that wires the app as `composition_root = ["myapp.main"]`.\n'
+)
 EXAMPLES: Final = """\
 examples:
   purist check                         check the whole project (syntax + type rules)
