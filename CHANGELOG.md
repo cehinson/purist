@@ -42,7 +42,7 @@ Earlier entries use the new name.
   sqlite3 connection closed in `finally` is `contextlib.closing`.
 - Decorators count as part of a call. Calling a decorated function runs the decorator's
   wrapper, so a pure body under `@retry` that sleeps or logs to a file is no longer
-  called pure (USE001, PAR001, `zones --suggest`), and EFF002 reports an impure decorator
+  called pure (USE001, PAR001), and EFF002 reports an impure decorator
   on a core function. Decorators that cache, make methods or properties, or only inform
   the type checker change nothing. Calls to `functools.cache` functions are now judged
   by the function itself; they were unknown before.
@@ -89,8 +89,6 @@ Earlier entries use the new name.
 
 ### Commands and settings
 
-- `purist zones --suggest` lists modules that are ready to be core: pure, and with
-  nothing more the core rules would report. Modules that are close come with what to fix.
 - `purist check` ends with a summary by rule, showing what `--fix` handles and where a
   rule's findings cluster.
 - New setting `enable` for rules that are off by default.

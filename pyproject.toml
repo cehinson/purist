@@ -59,7 +59,6 @@ core = [
     "purist.model",
     "purist.output",
     "purist.semantic",
-    "purist.suggest",
     "purist.suppress",
     "purist.syntax",
 ]
