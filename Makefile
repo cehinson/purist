@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install format lint test versions mypy-latest selfcheck check release
+.PHONY: help install hooks format lint test versions mypy-latest selfcheck check release
 
 # purist supports Python 3.12 and newer. `make versions` runs the tests on each one.
 PYTHONS := 3.12 3.13 3.14 3.15
@@ -11,6 +11,9 @@ help: ## Show available targets
 
 install: ## Install dev tools (ruff, mypy, pytest, hypothesis) into .venv
 	uv sync
+
+hooks: ## Install the git hooks: format, lint and types on commit, tests on push
+	uv run pre-commit install
 
 format: ## Format code and apply safe lint fixes
 	uv run ruff format .

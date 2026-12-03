@@ -1,0 +1,58 @@
+# Hooks run the project's own tools (`uv run`), at the versions in uv.lock.
+# Install with `make hooks`.
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+default_stages: [pre-commit]
+
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format --force-exclude
+        language: system
+        types: [python]
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix --force-exclude
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy
+        entry: uv run mypy
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: purist
+        name: purist
+        entry: uv run purist check
+        language: system
+        types: [python]
+        exclude: ^tests/corpus/
+        require_serial: true
+
+      - id: commit-type
+        name: 'commit message is "type: description"'
+        entry: '\A(feat|fix|docs|test|refactor|perf|build|chore)(\([\w-]+\))?!?: \S'
+        language: pygrep
+        args: [--multiline, --negate]
+        stages: [commit-msg]
+      - id: no-claude-attribution
+        name: commit message has no Claude attribution
+        entry: '(?i)(co-authored-by:.*claude|generated with .*claude|noreply@anthropic\.com)'
+        language: pygrep
+        stages: [commit-msg]
+
+      - id: tests
+        name: tests with 100% coverage
+        entry: uv run pytest -q -n auto --cov
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+      - id: selfcheck
+        name: purist on src and tests
+        entry: uv run purist check src tests
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]

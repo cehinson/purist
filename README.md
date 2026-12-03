@@ -249,6 +249,7 @@ The type check takes a few seconds on a mid-sized project (about 4 s for purist'
 
 ```sh
 make install   # set up .venv
+make hooks     # git hooks: format, lint, types on commit; tests on push
 make check     # lint, tests with full coverage, and purist on itself
 make versions  # tests on every supported Python
 make release   # build the package and test it in a fresh environment
