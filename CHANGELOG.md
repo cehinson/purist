@@ -5,6 +5,11 @@ before 1.0, a minor version may add rules or change what a rule reports.
 
 ## Unreleased
 
+### New rules
+
+- **PAR003**: a lock, event or queue a function makes and keeps to itself. A new lock on
+  each call guards nothing; make it once and pass it in.
+
 ### Fixes
 
 - **MYPY reports only the files the project's mypy checks**: those in mypy's `files`

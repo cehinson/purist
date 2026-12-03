@@ -196,7 +196,7 @@ first call, listing the lines of the others.
 | DI | Services get their dependencies passed in, typed as interfaces. |
 | SUM | States are closed types, and every `match` on one handles every case. |
 | ERR | Failures are values in core. Catch-alls live only in the composition root. |
-| PAR | Work sent to threads and processes is pure, and so are its arguments. |
+| PAR | Work sent to threads and processes is pure, and so are its arguments. Locks and queues are shared. |
 | RES | Anything with a lifetime is managed by a context manager. |
 | USE | Results are used: a pure call's result, and every returned failure. |
 | AIO | Async code doesn't block on I/O. |

@@ -1,11 +1,13 @@
-"""PAR: work handed to threads and processes shares nothing mutable. Core."""
+"""PAR: work handed to threads and processes shares nothing mutable, and what is made to
+be shared is shared. Core."""
 
 import ast
+import itertools
 from dataclasses import dataclass
 from enum import Enum
 from typing import Final, final
 
-from purist.config.model import Zone
+from purist.config.model import ALL_ZONES, Zone
 from purist.model.diagnostics import Diagnostic
 from purist.model.rules import Level, RuleMeta
 from purist.semantic.facts import (
@@ -20,12 +22,13 @@ from purist.semantic.facts import (
     TypeVarT,
     UnionT,
     UnknownT,
+    as_class_object,
     as_named,
 )
 from purist.semantic.properties import with_reason
 from purist.semantic.purity import CallSite, PurityTable, is_impure
 from purist.semantic.view import SemanticView
-from purist.syntax.context import FileContext
+from purist.syntax.context import FileContext, FunctionNode
 from purist.syntax.engine import Diagnostics, on_graph, on_typed
 
 EXECUTOR_BASES: Final = frozenset(
@@ -51,6 +54,18 @@ PAR002: Final = RuleMeta(
     level=Level.TYPED,
     why="a mutable argument is shared between workers, which is a data race.",
     fix="pass immutable values: `tuple(...)`, `frozenset(...)`, frozen dataclasses.",
+)
+
+
+PAR003: Final = RuleMeta(
+    id="PAR003",
+    title="Shared objects are shared",
+    zones=ALL_ZONES,
+    level=Level.TYPED,
+    why="a lock, event or queue coordinates only the code that holds the same instance; one "
+    "made for a single call has no other holder, so it guards or signals nothing.",
+    fix="make it once where its users are wired together (the composition root, or the "
+    "`__init__` of the object that owns it) and pass it in.",
 )
 
 
@@ -240,7 +255,66 @@ def _changed_receiver(
             return None
 
 
+def _check_shared_object(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    """A lock, event or queue made in a function that keeps it to itself."""
+    t = view.type_of(node)
+    if t is None or not view.judge.is_shared(t) or as_class_object(view.type_of(node.func)) is None:
+        return ()  # not made here: `hub.next_signal()` returns one the hub shares
+    shown = f"`{ast.unparse(node.func)}(...)`"
+    parent = ctx.parent(node)
+    match parent:
+        case ast.withitem(optional_vars=None):
+            what = f"{shown} makes a new object on each run, which no other code can hold"
+            return (ctx.diagnostic(PAR003, node, what),)
+        case (
+            ast.withitem(optional_vars=ast.Name(id=name))
+            | ast.Assign(targets=[ast.Name(id=name)])
+            | ast.AnnAssign(target=ast.Name(id=name))
+        ):
+            function = ctx.enclosing_function(node)
+            if function is None or not _kept_to_itself(name, function, ctx):
+                return ()
+            what = f"`{name}` is a new {shown} that never leaves this function"
+            return (ctx.diagnostic(PAR003, node, what),)
+        case _:
+            return ()  # returned, stored, passed on: shared with someone
+
+
+def _kept_to_itself(name: str, function: FunctionNode, ctx: FileContext) -> bool:
+    """Local `name` is used, and every use keeps it in `function`: it is entered with
+    `with`, or its methods are called. Passing it on, storing, returning or yielding it,
+    or a nested function or lambda using it, shares it."""
+    if any(
+        isinstance(node, ast.Global | ast.Nonlocal) and name in node.names
+        for node in ast.walk(function)
+    ):
+        return False
+    uses = tuple(
+        node
+        for node in ast.walk(function)
+        if isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Load)
+    )
+    return bool(uses) and all(_stays(use, function, ctx) for use in uses)
+
+
+def _stays(use: ast.Name, function: FunctionNode, ctx: FileContext) -> bool:
+    inner = itertools.takewhile(lambda a: a is not function, ctx.ancestors(use))
+    if any(isinstance(a, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) for a in inner):
+        return False  # captured by a nested function
+    parent = ctx.parent(use)
+    match parent:
+        case ast.withitem(context_expr=expr) if expr is use:
+            return True
+        case ast.Attribute(value=value) if value is use:
+            # `event.set()` keeps it here; `run(event.set)` hands the bound method on.
+            call = ctx.parent(parent)
+            return isinstance(call, ast.Call) and call.func is parent
+        case _:
+            return False
+
+
 RULES: Final = (
     on_graph(PAR001, ast.Call, _check_worker_function),
     on_typed(PAR002, ast.Call, _check_worker_arguments),
+    on_typed(PAR003, ast.Call, _check_shared_object),
 )
