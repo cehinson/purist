@@ -144,8 +144,9 @@ x = vendor.f(y)  # purist: allow[EFF002] reason="vendored, pure, not annotated"
 
 - purist uses mypy's internals, so it is tested with specific mypy versions (see `backends/support.py`).
 - With another version, purist prints a warning and tries anyway. If that fails, it runs the other rules.
-- mypy runs with the project's own mypy settings. Its errors are reported as `MYPY`.
-- purist warns when mypy can't find an imported package, or when many calls have no types.
+- mypy runs with the project's own mypy settings, found as mypy finds them: `mypy.ini`, `.mypy.ini`, `[tool.mypy]` in `pyproject.toml`, or `[mypy]` in `setup.cfg`.
+- If the project configures mypy, mypy's type errors are reported as `MYPY`. If not, mypy is only where purist gets its types, and its errors aren't reported.
+- purist names the imported packages mypy can't find once, at the start of the run, and says when many calls have no types.
 
 ## pre-commit
 
