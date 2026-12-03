@@ -14,6 +14,8 @@ before 1.0, a minor version may add rules or change what a rule reports.
   method or class attribute, or one read only by base methods that can't run on the
   subclass, because it overrides every method that calls them.
 - **SUM004** no longer reports a TypedDict's subclass: it only adds keys.
+- **SUM002** no longer reports `isinstance(x, kind)` where `kind` is a class chosen at
+  run time (`kind: type[P]`): that checks a value, it doesn't dispatch on a variant.
 
 ## 0.6.0
 
