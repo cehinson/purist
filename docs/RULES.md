@@ -586,6 +586,29 @@ def checkout(cart: Cart, clock: Clock) -> Decision: ...      # ❌
 def checkout(cart: Cart, now: datetime) -> Decision: ...     # ✅
 ```
 
+### DI004 — Effects are passed in, not chosen by subclassing
+**Zones:** all, not in tests · **Level:** G
+
+A subclass that only overrides methods with an effect (I/O, output, logging, or a change
+to shared state) to do another effect, adding no state or methods of its own, chooses a
+dependency by inheritance: where logs go, which file is written. Each new target needs a
+new class, and the choice is fixed in code instead of the composition root. An override
+that calls `super()` adds to the base and isn't reported; nor is implementing a hook or an
+abstract method, or a subclass in a library outside core.
+
+```python
+class Handler:
+    def log(self, event: Event) -> None:
+        print(event)
+class AuditHandler(Handler):                       # ❌ exists only to log elsewhere
+    def log(self, event: Event) -> None:
+        audit_file.write(str(event))
+
+class Handler:                                     # ✅ the root picks where logs go
+    def __init__(self, log: Callable[[Event], None]) -> None:
+        self.log = log
+```
+
 ---
 
 ## SUM: sum types and matching

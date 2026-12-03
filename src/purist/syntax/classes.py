@@ -402,6 +402,20 @@ def methods(cls: ast.ClassDef) -> tuple[ast.FunctionDef | ast.AsyncFunctionDef, 
     return _methods(cls)
 
 
+def extends_base(method: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """The override calls the base's version, `super().name(...)`: it adds to it rather
+    than replacing it."""
+    return any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == method.name
+        and isinstance(node.func.value, ast.Call)
+        and isinstance(node.func.value.func, ast.Name)
+        and node.func.value.func.id == "super"
+        for node in ast.walk(method)
+    )
+
+
 def registered_names(ctx: FileContext) -> tuple[str, ...]:
     """What `X.register(...)` or `@X.register` names in this file, resolved: the classes
     among them are ABCs given virtual subclasses."""

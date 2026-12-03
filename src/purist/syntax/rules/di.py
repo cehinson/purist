@@ -1,6 +1,7 @@
 """DI: dependency injection. Services are built in the root and passed in. Core."""
 
 import ast
+from collections.abc import Sequence
 from typing import Final
 
 from purist.config.model import ALL_ZONES, NOT_ROOT, PURE_ZONES, ProjectKind, Zone, zone_of
@@ -22,9 +23,12 @@ from purist.semantic.facts import (
     as_class_object,
 )
 from purist.semantic.properties import TypeJudge
+from purist.semantic.purity import PurityTable
 from purist.semantic.view import SemanticView
+from purist.syntax.callgraph import function_fullname
+from purist.syntax.classes import ancestry, extends_base, methods
 from purist.syntax.context import FileContext
-from purist.syntax.engine import Diagnostics, on_typed
+from purist.syntax.engine import Diagnostics, on_graph, on_typed
 from purist.syntax.scopes import parameters
 
 DI001: Final = RuleMeta(
@@ -52,6 +56,18 @@ DI003: Final = RuleMeta(
     level=Level.TYPED,
     why="a service inside core is an effect that was passed in.",
     fix="pass the value the service would produce; let the shell call the service.",
+)
+DI004: Final = RuleMeta(
+    id="DI004",
+    title="Effects are passed in, not chosen by subclassing",
+    in_tests=False,
+    zones=ALL_ZONES,
+    level=Level.GRAPH,
+    why="a subclass that only replaces where a base method's effect goes (a log, a file, a "
+    "clock) picks a dependency by inheritance: each new target needs a new class, and the "
+    "choice is fixed in code instead of the composition root.",
+    fix="take the effect as a constructor parameter (a callable or a Protocol) and pass the "
+    "one you want from the composition root.",
 )
 
 
@@ -212,9 +228,46 @@ def _check_core_params(
     return tuple(found)
 
 
+def _check_swapped_effects(
+    node: ast.ClassDef, ctx: FileContext, view: SemanticView, purity: PurityTable
+) -> Diagnostics:
+    """A class whose every method replaces a project base method that has an effect with
+    another effect, and which adds no state: it exists only to send the effect elsewhere."""
+    fullname = ctx.class_fullname(node)
+    facts = None if fullname is None else view.class_facts(fullname)
+    own = methods(node)
+    if _users_compose(ctx) or facts is None or facts.has_state or not own:
+        return ()
+    inherited = dict(facts.inherited_methods)
+    logic = {entry.qualname: entry.logic_methods for entry in ancestry(node, ctx)}
+    swapped: list[str] = []
+    for method in own:
+        base = inherited.get(method.name)
+        name = function_fullname(method, ctx)
+        # A hook or abstract method in the base is an interface to implement.
+        if base is None or name is None or method.name not in logic.get(base, ()):
+            return ()
+        outward = f"{base}.{method.name}" in purity.outward and name in purity.outward
+        if not outward or extends_base(method):
+            return ()
+        swapped.append(method.name)
+    bases = sorted({inherited[name].rsplit(".", 1)[-1] for name in swapped})
+    what = (
+        f"`{node.name}` subclasses {_listed(bases)} only to change the effect of {_listed(swapped)}"
+    )
+    return (ctx.diagnostic(DI004, node, what),)
+
+
+def _listed(names: Sequence[str]) -> str:
+    """`a`, `a` and `b`, or `a`, `b` and `c`."""
+    shown = [f"`{name}`" for name in names]
+    return " and ".join(filter(None, (", ".join(shown[:-1]), shown[-1])))
+
+
 RULES: Final = (
     on_typed(DI001, ast.Call, _check_construction),
     on_typed(DI002, ast.ClassDef, _check_dependencies),
     on_typed(DI003, ast.FunctionDef, _check_core_params),
     on_typed(DI003, ast.AsyncFunctionDef, _check_core_params),
+    on_graph(DI004, ast.ClassDef, _check_swapped_effects),
 )
