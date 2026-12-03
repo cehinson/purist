@@ -413,6 +413,15 @@ pool.submit(counter.add)                   # ❌ changes `counter`
 pool.submit(score_all, orders_list)           # ❌ a list
 pool.submit(score_all, tuple(orders_list))    # ✅
 """,
+        "PAR003": """\
+def bump(key: str) -> None:
+    with threading.Lock():              # ❌ a new lock on each call
+        COUNTS[key] += 1
+
+class Counter:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()   # ✅ one lock for every call on this counter
+""",
         "RES001": """\
 text = open(path).read()            # ❌ use Path(path).read_text()
 pool = ThreadPoolExecutor()         # ❌ never shut down

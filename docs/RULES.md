@@ -1032,6 +1032,7 @@ first = next(rows, None)             # ✅ and handle None
 ## PAR: parallelism
 
 Work sent to threads and processes is pure, and so are its arguments. Then it can't race.
+What is made to be shared, such as a lock, is shared.
 
 ### PAR001 — Work sent to threads and processes is pure
 **Zones:** shell, root, not in tests · **Level:** G
@@ -1066,6 +1067,25 @@ are made to be shared and are allowed.
 ```python
 pool.submit(score_all, orders_list)           # ❌ a list
 pool.submit(score_all, tuple(orders_list))    # ✅
+```
+
+### PAR003 — Shared objects are shared
+**Zones:** all · **Level:** T
+
+A lock, event, semaphore, barrier or queue coordinates only the code that holds the same
+instance. One a function makes and keeps to itself has no other holder: a new lock on each
+call guards nothing, and an event nobody else can see signals nothing. It is shared once
+it leaves the function: returned, yielded, stored, passed to a call, or used by a nested
+function or lambda.
+
+```python
+def bump(key: str) -> None:
+    with threading.Lock():              # ❌ a new lock on each call
+        COUNTS[key] += 1
+
+class Counter:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()   # ✅ one lock for every call on this counter
 ```
 
 ---
