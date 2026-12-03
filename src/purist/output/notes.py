@@ -21,6 +21,11 @@ UNTYPED_SHOWN: Final = 0.05
 """Below this share of untyped calls, saying so would be noise: a few calls on lines the
 backend skips, or values typed `Any` on purpose."""
 NAMES_SHOWN: Final = 8
+DI001_ID: Final = "DI001"
+ROOT_SHARE: Final = 0.5
+ROOT_FROM: Final = 3
+"""With no `composition_root`, a module is named as the likely root when it holds at least
+half of DI001's findings, and at least this many."""
 
 
 def summary(
@@ -68,6 +73,29 @@ def summary(
         "[tool.purist] and run `purist baseline`."
     )
     return f"{head}\n{rows}\n`purist explain RULE` says why and how to fix.{start}\n"
+
+
+def root_note(diagnostics: Sequence[Diagnostic], modules: Mapping[str, str]) -> str:
+    """For a project with no `composition_root`, where DI001 reports every place that
+    builds a service: what to set, once, instead of with each finding. When most of the
+    findings are in one module, that module is likely the root, so the note names it.
+    `modules` maps each path to its module name."""
+    paths = Counter(d.span.path for d in diagnostics if d.rule_id == DI001_ID)
+    found = sum(paths.values())
+    if not found:
+        return ""
+    library = 'For a library, whose users build its objects, set `kind = "library"`.'
+    path, most = paths.most_common(1)[0]
+    module = modules.get(path)
+    if module is None or most < ROOT_SHARE * found or most < ROOT_FROM:
+        return (
+            f"No `composition_root` is set, so DI001 reports every place that builds a "
+            f"service. Set it to the module that builds the app's objects. {library}\n"
+        )
+    return (
+        f"{most:,} of {found:,} DI001 findings are in {module}. If it builds the app's "
+        f'objects, set `composition_root = ["{module}"]` in [tool.purist]. {library}\n'
+    )
 
 
 def fixed_note(fixed: Sequence[Diagnostic]) -> str:

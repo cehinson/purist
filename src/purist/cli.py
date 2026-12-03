@@ -18,7 +18,7 @@ from purist.check import (
     source_zone,
     with_line_text,
 )
-from purist.config.model import Config, ConfigError
+from purist.config.model import Config, ConfigError, ProjectKind
 from purist.fixes import Fixed, fix_source
 from purist.io.baseline_file import BaselineError, read_baseline, write_baseline
 from purist.io.files import discover, load_sources, write_source
@@ -36,7 +36,14 @@ from purist.output.formats import (
     render_sarif,
     render_text,
 )
-from purist.output.notes import Coverage, coverage_note, fixed_note, incomplete_note, summary
+from purist.output.notes import (
+    Coverage,
+    coverage_note,
+    fixed_note,
+    incomplete_note,
+    root_note,
+    summary,
+)
 from purist.runner import (
     Project,
     allowlist,
@@ -195,8 +202,12 @@ def _check(
         baselined=None if config.baseline is None else hidden,
         tests=config.tests,
         fixed=fixed,
-    ) + incomplete_note(coverage)
-    aside = (f"{fixed_note(fixed)}\n" if fixed else "") + incomplete_note(coverage)
+    )
+    advice = incomplete_note(coverage)
+    if not config.composition_root and config.kind is not ProjectKind.LIBRARY:
+        advice = root_note(shown, {s.path: s.module for s in sources}) + advice
+    told += advice
+    aside = (f"{fixed_note(fixed)}\n" if fixed else "") + advice
     return _report(shown, sources, Format(args.format), told, aside)
 
 
