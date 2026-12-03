@@ -299,6 +299,25 @@ def matched(outcome: Outcome) -> int:
             zone=Zone.SHELL,
         )
 
+    def test_sum002_isinstance_against_a_class_chosen_at_run_time_ignored(self) -> None:
+        self.assert_typed_marks(
+            OUTCOMES
+            + """
+def expect[P: Paid | Declined](outcome: Outcome, kind: type[P]) -> P:
+    if not isinstance(outcome, kind):
+        raise AssertionError(kind)
+    return outcome
+
+def expected(outcome: Outcome, kind: type[Paid | Declined]) -> bool:
+    if isinstance(outcome, kind):
+        return True
+    if isinstance(outcome, Paid):  # E: SUM002
+        return False
+    return True
+""",
+            zone=Zone.SHELL,
+        )
+
     def test_sum002_isinstance_chain_reported_once(self) -> None:
         self.assert_typed_marks(
             OUTCOMES

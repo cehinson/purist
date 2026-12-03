@@ -225,11 +225,13 @@ def _check_isinstance(node: ast.Call, ctx: FileContext, view: SemanticView) -> D
     if branch is None or _is_elif_test(node, ctx) or _heads_reported_chain(node, ctx, view):
         return ()  # a property (`any(isinstance(m, X) ...)`) or an assertion, not dispatch
     union = _closed_union(view.type_of(subject), view.judge)
-    if union is None:
-        return ()
+    # `type[P]` and `type[A | B]` arrive as `type[object]`: no class is named in the code.
+    tested = _tested_classes(classes, view) - {"builtins.object"}
+    if union is None or not tested:
+        return ()  # an open subject, or a class chosen at run time (`kind: type[P]`)
     members = union.members
     judge = view.judge
-    picked = tuple(m for m in members if _class_name(m) in _tested_classes(classes, view))
+    picked = tuple(m for m in members if _class_name(m) in tested)
     shown = " | ".join(judge.describe(m) for m in picked)
     if picked and len(members) - len(picked) >= PICKED_FROM and _picks(branch, ctx):
         others = len(members) - len(picked)
