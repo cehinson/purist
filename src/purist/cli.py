@@ -36,7 +36,7 @@ from purist.output.formats import (
     render_sarif,
     render_text,
 )
-from purist.output.notes import coverage_note, fixed_note, summary
+from purist.output.notes import Coverage, coverage_note, fixed_note, incomplete_note, summary
 from purist.runner import (
     Project,
     allowlist,
@@ -107,7 +107,7 @@ def _run(args: argparse.Namespace) -> int:
         case "baseline":
             sources, _ = load_sources(files, root, config)
             facts = _type_facts(files, project, fast=args.fast)
-            _note_coverage(facts, sources, config)
+            sys.stderr.write(coverage_note(_coverage(facts, sources, config)))
             project = with_inferred_io(project, sources, fast=facts is None)
             return _baseline(project, sources, facts, dry_run=args.dry_run)
         case _:
@@ -124,27 +124,25 @@ def _type_facts(
     return types.facts
 
 
-def _note_coverage(
+def _coverage(
     facts: TypeFacts | None,
     sources: tuple[Source, ...],
     config: Config,
     calls: UntypedCalls | None = None,
-) -> None:
-    """Say what the type tier couldn't see, so a quiet result isn't taken for a checked
-    one: the share of calls it has types for, and the imported packages mypy can't find,
-    split by why. Names that are the project's own modules (test fixtures put on the path
-    by the tests) are no package anyone can install."""
+) -> Coverage:
+    """What the type tier couldn't see, so a quiet result isn't taken for a checked one:
+    the share of calls it has types for, and the imported packages mypy can't find, split
+    by why. Names that are the project's own modules (test fixtures put on the path by the
+    tests) are no package anyone can install. Without the type tier, nothing to say."""
     if facts is None:
-        return
+        return Coverage(None)
     own = config.first_party | frozenset(part for s in sources for part in s.module.split("."))
     unresolved = sorted(facts.unresolved - own)
     installed = tuple(name for name in unresolved if importlib.util.find_spec(name) is not None)
-    sys.stderr.write(
-        coverage_note(
-            untyped_share=None if calls is None else calls.share,
-            missing=tuple(name for name in unresolved if name not in installed),
-            without_types=installed,
-        )
+    return Coverage(
+        untyped_share=None if calls is None else calls.share,
+        missing=tuple(name for name in unresolved if name not in installed),
+        without_types=installed,
     )
 
 
@@ -162,8 +160,9 @@ def _check(
     inferred = with_inferred_io(project, sources, fast=facts is None)
     root, config = inferred.root, inferred.config
     checked = check_project(inferred, sources, facts)
+    coverage = _coverage(facts, sources, config, checked.analysis.untyped_calls())
     if first:
-        _note_coverage(facts, sources, config, checked.analysis.untyped_calls())
+        sys.stderr.write(coverage_note(coverage))
     diagnostics = (*read_errors, *checked.diagnostics)
     baseline = None if args.no_baseline else read_project_baseline(project)
     if isinstance(baseline, BaselineError):
@@ -196,8 +195,9 @@ def _check(
         baselined=None if config.baseline is None else hidden,
         tests=config.tests,
         fixed=fixed,
-    )
-    return _report(shown, sources, Format(args.format), told, fixed or ())
+    ) + incomplete_note(coverage)
+    aside = (f"{fixed_note(fixed)}\n" if fixed else "") + incomplete_note(coverage)
+    return _report(shown, sources, Format(args.format), told, aside)
 
 
 def _report(
@@ -205,11 +205,11 @@ def _report(
     sources: tuple[Source, ...],
     output_format: Format,
     told: str,
-    fixed: tuple[Diagnostic, ...],
+    aside: str,
 ) -> int:
     """Print the findings in `output_format`, with `told`, the summary, where people read
-    them. Machine formats keep stdout for the findings, so what was fixed goes to stderr."""
-    done = f"{fixed_note(fixed)}\n" if fixed else ""
+    them. Machine formats keep stdout for the findings, so `aside`, what was fixed and
+    whether types were complete, goes to stderr."""
     match output_format:
         case Format.TEXT:
             style = _style(is_terminal=sys.stdout.isatty())
@@ -217,16 +217,16 @@ def _report(
         case Format.CONCISE:
             sys.stdout.write(render_concise(shown, _style(is_terminal=sys.stdout.isatty())) + told)
         case Format.JSON:
-            sys.stderr.write(done)
+            sys.stderr.write(aside)
             sys.stdout.write(render_json(shown))
         case Format.SARIF:
-            sys.stderr.write(done)
+            sys.stderr.write(aside)
             sys.stdout.write(render_sarif(shown, RULES_BY_ID, version()))
         case Format.HOOK:
             if shown:
                 sys.stderr.write(render_text(with_line_text(shown, sources), PLAIN) + told)
                 return EXIT_ERROR
-            sys.stderr.write(done)
+            sys.stderr.write(aside)
             return EXIT_CLEAN
     return EXIT_VIOLATIONS if shown else EXIT_CLEAN
 

@@ -3,8 +3,9 @@ leads to the next step. Core."""
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Final
+from typing import Final, final
 
 from purist.config.model import is_test_path
 from purist.model.diagnostics import Diagnostic
@@ -124,20 +125,44 @@ def _cluster(found: Sequence[Diagnostic], tests: tuple[str, ...]) -> tuple[str, 
     return () if deepest is None else (f"{deepest[1]:,} in {deepest[2]}/",)
 
 
-def coverage_note(
-    *,
-    untyped_share: float | None,
-    missing: Sequence[str],
-    without_types: Sequence[str],
-) -> str:
-    """One note on what the type tier could not see: the share of calls it has types for,
-    and the imported packages mypy can't find. Empty when there is nothing worth saying."""
-    shares = untyped_share is not None and untyped_share >= UNTYPED_SHOWN
-    if not shares and not missing and not without_types:
+@final
+@dataclass(frozen=True, slots=True)
+class Coverage:
+    """What the type tier could not see."""
+
+    untyped_share: float | None
+    """The share of calls with no known target; None when not measured."""
+    missing: tuple[str, ...] = ()
+    """Imported packages mypy can't find."""
+    without_types: tuple[str, ...] = ()
+    """Imported packages installed without type information."""
+
+    @property
+    def shown_share(self) -> float | None:
+        """The share of calls with types, when few enough have them to say so."""
+        if self.untyped_share is None or self.untyped_share < UNTYPED_SHOWN:
+            return None
+        return 1 - self.untyped_share
+
+    @property
+    def complete(self) -> bool:
+        return self.shown_share is None and not self.missing and not self.without_types
+
+
+def coverage_note(coverage: Coverage) -> str:
+    """The note at the start of a run on what the type tier could not see: the share of
+    calls it has types for, and the imported packages mypy can't find, by name. Empty when
+    there is nothing worth saying."""
+    if coverage.complete:
         return ""
+    share, missing, without_types = (
+        coverage.shown_share,
+        coverage.missing,
+        coverage.without_types,
+    )
     parts: list[str] = []
-    if untyped_share is not None and shares:
-        parts.append(f"types for {1 - untyped_share:.0%} of calls.")
+    if share is not None:
+        parts.append(f"types for {share:.0%} of calls.")
     if missing:
         parts.append(f"mypy can't find {_count(missing, 'imported package')}: {_names(missing)}.")
     if without_types:
@@ -147,6 +172,24 @@ def coverage_note(
         )
     parts.append("Install the project's dependencies where purist runs to check the rest.")
     return "purist: " + " ".join(parts) + "\n"
+
+
+def incomplete_note(coverage: Coverage) -> str:
+    """The reminder at the end of a run that types were incomplete, so the result is: the
+    note at the start has scrolled away by then. Empty when types were complete."""
+    if coverage.complete:
+        return ""
+    parts: list[str] = []
+    if coverage.shown_share is not None:
+        parts.append(f"types for {coverage.shown_share:.0%} of calls")
+    if coverage.missing:
+        parts.append(f"mypy can't find {_count(coverage.missing, 'package')}")
+    if coverage.without_types:
+        parts.append(f"{_count(coverage.without_types, 'package')} without types")
+    return (
+        f"Results may be incomplete ({', '.join(parts)}). Install the project's "
+        "dependencies where purist runs to check everything.\n"
+    )
 
 
 def _count(names: Sequence[str], noun: str) -> str:
