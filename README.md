@@ -81,6 +81,8 @@ purist check src/app/core.py     # check some files
 purist check --fast              # skip mypy and the rules that need it
 purist check --diff origin/main  # only lines changed since a branch
 purist check --fix               # apply safe fixes, then report the rest
+purist check --select EFF,MOD002 # only some rules (IDs or prefixes); also --ignore
+purist check --exit-zero         # report, but exit 0
 purist check --format concise    # one line per problem
 purist check --format json       # also: text, hook, sarif
 purist baseline                  # record current problems
