@@ -19,6 +19,8 @@ Precision first: whenever the parts of a value have different owners, or purist 
 tell, the value counts as the function's own. That can hide a change, never invent one.
 """
 
+from __future__ import annotations
+
 from collections.abc import Iterable, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
@@ -62,19 +64,19 @@ class Layers:
     shift: int = 0
     floor: int = 0
 
-    def inside(self) -> "Layers":
+    def inside(self) -> Layers:
         """One layer in: `x.attr`, `x[i]`, `for v in x`."""
         return Layers(self.shift - 1, max(self.floor - 1, 0))
 
-    def wrapped(self) -> "Layers":
+    def wrapped(self) -> Layers:
         """One new layer around: `[x]`, `(x,)`, `{k: x}`."""
         return Layers(self.shift + 1, self.floor + 1)
 
-    def copied(self) -> "Layers":
+    def copied(self) -> Layers:
         """A new outer layer over the same contents: `list(x)`, `copy.copy(x)`, `x[:]`."""
         return Layers(self.shift, max(self.floor, 1))
 
-    def then(self, after: "Layers") -> "Layers":
+    def then(self, after: Layers) -> Layers:
         """These steps, then `after`'s."""
         return Layers(self.shift + after.shift, max(self.floor + after.shift, after.floor))
 
@@ -82,7 +84,7 @@ class Layers:
         """New layers, for a value that came from one with `inner` new layers."""
         return max(inner + self.shift, self.floor)
 
-    def join(self, other: "Layers") -> "Layers":
+    def join(self, other: Layers) -> Layers:
         """The fresher of the two at every depth: a value that may be either."""
         return Layers(max(self.shift, other.shift), max(self.floor, other.floor))
 
@@ -110,13 +112,13 @@ class Parameter:
 class Operands:
     """What a call passes: the owners of its receiver and arguments."""
 
-    receiver: "Owner | None" = None
+    receiver: Owner | None = None
     """For `obj.m(...)`, `obj`'s owner (a class for a classmethod or `Class.m(obj)`)."""
     through_class: bool = False
     """`Class.m(obj, ...)`: the receiver is a class, and the object is the first argument."""
-    args: "tuple[Owner, ...] | None" = ()
+    args: tuple[Owner, ...] | None = ()
     """Positional arguments; None when a `*xs` argument hides the positions."""
-    keywords: "tuple[tuple[str, Owner], ...]" = ()
+    keywords: tuple[tuple[str, Owner], ...] = ()
 
 
 @final
@@ -139,16 +141,16 @@ class Owner:
     base: Base
     layers: Layers = SAME
 
-    def inside(self) -> "Owner":
+    def inside(self) -> Owner:
         return _owner(self.base, self.layers.inside())
 
-    def wrapped(self) -> "Owner":
+    def wrapped(self) -> Owner:
         return _owner(self.base, self.layers.wrapped())
 
-    def copied(self) -> "Owner":
+    def copied(self) -> Owner:
         return _owner(self.base, self.layers.copied())
 
-    def then(self, after: Layers) -> "Owner":
+    def then(self, after: Layers) -> Owner:
         return _owner(self.base, self.layers.then(after))
 
     def changed(self) -> Held | Parameter | None:

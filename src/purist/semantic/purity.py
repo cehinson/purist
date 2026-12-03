@@ -13,6 +13,8 @@ Verdicts spread from callees to callers until nothing changes. This handles recu
 without a separate strongly-connected-components pass.
 """
 
+from __future__ import annotations
+
 import dataclasses
 from collections.abc import Callable, Container, Iterable, Mapping
 from dataclasses import dataclass
@@ -66,7 +68,7 @@ class CallSite:
     callee: str | None
     shown: str
     span: Span
-    receiver: "Receiver | None" = None
+    receiver: Receiver | None = None
     """For a method call, whose object it runs on; None for a value the function made
     itself, or a call that isn't on an object."""
     result_receiver: Owner | None = None
@@ -242,7 +244,7 @@ def _with_changes(node: FunctionNode, changing: frozenset[str]) -> FunctionNode:
     return dataclasses.replace(node, effects=(*node.effects, *added))
 
 
-def _whose(receiver: "Receiver | None") -> str:
+def _whose(receiver: Receiver | None) -> str:
     return "an object it was given" if receiver is Receiver.PARAMETER else "shared state"
 
 
@@ -435,7 +437,7 @@ class PurityTable:
     first_party: frozenset[str]
     pure_zone_functions: frozenset[str] = frozenset()
     """Functions in core and kernel. Their own effects are reported where they happen."""
-    ambient: "PurityTable | None" = None
+    ambient: PurityTable | None = None
     """The same project with ambient modules (logging) counted as pure: for judging work
     sent to threads, which may log. None means this table already is that."""
     io: MappingProxyType[str, IoPath] = MappingProxyType({})
@@ -460,7 +462,7 @@ class PurityTable:
         return resolve(owner, self.returns)
 
     @property
-    def with_ambient(self) -> "PurityTable":
+    def with_ambient(self) -> PurityTable:
         """The verdicts that let logging pass (see `ambient`)."""
         return self if self.ambient is None else self.ambient
 

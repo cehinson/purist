@@ -1,5 +1,7 @@
 """Project-wide facts gathered in a first pass over all files. Core."""
 
+from __future__ import annotations
+
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
@@ -48,7 +50,7 @@ class ProjectIndex:
     frozen_configs: MappingProxyType[str, bool] = MappingProxyType({})
     """Module-level pydantic config constants, by full name: whether they set frozen=True."""
 
-    def merged(self, entries: Iterable[ClassEntry]) -> "ProjectIndex":
+    def merged(self, entries: Iterable[ClassEntry]) -> ProjectIndex:
         """A new index with `entries` added."""
         return build_index((*self.classes.values(), *entries), self.frozen_configs.items())
 
