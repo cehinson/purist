@@ -15,6 +15,7 @@ from types import MappingProxyType
 from typing import final
 
 from purist.backends.support import is_supported, mypy_requirement
+from purist.catalog import KNOWN_IDS
 from purist.check import (
     Analysis,
     Source,
@@ -24,11 +25,12 @@ from purist.check import (
     with_line_text,
 )
 from purist.config.load import find_pyproject, load_config
-from purist.config.model import Config, ConfigError
+from purist.config.model import Config, ConfigError, unknown_rules
 from purist.io.allowlist_file import allowlist_patterns, load_allowlist, with_library_defaults
 from purist.io.baseline_file import BaselineError, read_baseline
 from purist.io.packages import read_library_imports
 from purist.model.diagnostics import Diagnostic
+from purist.model.rules import MYPY_RULE_ID
 from purist.semantic.allowlist import Allowlist
 from purist.semantic.backend import TypeBackend
 from purist.semantic.facts import TypeFacts
@@ -74,6 +76,9 @@ def load_project(start: Path) -> Project | ConfigError:
     config = load_config(pyproject)
     if isinstance(config, ConfigError):
         return config
+    unknown = unknown_rules(config, KNOWN_IDS | {MYPY_RULE_ID})
+    if unknown is not None:
+        return unknown
     return Project(pyproject.parent, with_library_defaults(config))
 
 
