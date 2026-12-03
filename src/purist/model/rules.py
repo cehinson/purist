@@ -50,3 +50,12 @@ class RuleMeta:
     opt_in: bool = False
     """Off unless the project lists it in `enable`: rules that are right but report more
     than most projects will act on."""
+
+
+def is_selected(rule_id: str, select: tuple[str, ...], ignore: tuple[str, ...]) -> bool:
+    """Whether `--select` and `--ignore`, rule IDs or prefixes such as `EFF`, keep a rule.
+    The most specific match wins, as in ruff: `--select EFF --ignore EFF004` drops only
+    EFF004, and `--ignore EFF --select EFF004` keeps it. No `--select` keeps every rule."""
+    chosen = max((len(p) for p in select if rule_id.startswith(p)), default=-1 if select else 0)
+    dropped = max((len(p) for p in ignore if rule_id.startswith(p)), default=-1)
+    return chosen >= 0 and chosen > dropped

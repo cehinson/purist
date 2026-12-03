@@ -89,6 +89,11 @@ Earlier entries use the new name.
 
 ### Commands and settings
 
+- `purist check --select` and `--ignore` take rule IDs or prefixes (`EFF,MOD002`), as in
+  ruff; the most specific match wins, and `--fix` fixes only the selected rules.
+  `--exit-zero` reports without failing.
+- `purist` with no command prints the help. An unknown `--diff` ref says so plainly.
+- `purist zones` says when no zones are set.
 - A `src/` folder with an `__init__.py` is a package the project imports by name
   (`from src.app import x`), not a source root: its modules are named `src.app`, so
   zone entries and imports match them.
