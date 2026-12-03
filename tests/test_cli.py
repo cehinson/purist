@@ -125,6 +125,9 @@ class CliTest(unittest.TestCase):
         self.assertIn("MYPY", [rule for rule, _ in rules], configured.stderr)
         self.assertFalse([m for _, m in rules if "import-not-found" in m])  # named in the note
         self.assertIn("no_such_pkg_q", configured.stderr)
+        self.assertIn("Results may be incomplete", configured.stderr)  # JSON: on stderr
+        text = run(self.project, "check")
+        self.assertIn("Results may be incomplete", text.stdout.splitlines()[-1])
         pyproject = self.project / "pyproject.toml"
         pyproject.write_text(PYPROJECT.replace("[tool.mypy]\n\n", ""), encoding="utf-8")
         plain = run(self.project, "check", "--format", "json")
