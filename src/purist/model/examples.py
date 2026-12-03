@@ -210,6 +210,9 @@ match status:
 if isinstance(shape, Circle): ...
 elif isinstance(shape, Square): ...   # ❌
 
+if not isinstance(shape, Circle):     # ❌ every other shape gets 0
+    return 0
+
 match shape:
     case Circle(r): ...
     case Square(s): ...               # ✅

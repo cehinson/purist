@@ -14,11 +14,11 @@ from purist.config.model import PURE_ZONES, Config, ProjectKind, Zone, zone_of
 from purist.model.diagnostics import Diagnostic, root_causes, sort_key
 from purist.model.rules import MYPY_RULE_ID
 from purist.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
-from purist.semantic.facts import ClassFacts, TypeFacts
+from purist.semantic.facts import ClassFacts, NoneT, Param, Signature, TypeFacts, UnionT
 from purist.semantic.modules import EFFECT_MODULES, PATH_IO
 from purist.semantic.properties import TypeJudge
 from purist.semantic.purity import FunctionNode, IoPath, PurityTable, build_purity_table
-from purist.semantic.view import SemanticView
+from purist.semantic.view import Picker, SemanticView
 from purist.suppress.baseline import Located
 from purist.suppress.comments import apply_suppressions, parse_suppressions
 from purist.syntax.callgraph import function_nodes
@@ -162,7 +162,10 @@ def analyze_sources(
         for field, literal in string_tests(ctx):
             compared.setdefault(field, set()).add(literal)
     project = _ProjectFacts(
-        purity, judge, MappingProxyType({k: frozenset(v) for k, v in compared.items()})
+        purity,
+        judge,
+        MappingProxyType({k: frozenset(v) for k, v in compared.items()}),
+        tuple(picker for _, ctx in typed for picker in _pickers(ctx, judge)),
     )
     return Analysis(
         files=tuple((source, project.add_to(ctx)) for source, ctx in typed),
@@ -292,14 +295,40 @@ class _ProjectFacts:
     judge: TypeJudge
     """Knows which classes do I/O."""
     string_tests: MappingProxyType[str, frozenset[str]]
+    pickers: tuple[Picker, ...]
 
     def add_to(self, ctx: FileContext) -> FileContext:
         if ctx.semantic is None:
             return ctx
         semantic = dataclasses.replace(
-            ctx.semantic, purity=self.purity, judge=self.judge, string_tests=self.string_tests
+            ctx.semantic,
+            purity=self.purity,
+            judge=self.judge,
+            string_tests=self.string_tests,
+            pickers=self.pickers,
         )
         return dataclasses.replace(ctx, semantic=semantic)
+
+
+def _pickers(ctx: FileContext, judge: TypeJudge) -> tuple[Picker, ...]:
+    """The module's top-level functions that take a closed union and return some of its
+    variants or None: `as_named(t: TypeRef) -> NamedT | None`."""
+    if ctx.semantic is None:
+        return ()
+    found: list[Picker] = []
+    for stmt in ctx.tree.body:
+        if not isinstance(stmt, ast.FunctionDef):
+            continue
+        match ctx.semantic.signature(stmt):
+            case Signature(
+                params=[Param(type=UnionT(members=takes) as union)], returns=UnionT(members=returns)
+            ) if NoneT() in returns and judge.is_closed(union):
+                picks = frozenset(returns) - {NoneT()}
+                if picks and picks < frozenset(takes):
+                    found.append(Picker(f"{ctx.module}.{stmt.name}", frozenset(takes), picks))
+            case Signature() | None:
+                pass
+    return tuple(found)
 
 
 def semantic_view(module: str, facts: TypeFacts | None, judge: TypeJudge) -> SemanticView | None:

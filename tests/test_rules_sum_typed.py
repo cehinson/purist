@@ -201,6 +201,164 @@ def flag(on: bool) -> str:
         )
 
 
+OUTCOMES: Final = """
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Paid:
+    amount: int
+
+@dataclass(frozen=True)
+class Declined:
+    reason: str
+
+@dataclass(frozen=True)
+class Expired:
+    pass
+
+type Outcome = Paid | Declined | Expired
+"""
+
+
+class Sum002IsinstanceTest(RuleTestCase):
+    rules = TYPED
+
+    def test_sum002_isinstance_deciding_a_branch_reported(self) -> None:
+        self.assert_typed_marks(
+            OUTCOMES
+            + """
+def guard(outcome: Outcome) -> int:
+    if isinstance(outcome, Declined):  # E: SUM002
+        return 0
+    return 1
+
+def negated(outcome: Outcome) -> int:
+    if not isinstance(outcome, Paid):  # E: SUM002
+        return 0
+    return outcome.amount
+
+def inside_and(outcome: Outcome, on: bool) -> int:
+    if on and isinstance(outcome, Paid):  # E: SUM002
+        return outcome.amount
+    return 0
+
+def ternary(outcome: Outcome) -> int:
+    return outcome.amount if isinstance(outcome, Paid) else 0  # E: SUM002
+
+def loop(outcome: Outcome) -> None:
+    while isinstance(outcome, Declined):  # E: SUM002
+        break
+
+def two(result: Paid | Declined) -> int:
+    if isinstance(result, Declined):  # E: SUM002
+        return 0
+    return result.amount
+""",
+            zone=Zone.SHELL,
+        )
+
+    def test_sum002_isinstance_not_deciding_a_branch_ignored(self) -> None:
+        self.assert_typed_marks(
+            OUTCOMES
+            + """
+def checks(outcome: Outcome, outcomes: list[Outcome], value: int | str) -> bool:
+    assert isinstance(outcome, Paid)
+    paid = [o for o in outcomes if isinstance(o, Paid)]
+    if isinstance(value, int):
+        return bool(paid)
+    return isinstance(outcome, Declined)
+
+def matched(outcome: Outcome) -> int:
+    match outcome:
+        case Paid(amount=amount):
+            return amount
+        case Declined() | Expired():
+            return 0
+""",
+            zone=Zone.SHELL,
+        )
+
+    def test_sum002_isinstance_chain_reported_once(self) -> None:
+        self.assert_typed_marks(
+            OUTCOMES
+            + """
+def chain(outcome: Outcome) -> int:
+    if isinstance(outcome, Paid):  # E: SUM002
+        return 1
+    elif isinstance(outcome, Declined):
+        return 2
+    return 3
+""",
+            zone=Zone.SHELL,
+        )
+
+    def test_sum002_guard_names_the_variants_that_continue(self) -> None:
+        source = (
+            OUTCOMES + "def guard(outcome: Outcome) -> int:\n"
+            "    if isinstance(outcome, Declined):\n        raise ValueError\n"
+            "    print(outcome)\n"
+            "    return 1\n"
+        )
+        (found,) = run_typed(source, self.rules, zone=Zone.SHELL)
+        self.assertEqual(
+            found.what,
+            "`isinstance` on `outcome` of closed type `Outcome`; "
+            "`Paid` and `Expired` continue past it",
+        )
+
+    def test_sum002_picking_suggests_a_helper(self) -> None:
+        source = (
+            OUTCOMES + "def amount(outcome: Outcome) -> int:\n"
+            "    if not isinstance(outcome, Paid):\n        return 0\n"
+            "    return outcome.amount\n"
+        )
+        (found,) = run_typed(source, self.rules, zone=Zone.SHELL)
+        self.assertEqual(
+            found.what,
+            "`isinstance` picks `Paid` out of `Outcome`; the other 2 variants share one default",
+        )
+        self.assertIn("def as_paid(value: Outcome) -> Paid | None", found.fix)
+
+    def test_sum002_picking_names_the_existing_helper(self) -> None:
+        source = (
+            OUTCOMES
+            + """
+def as_paid(outcome: Outcome) -> Paid | None:
+    match outcome:
+        case Paid():
+            return outcome
+        case Declined() | Expired():
+            return None
+
+def amount(outcome: Outcome) -> int:
+    if not isinstance(outcome, Paid):
+        return 0
+    return outcome.amount
+"""
+        )
+        (found,) = run_typed(source, self.rules, zone=Zone.SHELL)
+        self.assertIn("use `as_paid(...)` from `", found.fix)
+
+    def test_sum002_long_union_without_alias_is_shortened(self) -> None:
+        source = (
+            OUTCOMES + "@dataclass(frozen=True)\nclass Refunded:\n    pass\n"
+            "def check(outcome: Paid | Declined | Expired | Refunded | None) -> int:\n"
+            "    if isinstance(outcome, Paid):\n        print(outcome)\n"
+            "    return 1\n"
+        )
+        (found,) = run_typed(source, self.rules, zone=Zone.SHELL)
+        self.assertIn("`Paid | Declined | Expired | ... (5 variants)`", found.what)
+
+    def test_sum002_one_other_variant_is_a_guard_not_a_pick(self) -> None:
+        source = (
+            OUTCOMES + "def amount(result: Paid | Declined) -> int:\n"
+            "    if not isinstance(result, Paid):\n        return 0\n"
+            "    return result.amount\n"
+        )
+        (found,) = run_typed(source, self.rules, zone=Zone.SHELL)
+        self.assertTrue(found.what.startswith("`isinstance` on `result`"), found.what)
+
+
 class Sum003Test(RuleTestCase):
     rules = TYPED
 

@@ -13,6 +13,19 @@ from purist.semantic.purity import PurityTable
 
 @final
 @dataclass(frozen=True, slots=True)
+class Picker:
+    """A project function that picks variants out of a closed union, written once as a
+    full `match`: `as_named(t: TypeRef) -> NamedT | None`."""
+
+    name: str
+    takes: frozenset[TypeRef]
+    """The union's variants it accepts."""
+    picks: frozenset[TypeRef]
+    """The variants it returns; the rest give None."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class SemanticView:
     """Types for one module, plus the project-wide class facts."""
 
@@ -26,6 +39,15 @@ class SemanticView:
     library_returns: MappingProxyType[str, tuple[Returns, ...]] = MappingProxyType({})
     """Library functions whose result may point into an argument, by their signatures
     (`TypeFacts.returns`)."""
+    pickers: tuple[Picker, ...] = ()
+    """The project's functions that pick variants out of a closed union (SUM002)."""
+
+    def picker(self, subject: frozenset[TypeRef], picked: frozenset[TypeRef]) -> str | None:
+        """The project function that picks `picked` out of a value whose variants are
+        `subject`, if there is one."""
+        return next(
+            (p.name for p in self.pickers if p.picks == picked and subject <= p.takes), None
+        )
 
     def type_of(self, expr: ast.expr) -> TypeRef | None:
         """The checker's type for an expression, if it has one."""
