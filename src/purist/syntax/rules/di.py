@@ -168,7 +168,8 @@ def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) ->
     if callee is None:
         return ()
     facts = judge.classes.get(callee.fullname)
-    if facts is None or not judge.is_service(callee.fullname):
+    reason = judge.service_reason(callee.fullname)
+    if facts is None or reason is None:
         return ()
     private_here = facts.module == ctx.module and callee.fullname.rsplit(".", 1)[-1].startswith("_")
     # `with Client(...) as client:` opens a resource for this block; the function owns it.
@@ -176,10 +177,7 @@ def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) ->
     if private_here or entered or _built_from_scoped_resource(node, ctx):
         return ()
     name = callee.fullname.rsplit(".", 1)[-1]
-    message = f"builds service `{name}` outside the composition root"
-    io = judge.io_reason(callee.fullname)
-    if io is not None:
-        message += f"; it does I/O: {io}"
+    message = f"builds service `{name}` outside the composition root; {reason}"
     return (ctx.diagnostic(DI001, node, message),)
 
 

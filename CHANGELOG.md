@@ -23,6 +23,10 @@ before 1.0, a minor version may add rules or change what a rule reports.
   takes the rest of the same iterator on purpose, and the outer loop then ends.
 - **USE001** no longer reports a pure call given an argument typed `Any`, which may be an
   iterator the call drains (`deque(iterator, maxlen=0)`).
+- **DI001 says why a class is a service**: "it holds `repo`, typed as Protocol
+  `OrderRepo`", "it implements `Clock`", or the I/O chain as before. A Protocol beside
+  plain data in a union (`Renderable | str`) no longer makes a class a service, since a
+  string can take its place. On rich, this removed about 120 reports on renderables.
 
 ## 0.6.0
 
