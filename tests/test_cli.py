@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Final, override
 
 PYPROJECT: Final = """
+[tool.mypy]
+
 [tool.purist]
 core = ["app.domain"]
 composition_root = "app.main"
@@ -114,6 +116,24 @@ class CliTest(unittest.TestCase):
         self.assertIn("MYPY", [item["rule"] for item in json.loads(full.stdout)], full.stderr)
         fast = run(self.project, "check", "--fast", "--format", "json")
         self.assertNotIn("MYPY", [item["rule"] for item in json.loads(fast.stdout)])
+
+    def test_check_type_errors_only_when_the_project_configures_mypy(self) -> None:
+        shell = self.project / "src" / "app" / "adapters.py"
+        shell.write_text("import no_such_pkg_q\n\ndef count() -> int:\n    return 'x'\n")
+        configured = run(self.project, "check", "--format", "json")
+        rules = [(item["rule"], item["message"]) for item in json.loads(configured.stdout)]
+        self.assertIn("MYPY", [rule for rule, _ in rules], configured.stderr)
+        self.assertFalse([m for _, m in rules if "import-not-found" in m])  # named in the note
+        self.assertIn("no_such_pkg_q", configured.stderr)
+        pyproject = self.project / "pyproject.toml"
+        pyproject.write_text(PYPROJECT.replace("[tool.mypy]\n\n", ""), encoding="utf-8")
+        plain = run(self.project, "check", "--format", "json")
+        self.assertNotIn("MYPY", [item["rule"] for item in json.loads(plain.stdout)])
+
+    def test_explain_mypy(self) -> None:
+        result = run(self.project, "explain", "MYPY")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("When the project configures mypy", result.stdout.replace("\n", " "))
 
     def test_check_one_file_reads_the_rest_of_the_project_as_source(self) -> None:
         tests = self.project / "tests"

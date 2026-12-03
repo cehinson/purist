@@ -9,7 +9,7 @@ from typing import Final, assert_never, final
 
 from purist.model.diagnostics import Diagnostic, Span
 from purist.model.examples import EXAMPLES
-from purist.model.rules import Level, RuleMeta
+from purist.model.rules import MYPY_RULE_ID, MYPY_TITLE, Level, RuleMeta
 from purist.suppress.baseline import Located
 
 SARIF_SCHEMA: Final = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -221,5 +221,6 @@ def _needs(level: Level) -> str:
 
 
 def render_rule_list(metas: tuple[RuleMeta, ...]) -> str:
-    """One line per rule, for `purist rules`."""
-    return "".join(f"{meta.id}  {meta.title}\n" for meta in metas)
+    """One line per rule, for `purist rules`, then mypy's type errors."""
+    rules = "".join(f"{meta.id}  {meta.title}\n" for meta in metas)
+    return f"{rules}{MYPY_RULE_ID}  {MYPY_TITLE} (when the project configures mypy)\n"
