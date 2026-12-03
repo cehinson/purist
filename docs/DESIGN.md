@@ -359,9 +359,12 @@ total = vendor.apply(rates)  # purist: allow[EFF002] reason="vendored, pure, not
 
 A baseline records the problems a project has today, so only new ones fail. Each entry is a
 fingerprint of the rule, the file and the line's text (ignoring spacing), not the line
-number, so entries survive edits elsewhere in the file. Updating a baseline only removes
-fixed problems; it never adds new ones. The fingerprint format is fixed by a test, because
-changing it would break every user's baseline.
+number, so entries survive edits elsewhere in the file. Each entry also records the rule,
+the file and the message, so a change to the baseline can be reviewed; matching uses only
+the fingerprint. Updating a baseline removes fixed problems, and adds new ones only with
+`--add`: without it, they are listed and the command fails, as `check` would. The
+fingerprint format is fixed by a test, because changing it would break every user's
+baseline.
 
 Diff mode (`--diff origin/main`) reports only problems on changed lines, and reports every
 new suppression beyond `suppression_budget`.

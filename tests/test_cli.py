@@ -185,7 +185,7 @@ class CliTest(unittest.TestCase):
     def test_baseline_dry_run_writes_nothing(self) -> None:
         result = run(self.project, "baseline", "--fast", "--dry-run")
         self.assertEqual(result.returncode, 0)
-        self.assertIn("Would write 1 entries", result.stdout)
+        self.assertIn("Would write 1 problem to .purist-baseline.json.", result.stdout)
         self.assertFalse((self.project / ".purist-baseline.json").exists())
 
     def test_fix_writes_fixes_and_reports_what_is_left(self) -> None:

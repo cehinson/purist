@@ -84,6 +84,7 @@ purist check --fix               # apply safe fixes, then report the rest
 purist check --format concise    # one line per problem
 purist check --format json       # also: text, hook, sarif
 purist baseline                  # record current problems
+purist baseline --add            # also accept new problems
 purist zones                     # show each module's zone
 purist rules                     # list the rules
 purist explain EFF002            # explain one rule
