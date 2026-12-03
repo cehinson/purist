@@ -31,7 +31,7 @@ before 1.0, a minor version may add rules or change what a rule reports.
 - **DI001 says why a class is a service**: "it holds `repo`, typed as Protocol
   `OrderRepo`", "it implements `Clock`", or the I/O chain as before. A Protocol beside
   plain data in a union (`Renderable | str`) no longer makes a class a service, since a
-  string can take its place. On rich, this removed about 120 reports on renderables.
+  string can take its place.
 - **Locks, events and queues are shared objects, not I/O.** Holding one no longer makes a
   class a service (DI001), and messages no longer say that creating one does I/O. They
   are still effects, so core can't use them.
