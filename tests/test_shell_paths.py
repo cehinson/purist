@@ -15,7 +15,7 @@ from purist.config.load import find_pyproject, load_config, parse_config
 from purist.config.model import Config, ConfigError
 from purist.io import git
 from purist.io.baseline_file import BaselineError, read_baseline, write_baseline
-from purist.io.files import discover, load_sources, relative_display
+from purist.io.files import discover, load_sources, module_name, relative_display
 from purist.io.git import GitError, changed_lines
 
 CORE_CODE: Final = "def total(xs: tuple[int, ...]) -> int:\n    print(xs)\n    return sum(xs)\n"
@@ -330,3 +330,14 @@ def test_cli_warns_about_zone_entries_that_match_no_module(
     assert "`app`" not in err
     _, _, some = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast", "src/app")
     assert "matches no module" not in some  # checking some paths: the module may be elsewhere
+
+
+def test_module_names_with_src_as_a_root_or_a_package(tmp_path: Path) -> None:
+    file = tmp_path / "src" / "app" / "core.py"
+    file.parent.mkdir(parents=True)
+    file.write_text("", encoding="utf-8")
+    (file.parent / "__init__.py").write_text("", encoding="utf-8")
+    assert module_name(file, tmp_path, Config()) == ("app.core", False)
+    (tmp_path / "src" / "__init__.py").write_text("", encoding="utf-8")  # `import src.app`
+    assert module_name(file, tmp_path, Config()) == ("src.app.core", False)
+    assert module_name(tmp_path / "src" / "__init__.py", tmp_path, Config()) == ("src", True)
