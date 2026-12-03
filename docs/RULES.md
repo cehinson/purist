@@ -34,6 +34,7 @@ mutable because of something inside it, the message names that part.
 - [MOD: module level](#mod-module-level)
 - [DI: dependency injection](#di-dependency-injection)
 - [SUM: sum types and matching](#sum-sum-types-and-matching)
+- [INH: inheritance](#inh-inheritance)
 - [ERR: errors](#err-errors)
 - [PAR: parallelism](#par-parallelism)
 - [RES: resources](#res-resources)
@@ -636,7 +637,9 @@ match shape:
 **Zones:** core · **Level:** T
 
 A `match` on an open type, such as a Protocol or base class the project defines, can never
-handle every case.
+handle every case. An ABC can stay as the base of the union's classes: its abstract methods
+make each class implement every operation, and the union makes each `match` handle every
+class.
 
 ```python
 def area(shape: ShapeBase) -> float:   # ❌ ShapeBase is an open base class
@@ -781,6 +784,142 @@ elif item["type"] == "mouse": ...
 match parse_input(item):                         # ✅ KeyboardInput | MouseInput
     case KeyboardInput(key=key): ...
     case MouseInput(x=x, y=y): ...
+```
+
+---
+
+## INH: inheritance
+
+A subclass fills in what its base leaves open. These rules find a subclass and its base that
+silently disagree. Python checks none of them, and mypy only some, in some places.
+
+---
+
+### INH001 — `__init__` calls the base `__init__`
+**Zones:** all · **Level:** S
+
+A subclass that defines `__init__` without calling the base's, and doesn't set an attribute the base's
+`__init__` sets (or a field of a base dataclass) that an inherited method reads: calling that method
+raises `AttributeError`. A subclass that sets what it needs itself, replaces the methods that read
+it, or inherits a class-level default for it, isn't reported. Any call of an `__init__` counts (`super().__init__()`, `Base.__init__(self)`).
+
+```python
+class Fast(Counter):
+    def __init__(self, speed: int) -> None:      # ❌ Counter.__init__ sets self.count
+        self.speed = speed
+
+class Fast(Counter):
+    def __init__(self, speed: int) -> None:      # ✅
+        super().__init__()
+        self.speed = speed
+```
+
+---
+
+### INH002 — A dataclass's subclass is a dataclass
+**Zones:** all · **Level:** S
+
+A class that inherits from a project dataclass or attrs class without being one itself. Its annotated
+attributes aren't fields: `__init__`, `__eq__` and `__repr__` leave them out, and a default becomes
+a class attribute. `ClassVar` and `Final` annotations are class constants and aren't reported.
+
+```python
+@dataclass(frozen=True)
+class Event:
+    at: int
+
+class Opened(Event):                             # ❌ `by` is a class attribute
+    by: str = "system"
+
+@dataclass(frozen=True)
+class Opened(Event):                             # ✅ `by` is a field
+    by: str = "system"
+```
+
+---
+
+### INH003 — An override overrides
+**Zones:** all · **Level:** T
+
+A method that overrides nothing, whose name is a typo of a base method it doesn't override: the
+same name but for case (`setup` for `setUp`), or one edit apart (two for names of eight letters or
+more), past the first letter, with each word that differs mostly kept. Plurals, numbered names,
+another word (`get_name` for `set_name`) and methods the file calls by their own name aren't typos.
+Marking overrides `@typing.override`, with mypy's `explicit-override` error code on, makes mypy
+check every override.
+
+```python
+class Html(Formatter):
+    def heder(self) -> str: ...                  # ❌ Formatter.header still runs
+
+class Html(Formatter):
+    @override
+    def header(self) -> str: ...                 # ✅
+```
+
+---
+
+### INH004 — Subclasses replace only abstract methods and hooks
+**Zones:** all, not in tests · **Level:** S · off by default
+
+A subclass method that replaces a project base's method with logic: not abstract, not an empty hook
+(`pass`, `...`, a constant, `raise NotImplementedError`) and not `@final`. The base's other methods
+were written against its version. An override that calls `super()` adds to the base's version and
+isn't reported.
+
+```python
+class Store(ABC):
+    @abstractmethod
+    def load(self, key: str) -> str | None: ...
+    def get(self, key: str, default: str) -> str: ...
+
+class Cached(Store):
+    def get(self, key: str, default: str) -> str: ...   # ❌ replaces logic Store relies on
+
+class Store(ABC):
+    @final
+    def get(self, key: str, default: str) -> str: ...   # ✅ subclasses implement `load`
+```
+
+---
+
+### INH005 — `@abstractmethod` is in an ABC
+**Zones:** all · **Level:** S
+
+`@abstractmethod` in a class that isn't an `ABC` (no `ABC` base, `ABCMeta` metaclass or `Protocol`
+anywhere among its bases): Python doesn't enforce it, so a subclass can leave the method out. Classes
+with a base outside the project aren't reported, since that base may be an ABC.
+
+```python
+class Plugin:                                     # ❌ nothing enforces `run`
+    @abstractmethod
+    def run(self) -> None: ...
+
+class Plugin(ABC):                                # ✅
+    @abstractmethod
+    def run(self) -> None: ...
+```
+
+---
+
+### INH006 — A class leaves no abstract method unimplemented by accident
+**Zones:** all, not in tests · **Level:** T · off by default
+
+A class whose metaclass is `ABCMeta` that inherits `@abstractmethod` methods it doesn't implement,
+doesn't declare any of its own or list `ABC` among its bases, and has no subclass in the project:
+creating one raises `TypeError`, and mypy only says so where it is created. A protocol's empty
+methods, classes under `if TYPE_CHECKING:`, classes with a base mypy can't see, and `@final`
+classes (mypy's to report) aren't reported. Not checked with `kind = "library"`, whose users
+complete its abstract classes. Off by default: where the class is created in checked code, mypy
+reports it already, and a class used only as a type is never created.
+
+```python
+class Square(Shape):                              # ❌ no `name`, no subclass
+    def area(self) -> float: ...
+
+class Square(Shape):                              # ✅
+    def area(self) -> float: ...
+    def name(self) -> str: ...
 ```
 
 ---

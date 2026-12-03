@@ -13,6 +13,55 @@ from tests.support import DEFAULT_CONFIG, RuleTestCase, make_context
 class Sum004Test(RuleTestCase):
     rules = sumtypes.RULES
 
+    def test_abc_bases_by_what_they_hold(self) -> None:
+        self.assert_marks(
+            """
+            from abc import ABC, abstractmethod
+            from dataclasses import dataclass
+            from typing import ClassVar, Final
+
+            @dataclass(frozen=True)
+            class Event(ABC):
+                at: int
+
+                @abstractmethod
+                def label(self) -> str: ...
+
+            @dataclass(frozen=True)
+            class Opened(Event):
+                def label(self) -> str:
+                    return "opened"
+
+            @dataclass
+            class Draft(ABC):
+                text: str
+
+                @abstractmethod
+                def render(self) -> str: ...
+
+            @dataclass
+            class Note(Draft):  # E: SUM004
+                def render(self) -> str:
+                    return self.text
+
+            class Shape(ABC):
+                kind: ClassVar[str]
+                SIDES: Final = 0
+
+                @abstractmethod
+                def area(self) -> float: ...
+
+                def double(self) -> float:
+                    return 2 * self.area()
+
+            class Square(Shape):
+                kind = "square"
+
+                def area(self) -> float:
+                    return 1.0
+            """,
+        )
+
     def test_same_file_hierarchies(self) -> None:
         self.assert_marks(
             """

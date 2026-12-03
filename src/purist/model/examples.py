@@ -295,6 +295,66 @@ match parse_input(item):                         # ✅ KeyboardInput | MouseInpu
     case KeyboardInput(key=key): ...
     case MouseInput(x=x, y=y): ...
 """,
+        "INH001": """\
+class Fast(Counter):
+    def __init__(self, speed: int) -> None:      # ❌ Counter.__init__ sets self.count
+        self.speed = speed
+
+class Fast(Counter):
+    def __init__(self, speed: int) -> None:      # ✅
+        super().__init__()
+        self.speed = speed
+""",
+        "INH002": """\
+@dataclass(frozen=True)
+class Event:
+    at: int
+
+class Opened(Event):                             # ❌ `by` is a class attribute
+    by: str = "system"
+
+@dataclass(frozen=True)
+class Opened(Event):                             # ✅ `by` is a field
+    by: str = "system"
+""",
+        "INH003": """\
+class Html(Formatter):
+    def heder(self) -> str: ...                  # ❌ Formatter.header still runs
+
+class Html(Formatter):
+    @override
+    def header(self) -> str: ...                 # ✅
+""",
+        "INH004": """\
+class Store(ABC):
+    @abstractmethod
+    def load(self, key: str) -> str | None: ...
+    def get(self, key: str, default: str) -> str: ...
+
+class Cached(Store):
+    def get(self, key: str, default: str) -> str: ...   # ❌ replaces logic Store relies on
+
+class Store(ABC):
+    @final
+    def get(self, key: str, default: str) -> str: ...   # ✅ subclasses implement `load`
+""",
+        "INH005": """\
+class Plugin:                                     # ❌ nothing enforces `run`
+    @abstractmethod
+    def run(self) -> None: ...
+
+class Plugin(ABC):                                # ✅
+    @abstractmethod
+    def run(self) -> None: ...
+""",
+        "INH006": """\
+class Square(Shape):                              # ❌ no `name`, no subclass
+    def area(self) -> float: ...
+
+class Square(Shape):                              # ✅
+    def area(self) -> float: ...
+    def name(self) -> str: ...
+""",
         "ERR001": """\
 try:
     ...

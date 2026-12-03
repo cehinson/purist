@@ -1,9 +1,10 @@
+import dataclasses
 import unittest
 from typing import Final
 
-from purist.config.model import Zone
+from purist.config.model import ProjectKind, Zone
 from purist.syntax.rules import imm
-from tests.support import RuleTestCase, run_typed
+from tests.support import DEFAULT_CONFIG, RuleTestCase, run_typed
 
 TYPED: Final = tuple(rule for rule in imm.RULES if rule.meta.id in {"IMM003", "IMM004", "IMM005"})
 CLASS_ATTRIBUTES: Final = tuple(r for r in imm.RULES if r.meta.id == "IMM006")
@@ -116,21 +117,29 @@ class Imm004And005Test(RuleTestCase):
             """,
         )
 
-    def test_imm005_abstract_class_without_state_is_a_value(self) -> None:
+    def test_imm005_abstract_class_is_a_value_when_its_subclasses_are(self) -> None:
         self.assert_typed_marks(
             """
             from abc import ABC, abstractmethod
+            from dataclasses import dataclass
+            from typing import ClassVar, Final
 
             class Shape(ABC):
+                kind: ClassVar[str]
+                SIDES: Final = 0
+
                 @abstractmethod
                 def area(self) -> float: ...
 
                 def double(self) -> float:
                     return 2 * self.area()
 
+            @dataclass(frozen=True)
             class Square(Shape):
-                @abstractmethod
-                def side(self) -> float: ...
+                side: float
+
+                def area(self) -> float:
+                    return self.side**2
 
             class Counter(ABC):
                 def __init__(self) -> None:
@@ -139,22 +148,39 @@ class Imm004And005Test(RuleTestCase):
                 @abstractmethod
                 def step(self) -> None: ...
 
-            class Named(Shape):
-                label = "x"
-
-                @abstractmethod
-                def name(self) -> str: ...
-
-            def area(shape: Shape, square: Square) -> float:
-                return shape.area() + square.side()
+            def area(shape: Shape) -> float:
+                return shape.area()
 
             def step(counter: Counter) -> None:  # E: IMM005
                 counter.step()
-
-            def name(named: Named) -> str:  # E: IMM005
-                return named.name()
             """,
         )
+
+    def test_imm005_abstract_class_with_a_mutable_subclass_is_mutable(self) -> None:
+        source = """
+            from abc import ABC, abstractmethod
+
+            class Shape(ABC):
+                @abstractmethod
+                def area(self) -> float: ...
+
+            class Grid(Shape):
+                def __init__(self) -> None:
+                    self.cells: list[int] = []
+
+                def area(self) -> float:
+                    return 0.0
+
+            def area(shape: Shape) -> float:  # E: IMM005
+                return shape.area()
+            """
+        self.assert_typed_marks(source)
+        found = run_typed(source, self.rules, zone=Zone.CORE)
+        self.assertIn("`Shape` has a subclass `Grid` that", found[0].what)
+        library = dataclasses.replace(DEFAULT_CONFIG, kind=ProjectKind.LIBRARY)
+        self.assert_typed_marks(source.replace("  # E: IMM005", ""), config=library)
+        registered = source.replace("  # E: IMM005", "") + "\n            Shape.register(int)\n"
+        self.assert_typed_marks(registered)
 
     def test_imm004_shell_is_not_checked(self) -> None:
         self.assert_typed_marks("def tags() -> list[str]:\n    return []\n", zone=Zone.SHELL)
@@ -182,6 +208,23 @@ class Imm006TypedTest(RuleTestCase):
                 RED = 1
             """,
             zone=Zone.SHELL,
+        )
+
+    def test_imm006_fields_of_an_undecorated_dataclass_subclass_not_asked_to_be_final(
+        self,
+    ) -> None:
+        self.assert_typed_marks(
+            """
+            from dataclasses import dataclass
+
+            @dataclass(frozen=True)
+            class Event:
+                at: int
+
+            class Opened(Event):
+                by: str = "system"
+                LIMIT = 3  # E: IMM006
+            """,
         )
 
     def test_imm006_field_declarations_not_reported(self) -> None:

@@ -24,7 +24,7 @@ from purist.semantic.facts import (
 )
 from purist.semantic.properties import TypeJudge
 from purist.semantic.view import SemanticView
-from purist.syntax.classes import base_name, class_entries
+from purist.syntax.classes import class_entries, resolve_base
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on, on_typed
 
@@ -57,7 +57,9 @@ SUM003: Final = RuleMeta(
     zones=frozenset({Zone.CORE}),
     level=Level.TYPED,
     why="a match on an open first-party Protocol or ABC can never be exhaustive.",
-    fix="type the subject as a union of the concrete classes: `type Shape = Circle | Square`.",
+    fix="type the subject as a union of the concrete classes: `type Shape = Circle | Square`. "
+    "An ABC can stay as their base: it makes each class implement the methods, and the union "
+    "makes each `match` handle each class.",
 )
 SUM005: Final = RuleMeta(
     id="SUM005",
@@ -465,20 +467,13 @@ def _check_open_subject(node: ast.Match, ctx: FileContext, view: SemanticView) -
     return (ctx.diagnostic(SUM003, node, f"class patterns on open type `{open_type}`"),)
 
 
-def _resolve_base(base: ast.expr, ctx: FileContext) -> str | None:
-    target = base.value if isinstance(base, ast.Subscript) else base
-    if isinstance(target, ast.Name) and target.id not in ctx.imports:
-        return f"{ctx.module}.{target.id}"
-    return base_name(base, ctx)
-
-
 def _check_subclass(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
     if not node.bases or ctx.config.kind is ProjectKind.LIBRARY:
         return ()  # subclassing a library's classes is how its users extend it
     index = ctx.index.merged(class_entries(ctx))
     found: list[Diagnostic] = []
     for base in node.bases:
-        name = _resolve_base(base, ctx)
+        name = resolve_base(base, ctx)
         entry = None if name is None else index.classes.get(name)
         if entry is not None and not entry.subclassable:
             what = f"`{node.name}` inherits from {entry.kind.value} `{ast.unparse(base)}`"

@@ -16,9 +16,11 @@ from purist.syntax.classes import (
     TYPED_DICT_BASES,
     base_name,
     classify,
+    declared_fields,
     holds_state,
     is_interface,
     local_exception_names,
+    record_base,
     record_decorator,
 )
 from purist.syntax.context import FileContext
@@ -93,7 +95,7 @@ IMM007: Final = RuleMeta(
 def _check_core_class(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
     if classify(node, ctx, local_exception_names(ctx.tree, ctx)) is not Kind.PLAIN:
         return ()
-    if is_interface(node, ctx) and not holds_state(node):
+    if is_interface(node, ctx) and not holds_state(node, ctx):
         return ()  # an interface without state; the classes implementing it are checked
     if any(base_name(base, ctx) in TYPED_DICT_BASES for base in node.bases):
         what = f"core class `{node.name}` is a `TypedDict`, a plain dict at runtime"
@@ -278,6 +280,9 @@ def _check_typed_class_attributes(
         return ()
     attributes = {attribute.name: attribute for attribute in facts.class_attributes}
     instance_defaults = _set_on_instances(facts.fullname, ctx, view)
+    if record_base(node, ctx) is not None:
+        # meant as fields of a dataclass subclass; INH002 says to make it one
+        instance_defaults |= {ast.unparse(s.target) for s in declared_fields(node, ctx)}
     found: list[Diagnostic] = []
     for stmt in node.body:
         for name, value in _class_assignments(stmt):

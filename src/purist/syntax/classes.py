@@ -44,6 +44,9 @@ ATTRS_NEEDS_FLAG: Final = frozenset(
 
 ABSTRACT_DECORATORS: Final = frozenset({"abc.abstractmethod"})
 ABC_MARKERS: Final = frozenset({"abc.ABC", "abc.ABCMeta"})
+FINAL_DECORATORS: Final = frozenset({"typing.final", "typing_extensions.final"})
+FINAL_ANNOTATIONS: Final = frozenset({"typing.Final", "typing_extensions.Final"})
+CLASSVAR_ANNOTATIONS: Final = frozenset({"typing.ClassVar", "typing_extensions.ClassVar"})
 
 
 def base_name(base: ast.expr, ctx: FileContext) -> str | None:
@@ -170,49 +173,167 @@ def local_exception_names(tree: ast.Module, ctx: FileContext) -> frozenset[str]:
 
 
 def is_interface(cls: ast.ClassDef, ctx: FileContext) -> bool:
-    """An ABC whose methods are all abstract, an ABC with an abstract method and no state
-    of its own (abstract hooks beside concrete methods built on them), or a class whose
-    public methods all just `raise NotImplementedError`: the interface Python wrote before
-    `abc`."""
-    methods = tuple(s for s in cls.body if isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef))
+    """An ABC with an abstract method and no state of its own (or only frozen fields
+    shared by its variants), or a class whose public methods all just `raise
+    NotImplementedError`: the interface Python wrote before `abc`."""
+    methods = _methods(cls)
     public = tuple(method for method in methods if not method.name.startswith("_"))
     if public and all(only_raises_not_implemented(method.body, ctx) for method in public):
         return True
+    if not is_abc_marked(cls, ctx) or not abstract_methods(cls, ctx):
+        return False
+    record = record_decorator(cls, ctx)
+    return not holds_state(cls, ctx) or (record is not None and record[1])
+
+
+def is_abc_marked(cls: ast.ClassDef, ctx: FileContext) -> bool:
+    """`ABC` among the class's own bases, or `ABCMeta` as its metaclass."""
     markers = (
         *(base_name(base, ctx) for base in cls.bases),
         *(ctx.qualified_name(k.value) for k in cls.keywords if k.arg == "metaclass"),
     )
-    if not any(name in ABC_MARKERS for name in markers):
-        return False
-    abstract = tuple(
-        any(ctx.qualified_name(d) in ABSTRACT_DECORATORS for d in method.decorator_list)
-        for method in methods
+    return any(name in ABC_MARKERS for name in markers)
+
+
+def abstract_methods(cls: ast.ClassDef, ctx: FileContext) -> frozenset[str]:
+    """The methods the class itself marks `@abstractmethod`."""
+    return frozenset(
+        method.name for method in _methods(cls) if _decorated(method, ABSTRACT_DECORATORS, ctx)
     )
-    return bool(methods) and (all(abstract) or (any(abstract) and not holds_state(cls)))
 
 
-def holds_state(cls: ast.ClassDef) -> bool:
-    """The class defines variables: in its body, or through `self.x = ...` in a method."""
-    in_body = any(isinstance(s, ast.Assign | ast.AnnAssign | ast.AugAssign) for s in cls.body)
-    return in_body or any(
-        isinstance(node, ast.Attribute)
+def holds_state(cls: ast.ClassDef, ctx: FileContext) -> bool:
+    """The class defines variables: in its body, or through `self.x = ...` in a method.
+    A `Final` constant isn't state, nor is a `ClassVar` declared without a value (an
+    attribute each subclass must set)."""
+    return any(_is_state(stmt, ctx) for stmt in cls.body) or any(
+        _sets_self(method) for method in _methods(cls)
+    )
+
+
+def init_sets(cls: ast.ClassDef, ctx: FileContext) -> frozenset[str]:
+    """What creating the class sets on the instance by itself: the attributes its own
+    `__init__` sets on `self`, or the fields its dataclass or attrs decorator makes."""
+    if record_decorator(cls, ctx) is not None:
+        return frozenset(ast.unparse(stmt.target) for stmt in declared_fields(cls, ctx))
+    return frozenset(
+        name for method in _methods(cls) if method.name == "__init__" for name in self_sets(method)
+    )
+
+
+def class_names(cls: ast.ClassDef) -> frozenset[str]:
+    """Names the class body assigns a value to: class attributes, and each instance's
+    default for that attribute."""
+    return frozenset(
+        target.id
+        for stmt in cls.body
+        for target in (
+            stmt.targets
+            if isinstance(stmt, ast.Assign)
+            else (stmt.target,)
+            if isinstance(stmt, ast.AnnAssign) and stmt.value is not None
+            else ()
+        )
+        if isinstance(target, ast.Name)
+    )
+
+
+def self_sets(method: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:
+    """The attributes `method` sets on `self`."""
+    return frozenset(
+        node.attr
+        for node in ast.walk(method)
+        if isinstance(node, ast.Attribute)
         and isinstance(node.ctx, ast.Store)
         and isinstance(node.value, ast.Name)
         and node.value.id == "self"
-        for node in ast.walk(cls)
     )
+
+
+def self_reads(method: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:
+    """The attributes `method` reads from `self`."""
+    return frozenset(
+        node.attr
+        for node in ast.walk(method)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.ctx, ast.Load)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "self"
+    )
+
+
+def logic_methods(cls: ast.ClassDef, ctx: FileContext) -> frozenset[str]:
+    """Methods with logic a subclass could replace: not dunders, not abstract, not
+    `@final`, and not an empty hook (`pass`, `...`, a constant, `raise
+    NotImplementedError`)."""
+    return frozenset(
+        method.name
+        for method in _methods(cls)
+        if not (method.name.startswith("__") and method.name.endswith("__"))
+        and not _decorated(method, ABSTRACT_DECORATORS | FINAL_DECORATORS, ctx)
+        and not is_hook_body(method.body, ctx)
+    )
+
+
+def is_hook_body(body: Sequence[ast.stmt], ctx: FileContext) -> bool:
+    """An empty default: `pass`, `...`, `return`, a returned constant, or `raise
+    NotImplementedError`, after an optional docstring."""
+    match _without_docstring(body):
+        case [] | [ast.Pass()] | [ast.Expr(value=ast.Constant(value=builtins.Ellipsis))]:
+            return True
+        case [ast.Return(value=None | ast.Constant())]:
+            return True
+        case statements:
+            return only_raises_not_implemented(statements, ctx)
+
+
+def resolve_base(base: ast.expr, ctx: FileContext) -> str | None:
+    """The full name of a base class expression, including classes of this file."""
+    target = base.value if isinstance(base, ast.Subscript) else base
+    if isinstance(target, ast.Name) and target.id not in ctx.imports:
+        return f"{ctx.module}.{target.id}"
+    return base_name(base, ctx)
+
+
+def _methods(cls: ast.ClassDef) -> tuple[ast.FunctionDef | ast.AsyncFunctionDef, ...]:
+    return tuple(s for s in cls.body if isinstance(s, ast.FunctionDef | ast.AsyncFunctionDef))
+
+
+def _decorated(
+    method: ast.FunctionDef | ast.AsyncFunctionDef, names: frozenset[str], ctx: FileContext
+) -> bool:
+    return any(ctx.qualified_name(d) in names for d in method.decorator_list)
+
+
+def _is_state(stmt: ast.stmt, ctx: FileContext) -> bool:
+    match stmt:
+        case ast.AnnAssign(annotation=annotation, value=value):
+            head = base_name(annotation, ctx)
+            return not (
+                head in FINAL_ANNOTATIONS or (head in CLASSVAR_ANNOTATIONS and value is None)
+            )
+        case ast.Assign() | ast.AugAssign():
+            return True
+        case _:
+            return False
+
+
+def _sets_self(method: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    return bool(self_sets(method))
+
+
+def _without_docstring(body: Sequence[ast.stmt]) -> tuple[ast.stmt, ...]:
+    match body:
+        case [ast.Expr(value=ast.Constant(value=str())), *rest]:
+            return tuple(rest)
+        case _:
+            return tuple(body)
 
 
 def only_raises_not_implemented(body: Sequence[ast.stmt], ctx: FileContext) -> bool:
     """`raise NotImplementedError` or `raise NotImplementedError(...)`, after an optional
     docstring, and nothing else."""
-    statements: Sequence[ast.stmt]
-    match body:
-        case [ast.Expr(value=ast.Constant(value=str())), *rest]:
-            statements = rest
-        case _:
-            statements = body
-    match statements:
+    match _without_docstring(body):
         case [ast.Raise(exc=ast.Call(func=raised) | raised)] if raised is not None:
             return ctx.qualified_name(raised) == "builtins.NotImplementedError"
         case _:
@@ -227,9 +348,67 @@ def class_entries(ctx: FileContext) -> tuple[ClassEntry, ...]:
             qualname=f"{ctx.module}.{stmt.name}",
             kind=classify(stmt, ctx, exceptions),
             is_interface=is_interface(stmt, ctx),
+            bases=tuple(name for base in stmt.bases if (name := resolve_base(base, ctx))),
+            abc_marked=is_abc_marked(stmt, ctx)
+            or any(base_name(base, ctx) in PROTOCOL_BASES for base in stmt.bases),
+            is_record=record_decorator(stmt, ctx) is not None,
+            init_sets=init_sets(stmt, ctx),
+            class_names=class_names(stmt),
+            reads=tuple((method.name, self_reads(method)) for method in _methods(stmt)),
+            logic_methods=logic_methods(stmt, ctx),
         )
         for stmt in ctx.tree.body
         if isinstance(stmt, ast.ClassDef)
+    )
+
+
+def ancestry(cls: ast.ClassDef, ctx: FileContext) -> tuple[ClassEntry, ...]:
+    """The project's classes `cls` inherits from, nearest first, as the index knows them
+    (this file's included). Bases outside the project end the walk up that branch."""
+    index = ctx.index.merged(class_entries(ctx))
+    found: dict[str, ClassEntry] = {}
+    pending = [name for base in cls.bases if (name := resolve_base(base, ctx)) is not None]
+    while pending:
+        entry = index.classes.get(pending.pop(0))
+        if entry is not None and entry.qualname not in found:
+            found[entry.qualname] = entry
+            pending.extend(entry.bases)
+    return tuple(found.values())
+
+
+def record_base(cls: ast.ClassDef, ctx: FileContext) -> ClassEntry | None:
+    """The dataclass or attrs class `cls` inherits from without being one itself: its
+    annotated attributes then aren't fields."""
+    if record_decorator(cls, ctx) is not None:
+        return None
+    return next((entry for entry in ancestry(cls, ctx) if entry.is_record), None)
+
+
+def declared_fields(cls: ast.ClassDef, ctx: FileContext) -> tuple[ast.AnnAssign, ...]:
+    """Annotated attributes that would be fields in a dataclass: not `ClassVar` or
+    `Final`."""
+    return tuple(
+        stmt
+        for stmt in cls.body
+        if isinstance(stmt, ast.AnnAssign)
+        and isinstance(stmt.target, ast.Name)
+        and base_name(stmt.annotation, ctx) not in FINAL_ANNOTATIONS | CLASSVAR_ANNOTATIONS
+    )
+
+
+def methods(cls: ast.ClassDef) -> tuple[ast.FunctionDef | ast.AsyncFunctionDef, ...]:
+    """The methods defined in the class body."""
+    return _methods(cls)
+
+
+def registered_names(ctx: FileContext) -> tuple[str, ...]:
+    """What `X.register(...)` or `@X.register` names in this file, resolved: the classes
+    among them are ABCs given virtual subclasses."""
+    return tuple(
+        name
+        for node in ast.walk(ctx.tree)
+        if isinstance(node, ast.Attribute) and node.attr == "register"
+        if (name := resolve_base(node.value, ctx)) is not None
     )
 
 
