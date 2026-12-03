@@ -31,6 +31,25 @@ class SummaryTest(unittest.TestCase):
         two = (_found("EFF001", "a.py"), _found("EFF001", "b.py"))
         self.assertEqual(summary(two, RULES_BY_ID), "Found 2 problems in 2 files.\n")
 
+    def test_after_fix_says_what_was_fixed_and_what_remains(self) -> None:
+        fixed = (_found("MOD002", "a.py"), _found("SUP001", "b.py"), _found("MOD002", "b.py"))
+        self.assertEqual(
+            summary((_found("EFF001", "a.py"),), RULES_BY_ID, fixed=fixed),
+            "Fixed 3 problems in 2 files: MOD002 (2), SUP001 (1). 1 problem remains.\n",
+        )
+        self.assertEqual(
+            summary((), RULES_BY_ID, fixed=fixed[:1]),
+            "Fixed 1 problem in 1 file: MOD002 (1). All checks passed.\n",
+        )
+
+    def test_fix_with_nothing_fixable(self) -> None:
+        two = (_found("EFF001", "a.py"), _found("EFF001", "b.py"))
+        self.assertEqual(
+            summary(two, RULES_BY_ID, fixed=()),
+            "Found 2 problems in 2 files. None can be fixed automatically.\n",
+        )
+        self.assertEqual(summary((), RULES_BY_ID, fixed=()), "All checks passed.\n")
+
     def test_table_by_rule_with_clusters(self) -> None:
         found = (
             *(_found("MOD002", f"src/m{i}.py", fixable=True) for i in range(30)),
@@ -40,7 +59,7 @@ class SummaryTest(unittest.TestCase):
             _found("EFF001", "src/b.py"),
             _found("XYZ999", "src/a.py"),
         )
-        text = summary(found, RULES_BY_ID, has_baseline=False)
+        text = summary(found, RULES_BY_ID, baselined=None)
         lines = text.splitlines()
         self.assertEqual(
             lines[0], "Found 63 problems in 56 files. [*] 31 fixable with `purist check --fix`."

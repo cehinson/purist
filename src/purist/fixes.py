@@ -11,10 +11,10 @@ from purist.model.diagnostics import Diagnostic, Edit, Span, sort_key
 @final
 @dataclass(frozen=True, slots=True)
 class Fixed:
-    """A file's text after fixing, and how many diagnostics the fixes resolved."""
+    """A file's text after fixing, and the diagnostics the fixes resolved."""
 
     text: str
-    count: int
+    fixed: tuple[Diagnostic, ...]
 
 
 def fix_source(
@@ -24,8 +24,8 @@ def fix_source(
     stdlib: frozenset[str],
 ) -> Fixed:
     """`text` with the autofixes of `diagnostics` applied (see `fix_edits`)."""
-    edits, count = fix_edits(path, text, diagnostics, stdlib)
-    return Fixed(apply_edits(text, edits), count) if count else Fixed(text, 0)
+    edits, fixed = fix_edits(path, text, diagnostics, stdlib)
+    return Fixed(apply_edits(text, edits) if fixed else text, fixed)
 
 
 def fix_edits(
@@ -33,9 +33,9 @@ def fix_edits(
     text: str,
     diagnostics: Iterable[Diagnostic],
     stdlib: frozenset[str],
-) -> tuple[tuple[Edit, ...], int]:
-    """The edits that apply the autofixes of `diagnostics` to `text`, and how many
-    diagnostics they fix.
+) -> tuple[tuple[Edit, ...], tuple[Diagnostic, ...]]:
+    """The edits that apply the autofixes of `diagnostics` to `text`, and the diagnostics
+    they fix.
 
     A fix is all or nothing: one that overlaps a fix already chosen is left for the next
     run. Names the chosen fixes need are imported with one edit for the whole file.
@@ -43,7 +43,7 @@ def fix_edits(
     """
     chosen: list[Edit] = []
     imports: set[str] = set()
-    count = 0
+    fixed: list[Diagnostic] = []
     for diagnostic in sorted(diagnostics, key=sort_key):
         autofix = diagnostic.autofix
         if autofix is None:
@@ -53,10 +53,11 @@ def fix_edits(
             continue
         chosen.extend(new)
         imports.update(autofix.imports)
-        count += 1
-    if count == 0:
-        return (), 0
-    return (*chosen, *import_edits(path, ast.parse(text), frozenset(imports), stdlib)), count
+        fixed.append(diagnostic)
+    if not fixed:
+        return (), ()
+    edits = (*chosen, *import_edits(path, ast.parse(text), frozenset(imports), stdlib))
+    return edits, tuple(fixed)
 
 
 def apply_edits(text: str, edits: Sequence[Edit]) -> str:

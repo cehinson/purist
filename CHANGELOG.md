@@ -114,6 +114,9 @@ The text output changed. Scripts that read it should use `--format json` or
 - The location ends with a colon (`path:line:col: RULE`), so editors and `errorformat` can
   read it.
 - `[*]` marks the findings that `purist check --fix` fixes.
+- `purist check --fix` ends by saying what it fixed and what remains: `Fixed 2 problems
+  in 1 file: MOD002 (2). 2 problems remain.`, or that nothing can be fixed
+  automatically. With `--format json` or `sarif`, that line goes to stderr.
 - `--format concise` prints one line per finding.
 - Color in a terminal. `NO_COLOR` turns it off; `FORCE_COLOR` turns it on anywhere else.
 - One report per cause. A method called on what an effectful call returns

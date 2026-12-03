@@ -288,7 +288,7 @@ def test_fix_columns_are_utf8_bytes() -> None:
 
 def test_fix_source_without_fixes_is_unchanged() -> None:
     result = fix_source("app/shell.py", "x = [1]\n", (), STDLIB)
-    assert (result.text, result.count) == ("x = [1]\n", 0)
+    assert (result.text, result.fixed) == ("x = [1]\n", ())
 
 
 def _diagnostic(line: int, col: int, end: int, text: str) -> Diagnostic:
@@ -299,7 +299,7 @@ def _diagnostic(line: int, col: int, end: int, text: str) -> Diagnostic:
 def test_fix_source_overlapping_fixes_first_wins() -> None:
     first, second = _diagnostic(1, 4, 7, "abc"), _diagnostic(1, 6, 9, "xyz")
     result = fix_source("f.py", "x = 1234567\n", (second, first), STDLIB)
-    assert (result.text, result.count) == ("x = abc4567\n", 1)
+    assert (result.text, result.fixed) == ("x = abc4567\n", (first,))
 
 
 def test_apply_edits_appends_past_the_end_and_keeps_insertion_order() -> None:
