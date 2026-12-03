@@ -111,12 +111,13 @@ class TypeAliasTest(unittest.TestCase):
             mod.RULES,
             zone=Zone.SHELL,
         )
-        messages = {d.span.line: (d.what, d.fix) for d in found if d.rule_id == "MOD002"}
+        messages = {d.span.line: (d.what, d.why, d.fix) for d in found if d.rule_id == "MOD002"}
         for line, name in ((5, "UserId"), (6, "Maybe"), (7, "Pair"), (8, "Old")):
-            message, fix = messages[line]
+            message, why, fix = messages[line]
             self.assertEqual(message, f"module-level type alias `{name}` is implicit")
+            self.assertNotIn("Final", why)  # the rule's why says to add it, which is wrong here
             self.assertIn(f"`{name}: TypeAlias = ...`", fix)
-        self.assertEqual(messages[9][0], "module-level `FLAGS` is not `Final`")
+        self.assertEqual(messages[9][:2], ("module-level `FLAGS` is not `Final`", mod.MOD002.why))
 
 
 class FrameworkGlobalsTest(RuleTestCase):

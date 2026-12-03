@@ -151,6 +151,11 @@ MOD002: Final = RuleMeta(
     why="without `Final`, a constant can be reassigned and becomes a global.",
     fix="annotate it: `NAME: Final = ...` (for a type alias, `Name: TypeAlias = ...`).",
 )
+ALIAS_WHY: Final = (
+    "an alias that isn't declared reads as a variable, which can be reassigned; declared, "
+    "the type checker knows it is a type."
+)
+"""MOD002's why for a type alias, where the rule's own (add `Final`) would be wrong."""
 MOD003: Final = RuleMeta(
     id="MOD003",
     title="No side effects at import time",
@@ -302,17 +307,16 @@ def _check_final(node: ast.Module, ctx: FileContext) -> Diagnostics:
             case [ast.Name(id=name)] if stmt.value is not None and _is_type_expression(
                 stmt.value, ctx
             ):
-                found.append(
-                    ctx.diagnostic(
-                        MOD002,
-                        stmt,
-                        f"module-level type alias `{name}` is implicit",
-                        fix=f"write `{name}: TypeAlias = ...`, or `type {name} = ...` where "
-                        "your libraries accept it (`Final` would stop it being a type).",
-                        # No autofix: `type` can change runtime behavior (FastAPI, pydantic),
-                        # and ruff's UP040 flags `TypeAlias` on Python 3.12+.
-                    )
+                # No autofix: `type` can change runtime behavior (FastAPI, pydantic), and
+                # ruff's UP040 flags `TypeAlias` on Python 3.12+.
+                implicit = ctx.diagnostic(
+                    MOD002,
+                    stmt,
+                    f"module-level type alias `{name}` is implicit",
+                    fix=f"write `{name}: TypeAlias = ...`, or `type {name} = ...` where "
+                    "your libraries accept it (`Final` would stop it being a type).",
                 )
+                found.append(dataclasses.replace(implicit, why=ALIAS_WHY))
             case [ast.Name(id=name)]:
                 what = f"module-level `{name}` is not `Final`"
                 autofix = None if name in rebound else add_final(stmt, ctx)
