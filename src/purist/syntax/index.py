@@ -16,6 +16,7 @@ class Kind(Enum):
     MUTABLE_RECORD = "non-frozen dataclass or model"
     ENUM = "enum"
     NAMED_TUPLE = "named tuple"
+    TYPED_DICT = "typed dict"
     PROTOCOL = "protocol"
     EXCEPTION = "exception"
     PLAIN = "plain class"
