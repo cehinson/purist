@@ -120,6 +120,10 @@ Earlier entries use the new name.
 - `purist baseline` says what changed: problems written, fixed problems removed, or that
   the file is up to date. New problems are listed, with exit status 1, and added only
   with `--add`. It checks for the `baseline` setting before running mypy.
+- `purist baseline` keeps the problems a run didn't look for, instead of dropping them as
+  fixed: `--fast` (which skips the rules that need types), files mypy left out or a type
+  tier that didn't run, and files outside the paths given. A version 1 file records no
+  rules, so it is updated only by a run of every rule on the whole project.
 - `purist check` ends with a summary by rule, showing what `--fix` handles and where a
   rule's findings cluster.
 - New setting `enable` for rules that are off by default.
