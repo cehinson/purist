@@ -1,8 +1,10 @@
 """SUM: closed types and exhaustive matching. Core."""
 
 import ast
+import re
 from collections.abc import Sequence
-from typing import Final
+from dataclasses import dataclass
+from typing import Final, final
 
 from purist.config.model import ALL_ZONES, ProjectKind, Zone
 from purist.model.diagnostics import Diagnostic
@@ -26,6 +28,10 @@ from purist.syntax.classes import base_name, class_entries
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on, on_typed
 
+PICKED_FROM: Final = 2
+"""A check is picking variants when at least this many others share its default; with one
+left, a two-case `match` says it as well as a helper would."""
+NAMES_SHOWN: Final = 3
 ASSERT_NEVER: Final = frozenset({"typing.assert_never", "typing_extensions.assert_never"})
 
 SUM001: Final = RuleMeta(
@@ -41,7 +47,8 @@ SUM002: Final = RuleMeta(
     title="Dispatch on a closed type uses `match`",
     zones=ALL_ZONES,
     level=Level.TYPED,
-    why="if/elif chains are not checked for exhaustiveness.",
+    why="`isinstance` checks and if/elif chains are not checked for exhaustiveness: a "
+    "variant no branch tests falls through to code written for the others.",
     fix="use `match` with one `case` per variant.",
 )
 SUM003: Final = RuleMeta(
@@ -187,6 +194,236 @@ def _check_if_dispatch(node: ast.If, ctx: FileContext, view: SemanticView) -> Di
     return (ctx.diagnostic(SUM002, node, what),)
 
 
+def _is_elif_test(node: ast.expr, ctx: FileContext) -> bool:
+    """The test of an `elif`: its chain is reported once, at the `if`."""
+    branch = ctx.parent(node)
+    if not isinstance(branch, ast.If) or branch.test is not node:
+        return False
+    above = ctx.parent(branch)
+    return isinstance(above, ast.If) and above.orelse == [branch]
+
+
+def _check_isinstance(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    """`isinstance(x, C)` deciding a branch, where `x` is a closed union. A guard (`if
+    isinstance(r, Error): return r`) leaves the other variants to code that may handle
+    only one of them, and nothing checks it does: a `match` names each variant, and SUM005
+    checks it. A check that picks one variant and gives the rest a default (`if not
+    isinstance(t, NamedT): return False`) is a choice made once for every caller: a
+    function written as a full `match` makes it, and the call sites use it."""
+    match node:
+        case ast.Call(func=func, args=[subject, classes]) if (
+            ctx.qualified_name(func) == "builtins.isinstance"
+        ):
+            pass
+        case _:
+            return ()
+    branch = _branch(node, ctx)
+    if branch is None or _is_elif_test(node, ctx) or _heads_reported_chain(node, ctx, view):
+        return ()  # a property (`any(isinstance(m, X) ...)`) or an assertion, not dispatch
+    union = _closed_union(view.type_of(subject), view.judge)
+    if union is None:
+        return ()
+    members = union.members
+    judge = view.judge
+    picked = tuple(m for m in members if _class_name(m) in _tested_classes(classes, view))
+    shown = " | ".join(judge.describe(m) for m in picked)
+    if picked and len(members) - len(picked) >= PICKED_FROM and _picks(branch, ctx):
+        others = len(members) - len(picked)
+        what = (
+            f"`isinstance` picks `{shown}` out of `{_union_name(union, judge)}`; the other "
+            f"{others} variants share one default"
+        )
+        helper = view.picker(frozenset(members), frozenset(picked))
+        return (ctx.diagnostic(SUM002, node, what, fix=_picker_fix(helper, union, picked, judge)),)
+    what = f"`isinstance` on `{ast.unparse(subject)}` of closed type `{_union_name(union, judge)}`"
+    rest = tuple(m for m in members if m not in picked)
+    if picked and _exits(branch) and len(rest) > 1:
+        named = " and ".join(f"`{judge.describe(m)}`" for m in rest)
+        what += f"; {named if len(rest) <= NAMES_SHOWN else f'{len(rest)} variants'} continue"
+        what += " past it"
+    return (ctx.diagnostic(SUM002, node, what),)
+
+
+def _closed_union(t: TypeRef | None, judge: TypeJudge) -> UnionT | None:
+    match t:
+        case UnionT() if judge.is_closed(t):
+            return t
+        case (
+            UnionT()
+            | NamedT()
+            | TupleT()
+            | LiteralT()
+            | CallableT()
+            | TypeObjT()
+            | NoneT()
+            | TypeVarT()
+            | AnyT()
+            | UnknownT()
+            | None
+        ):
+            return None
+
+
+def _union_name(union: UnionT, judge: TypeJudge) -> str:
+    """The union by its alias, or its first variants and how many there are."""
+    if union.alias is not None or len(union.members) <= NAMES_SHOWN + 1:
+        return judge.describe(union)
+    first = " | ".join(judge.describe(m) for m in union.members[:NAMES_SHOWN])
+    return f"{first} | ... ({len(union.members)} variants)"
+
+
+def _picker_fix(
+    helper: str | None, union: UnionT, picked: tuple[TypeRef, ...], judge: TypeJudge
+) -> str:
+    shown = " | ".join(judge.describe(m) for m in picked)
+    if helper is not None:
+        module, name = helper.rsplit(".", 1)
+        return f"use `{name}(...)` from `{module}`, which matches every variant once."
+    name = re.sub(r"(?<!^)(?=[A-Z])", "_", judge.describe(picked[0])).lower()
+    return (
+        f"write the choice once, as a function that matches every variant: `def as_{name}("
+        f"value: {judge.describe(union)}) -> {shown} | None`, and call it here."
+    )
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Branch:
+    """The statement or expression an `isinstance` decides, and whether its first branch
+    runs when the test fails (`if not isinstance(...)`)."""
+
+    node: ast.If | ast.IfExp | ast.While
+    negated: bool
+
+
+def _branch(node: ast.expr, ctx: FileContext) -> _Branch | None:
+    """What `node` decides, alone or within `and`, `or` and `not`; None if it decides no
+    branch."""
+    current: ast.AST = node
+    negated = False
+    parent = ctx.parent(current)
+    while isinstance(parent, ast.BoolOp | ast.UnaryOp):
+        if isinstance(parent, ast.UnaryOp):
+            if not isinstance(parent.op, ast.Not):
+                return None
+            negated = not negated
+        current, parent = parent, ctx.parent(parent)
+    if isinstance(parent, ast.If | ast.IfExp | ast.While) and parent.test is current:
+        return _Branch(parent, negated)
+    return None
+
+
+def _picks(branch: _Branch, ctx: FileContext) -> bool:
+    """Whether the variants the test doesn't name get a constant: `if not isinstance(t,
+    C): return False`, `if isinstance(t, C): return ...` followed by `return None`, or
+    `... if isinstance(t, C) else None`."""
+    match branch.node:
+        case ast.If(body=body, orelse=[]) if branch.negated:
+            return _constant_exit(body)
+        case ast.If(body=[*_, ast.Return() | ast.Continue() | ast.Break()], orelse=[]):
+            after = _next_statement(branch.node, ctx)
+            return after is not None and _constant_exit([after])
+        case ast.IfExp(body=body, orelse=orelse):
+            return _is_constant(body if branch.negated else orelse)
+        case _:
+            return False
+
+
+def _exits(branch: _Branch) -> bool:
+    """An `if` whose branch for the named variants leaves: the rest carry on after it."""
+    match branch.node:
+        case ast.If(body=[*_, ast.Return() | ast.Continue() | ast.Break() | ast.Raise()]):
+            return not branch.negated
+        case _:
+            return False
+
+
+def _constant_exit(body: Sequence[ast.stmt]) -> bool:
+    match body:
+        case [ast.Return(value=None) | ast.Continue() | ast.Break()]:
+            return True
+        case [ast.Return(value=ast.expr() as value)]:
+            return _is_constant(value)
+        case _:
+            return False
+
+
+def _is_constant(expr: ast.expr) -> bool:
+    match expr:
+        case ast.Constant() | ast.Tuple(elts=[]) | ast.List(elts=[]) | ast.Dict(keys=[]):
+            return True
+        case _:
+            return False
+
+
+def _next_statement(stmt: ast.stmt, ctx: FileContext) -> ast.stmt | None:
+    parent = ctx.parent(stmt)
+    for field in ("body", "orelse", "finalbody"):
+        block = getattr(parent, field, None)
+        if isinstance(block, list) and stmt in block:
+            index = block.index(stmt)
+            return block[index + 1] if index + 1 < len(block) else None
+    return None
+
+
+def _tested_classes(classes: ast.expr, view: SemanticView) -> frozenset[str]:
+    """The classes `isinstance` tests for: `C`, `(A, B)` or `A | B`."""
+    return frozenset(
+        name
+        for expr in ast.walk(classes)
+        if isinstance(expr, ast.expr)
+        for name in (_class_object(view.type_of(expr)),)
+        if name is not None
+    )
+
+
+def _class_object(t: TypeRef | None) -> str | None:
+    match t:
+        case TypeObjT(fullname=name):
+            return name
+        case (
+            NamedT()
+            | TupleT()
+            | UnionT()
+            | LiteralT()
+            | CallableT()
+            | NoneT()
+            | TypeVarT()
+            | AnyT()
+            | UnknownT()
+            | None
+        ):
+            return None
+
+
+def _class_name(t: TypeRef) -> str | None:
+    match t:
+        case NamedT(fullname=name):
+            return name
+        case (
+            TupleT()
+            | UnionT()
+            | LiteralT()
+            | CallableT()
+            | TypeObjT()
+            | NoneT()
+            | TypeVarT()
+            | AnyT()
+            | UnknownT()
+        ):
+            return None
+
+
+def _heads_reported_chain(node: ast.Call, ctx: FileContext, view: SemanticView) -> bool:
+    """The test of an `if` that the chain check reports already."""
+    branch = ctx.parent(node)
+    return (
+        isinstance(branch, ast.If)
+        and branch.test is node
+        and bool(_check_if_dispatch(branch, ctx, view))
+    )
+
+
 def _has_class_pattern(pattern: ast.pattern) -> bool:
     return any(isinstance(node, ast.MatchClass) for node in ast.walk(pattern))
 
@@ -252,6 +489,7 @@ def _check_subclass(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
 RULES: Final = (
     on_typed(SUM001, ast.Match, _check_wildcard),
     on_typed(SUM002, ast.If, _check_if_dispatch),
+    on_typed(SUM002, ast.Call, _check_isinstance),
     on_typed(SUM003, ast.Match, _check_open_subject),
     on(SUM004, ast.ClassDef, _check_subclass),
     on_typed(SUM005, ast.Match, _check_exhaustive),
