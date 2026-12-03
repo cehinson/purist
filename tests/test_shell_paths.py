@@ -277,6 +277,12 @@ def test_changed_lines_git_missing_or_failing(
     monkeypatch.setattr(git, "_git", ls_files_fails)
     assert changed_lines(tmp_path, "HEAD") == GitError("boom")
 
+    def diff_fails(root: Path, *args: str) -> str | GitError:
+        return GitError("unable to read tree") if args[0] == "diff" else real(root, *args)
+
+    monkeypatch.setattr(git, "_git", diff_fails)
+    assert changed_lines(tmp_path, "HEAD") == GitError("unable to read tree")
+
 
 def test_check_unresolved_imports_warned_by_why(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -406,3 +412,18 @@ def test_cli_select_ignore_and_exit_zero(
         run_cli(tmp_path, monkeypatch, capsys, "check", "--select", "XYZ")
     assert exited.value.code == 2
     assert "no rule starts with `XYZ`" in capsys.readouterr().err
+
+
+def test_untyped_calls_counted_by_module(tmp_path: Path) -> None:
+    root = make_project(tmp_path)
+    (root / "src" / "app" / "store.py").write_text(
+        "import no_such_package_xyz\n\n\ndef save() -> None:\n    no_such_package_xyz.put(1)\n",
+        encoding="utf-8",
+    )
+    project = runner.load_project(root)
+    assert isinstance(project, runner.Project)
+    files = discover((root,), root, project.config)
+    sources, _ = load_sources(files, root, project.config)
+    facts = runner.type_facts(files, project, fast=False).facts
+    calls = runner.check_project(project, sources, facts).analysis.untyped_calls()
+    assert ("app.store", 1) in calls.by_module, calls

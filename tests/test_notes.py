@@ -117,6 +117,13 @@ class CoverageNoteTest(unittest.TestCase):
             "purist runs to check everything.\n",
         )
 
+    def test_incomplete_note_with_only_a_low_share(self) -> None:
+        self.assertEqual(
+            incomplete_note(Coverage(0.3)),
+            "Results may be incomplete (types for 70% of calls). Install the project's "
+            "dependencies where purist runs to check everything.\n",
+        )
+
     def test_low_share_still_names_packages(self) -> None:
         note = coverage_note(Coverage(0.01, ("a",)))
         self.assertNotIn("% of calls", note)

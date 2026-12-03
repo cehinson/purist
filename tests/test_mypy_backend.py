@@ -5,7 +5,10 @@ import unittest
 from pathlib import Path
 from typing import Final, override
 
-from purist.backends.mypy_backend import MypyBackend
+from purist.backends.mypy_backend import MypyBackend, _stop_reason
+from purist.config.model import Config
+from purist.runner import Project, type_facts
+from purist.semantic.backend import TypesStopped
 from purist.semantic.facts import (
     CallableT,
     LiteralT,
@@ -183,6 +186,30 @@ class MypyBackendTest(unittest.TestCase):
         self.assertNotIn("bad", facts.modules)
         (note,) = facts.notes
         self.assertIn("bad.py", note)
+
+    def test_analyze_blocking_error_in_an_imported_file_stops_with_the_reason(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "broken.py").write_text("def f(:\n", encoding="utf-8")
+            (root / "good.py").write_text("import broken\n", encoding="utf-8")
+            with self.assertRaises(TypesStopped) as stopped:
+                MypyBackend().analyze((root / "good.py",), root)
+        self.assertTrue(str(stopped.exception).startswith("broken.py: "), str(stopped.exception))
+
+    def test_type_facts_says_when_the_type_tier_stops(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "broken.py").write_text("def f(:\n", encoding="utf-8")
+            (root / "good.py").write_text("import broken\n", encoding="utf-8")
+            types = type_facts((root / "good.py",), Project(root, Config()), fast=False)
+        self.assertIsNone(types.facts)
+        (note,) = types.notes
+        self.assertTrue(note.startswith("the type tier stopped: broken.py: "), note)
+
+    def test_stop_reason_without_a_file_is_mypys_message(self) -> None:
+        root = Path("/project")
+        self.assertEqual(_stop_reason(["mypy: error: bad"], root), "mypy: error: bad")
+        self.assertEqual(_stop_reason([], root), "mypy reported a blocking error")
 
     def test_analyze_reads_mypy_ini_before_pyproject(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
