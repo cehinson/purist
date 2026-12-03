@@ -56,7 +56,7 @@ from purist.runner import (
     without_baseline,
 )
 from purist.semantic.facts import TypeFacts
-from purist.suppress.baseline import fingerprints, shrink
+from purist.suppress.baseline import entries, update
 from purist.suppress.comments import parse_suppressions
 from purist.suppress.diff import new_suppressions, only_changed
 
@@ -112,11 +112,16 @@ def _run(args: argparse.Namespace) -> int:
             )
             return EXIT_CLEAN
         case "baseline":
+            if config.baseline is None:  # before mypy runs, which takes a while
+                sys.stderr.write(
+                    'purist: set `baseline = "purist-baseline.json"` in [tool.purist] first\n'
+                )
+                return EXIT_ERROR
             sources, _ = load_sources(files, root, config)
             facts = _type_facts(files, project, fast=args.fast)
             sys.stderr.write(coverage_note(_coverage(facts, sources, config)))
             project = with_inferred_io(project, sources, fast=facts is None)
-            return _baseline(project, sources, facts, dry_run=args.dry_run)
+            return _baseline(project, sources, facts, dry_run=args.dry_run, add=args.add)
         case _:
             return _check(project, files, args)
 
@@ -310,33 +315,49 @@ def _baseline(
     facts: TypeFacts | None,
     *,
     dry_run: bool,
+    add: bool,
 ) -> int:
+    """`purist baseline`: record the problems found now. An existing baseline only drops
+    fixed problems, unless `add` accepts the new ones; without it, they are listed and the
+    exit status is 1, as for `check`."""
     root, config = project.root, project.config
-    if config.baseline is None:
-        sys.stderr.write('purist: set `baseline = "<file>"` in [tool.purist] first\n')
-        return EXIT_ERROR
-    path = root / config.baseline
+    assert config.baseline is not None  # checked before the type tier runs
+    path, name = root / config.baseline, config.baseline
     existing = read_baseline(path)
     if isinstance(existing, BaselineError):
         sys.stderr.write(f"purist: {existing.message}\n")
         return EXIT_ERROR
     found = check_sources(sources, config, facts, allowlist=allowlist(config, facts))
-    current = frozenset(fingerprints(with_line_text(found, sources)))
-    updated = shrink(current, existing)
+    located = with_line_text(found, sources)
+    result = update(entries(located), existing, add=add)
     if not dry_run:
-        error = write_baseline(path, updated)
+        error = write_baseline(path, result.entries)
         if error is not None:
             sys.stderr.write(f"purist: {error.message}\n")
             return EXIT_ERROR
-    verb = "Would write" if dry_run else "Wrote"
-    sys.stdout.write(f"{verb} {len(updated)} entries to {config.baseline}.\n")
-    removed = 0 if existing is None else len(existing - updated)
-    if removed:
-        sys.stdout.write(f"{removed} fixed entries {'would be' if dry_run else 'were'} removed.\n")
-    not_added = len(current - updated)
-    if not_added:
-        sys.stdout.write(f"{not_added} new problems were not added; fix them instead.\n")
-    return EXIT_CLEAN
+    said: list[str] = []
+    if existing is None:
+        verb = "Would write" if dry_run else "Wrote"
+        said.append(f"{verb} {_plural(len(result.entries), 'problem')} to {name}.")
+    if result.removed:
+        verb = "Would remove" if dry_run else "Removed"
+        said.append(f"{verb} {_plural(result.removed, 'fixed problem')} from {name}.")
+    if result.new and add:
+        verb = "Would add" if dry_run else "Added"
+        said.append(f"{verb} {_plural(len(result.new), 'new problem')} to {name}.")
+    if not said and not result.new:
+        said.append(f"{name} is up to date: {_plural(len(result.entries), 'problem')}.")
+    sys.stdout.writelines(f"{line}\n" for line in said)
+    if not result.new or add:
+        return EXIT_CLEAN
+    unrecorded = without_baseline(found, sources, existing)
+    them = "it" if len(unrecorded) == 1 else "them"
+    sys.stdout.write(
+        ("\n" if said else "")
+        + f"{_plural(len(unrecorded), 'new problem')} not in {name}. Fix {them}, or run "
+        f"`purist baseline --add` to accept {them}:\n" + render_concise(unrecorded, PLAIN)
+    )
+    return EXIT_VIOLATIONS
 
 
 def _serve() -> int:
@@ -391,10 +412,12 @@ examples:
 """
 BASELINE_EXAMPLES: Final = """\
 examples:
+  purist baseline             create the baseline, or remove problems that are fixed
+  purist baseline --add       also accept the new problems
   purist baseline --dry-run   show what would change, write nothing
-  purist baseline             create the baseline, or remove entries that are fixed
 
-An existing baseline only shrinks: new problems are never added to it.
+An existing baseline only drops fixed problems. New problems are listed, and added
+only with --add.
 """
 
 
@@ -456,6 +479,9 @@ def _parser() -> argparse.ArgumentParser:
     baseline.add_argument("paths", nargs="*", metavar="PATH", help="files or directories")
     baseline.add_argument("--fast", action="store_true", help="syntax rules only; skip mypy")
     baseline.add_argument("--dry-run", action="store_true", help="show the result; write nothing")
+    baseline.add_argument(
+        "--add", action="store_true", help="add new problems to an existing baseline"
+    )
 
     zones = commands.add_parser(
         "zones",

@@ -89,6 +89,12 @@ Earlier entries use the new name.
 
 ### Commands and settings
 
+- The baseline file (version 2) lists each problem's rule, file and message next to its
+  fingerprint, so a change to it can be reviewed. Version 1 files are still read, and
+  rewritten as version 2 by `purist baseline`.
+- `purist baseline` says what changed: problems written, fixed problems removed, or that
+  the file is up to date. New problems are listed, with exit status 1, and added only
+  with `--add`. It checks for the `baseline` setting before running mypy.
 - `purist check` ends with a summary by rule, showing what `--fix` handles and where a
   rule's findings cluster.
 - New setting `enable` for rules that are off by default.
