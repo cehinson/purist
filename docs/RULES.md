@@ -508,7 +508,9 @@ Code that runs on import runs in tests, in tools, and in every module that impor
 it hides dependencies. At module level, only literals, values and pure calls are allowed.
 In the shell, building and configuring a framework object is allowed
 (`router = APIRouter()`, `router.include_router(...)`). An initializer that calls an
-impure function is reported with the chain of calls that makes it impure.
+impure function is reported with the chain of calls that makes it impure. A module that a
+tool runs as a script is an entry point, as a `__main__` block is: alembic's `env.py`,
+which imports `alembic.context`, is checked by neither MOD003 nor MOD004.
 
 ```python
 client = httpx.Client()     # ❌ build it in the composition root and pass it in

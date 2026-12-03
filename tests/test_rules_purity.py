@@ -234,6 +234,31 @@ class Mod003GraphTest(RuleTestCase):
         self.assert_typed_marks(source.format(mark="E: MOD003"), zone=Zone.SHELL)
         self.assert_typed_marks(source.format(mark="ok"), zone=Zone.SHELL, is_test=True)
 
+    def test_mod003_alembic_env_script_runs_at_module_level(self) -> None:
+        source = """
+            import os
+            from typing import Final
+
+            {imports}
+
+            def load() -> str:
+                with open("alembic.ini") as handle:
+                    return handle.read()
+
+            def main() -> None:
+                print(load())
+
+            URL: Final = os.environ["DATABASE_URL"]
+            CONFIG: Final = load()
+            main()
+            """
+        rules = tuple(r for r in mod.RULES if r.meta.id in {"MOD003", "MOD004"})
+        plain = source.format(imports="")
+        found = tuple((d.span.line, d.rule_id) for d in run_typed(plain, rules, zone=Zone.SHELL))
+        self.assertEqual(found, ((14, "MOD004"), (15, "MOD003"), (16, "MOD003")))
+        env = source.format(imports="from alembic import context")
+        self.assertEqual(run_typed(env, rules, zone=Zone.SHELL), ())
+
     def _lines(self, source: str) -> tuple[int, ...]:
         return tuple(d.span.line for d in run_typed(source, self.rules, zone=Zone.SHELL))
 

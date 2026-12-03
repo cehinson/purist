@@ -175,6 +175,17 @@ MOD004: Final = RuleMeta(
 )
 
 
+SCRIPT_IMPORTS: Final = frozenset({"alembic.context"})
+"""Imports that mark a module a tool runs as a script: alembic runs `env.py` for each
+migration command, and its template calls the migration at module level."""
+
+
+def runs_as_script(ctx: FileContext) -> bool:
+    """A module a tool runs as a script, as Python runs a `__main__` block: its module
+    level is an entry point, where import-time effects and the environment belong."""
+    return any(name in SCRIPT_IMPORTS for name in ctx.imports.values())
+
+
 def module_statements(tree: ast.Module) -> tuple[ast.stmt, ...]:
     """Statements that run at import time, without `__main__` and `TYPE_CHECKING` blocks."""
     return tuple(stmt for top in tree.body for stmt in _flatten(top))
@@ -373,6 +384,8 @@ def _configured_object(call: ast.Call, built: frozenset[str]) -> ast.Name | None
 
 
 def _check_import_time(node: ast.Module, ctx: FileContext) -> Diagnostics:
+    if runs_as_script(ctx):
+        return ()  # its module level is its entry point
     built = _built_here(node)
     found: list[Diagnostic] = []
     for stmt in module_statements(node):
@@ -401,6 +414,8 @@ def _check_import_time(node: ast.Module, ctx: FileContext) -> Diagnostics:
 
 
 def _check_environment(node: ast.Name | ast.Attribute, ctx: FileContext) -> Diagnostics:
+    if runs_as_script(ctx):
+        return ()  # its module level is its entry point
     name = ctx.qualified_name(node)
     if name not in ENVIRONMENT_READS:
         return ()
@@ -441,6 +456,8 @@ MOD003_TYPED: Final = dataclasses.replace(MOD003, level=Level.TYPED)
 def _check_configuration(node: ast.Module, ctx: FileContext, view: SemanticView) -> Diagnostics:
     """`router.include_router(...)` on a router built here is wiring; on anything else it is
     an import-time effect. Without types it is not reported: Unknown is never an error."""
+    if runs_as_script(ctx):
+        return ()  # its module level is its entry point
     built = _built_here(node)
     found: list[Diagnostic] = []
     for stmt in module_statements(node):
@@ -484,6 +501,8 @@ def _builds_framework_global(value: ast.expr, ctx: FileContext, view: SemanticVi
 def _check_impure_initializers(
     node: ast.Module, ctx: FileContext, view: SemanticView, purity: PurityTable
 ) -> Diagnostics:
+    if runs_as_script(ctx):
+        return ()  # its module level is its entry point
     found: list[Diagnostic] = []
     for stmt in module_statements(node):
         match stmt:

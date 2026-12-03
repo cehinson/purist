@@ -35,6 +35,8 @@ before 1.0, a minor version may add rules or change what a rule reports.
 - **Locks, events and queues are shared objects, not I/O.** Holding one no longer makes a
   class a service (DI001), and messages no longer say that creating one does I/O. They
   are still effects, so core can't use them.
+- **alembic's `env.py` is an entry point.** A module that imports `alembic.context` is
+  run by alembic as a script, so MOD003 and MOD004 don't report its module level.
 
 ## 0.6.0
 
