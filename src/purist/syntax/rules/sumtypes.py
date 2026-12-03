@@ -104,6 +104,29 @@ def _is_assert_never(body: Sequence[ast.stmt], ctx: FileContext) -> bool:
             return False
 
 
+def _has_variants(t: TypeRef, judge: TypeJudge) -> bool:
+    """A union, an enum or `bool`: a type a match can miss a case of. With one class,
+    mypy's complaint is about a pattern it can't check (`__match_args__` it can't see),
+    not a missing variant."""
+    match t:
+        case UnionT() | NamedT(fullname="builtins.bool"):
+            return True
+        case NamedT(fullname=name):
+            facts = judge.classes.get(name)
+            return facts is not None and facts.is_enum
+        case (
+            TupleT()
+            | LiteralT()
+            | CallableT()
+            | TypeObjT()
+            | NoneT()
+            | TypeVarT()
+            | AnyT()
+            | UnknownT()
+        ):
+            return False
+
+
 def _check_wildcard(node: ast.Match, ctx: FileContext, view: SemanticView) -> Diagnostics:
     judge = view.judge
     subject = view.type_of(node.subject)
@@ -125,7 +148,7 @@ def _check_exhaustive(node: ast.Match, ctx: FileContext, view: SemanticView) -> 
         return ()
     judge = view.judge
     subject = view.type_of(node.subject)
-    if subject is None or not judge.is_closed(subject):
+    if subject is None or not judge.is_closed(subject) or not _has_variants(subject, judge):
         return ()
     what = f"match on closed type `{judge.describe(subject)}` misses a variant"
     return (ctx.diagnostic(SUM005, node, what),)

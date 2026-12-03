@@ -465,6 +465,29 @@ class Sum005Test(RuleTestCase):
             """,
         )
 
+    def test_sum005_match_on_one_class_ignored(self) -> None:
+        self.assert_typed_marks(
+            """
+            from collections.abc import Callable
+            from typing import Literal
+
+            def check(dec: Callable[[type], type], flag: bool, mode: Literal["a"]) -> int:
+                @dec
+                class C:
+                    a: int
+
+                match C():
+                    case C(a):
+                        return a
+                match flag:  # E: SUM005
+                    case True:
+                        return 1
+                match mode:
+                    case "a":
+                        return 2
+            """,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
