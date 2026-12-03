@@ -117,14 +117,18 @@ def _inputs_may_change(call: ast.Call, view: SemanticView) -> bool:
     """A mutable value goes in, as an argument or the receiver: the call may change it,
     which purity doesn't count (a method changing `self`, `insert(tree, x)`). Only with
     immutable inputs (`money.add(other)`) can a pure call do nothing but return. A module
-    or a class (`Money.zero()`) has no type here, or an immutable one."""
+    or a class (`Money.zero()`) has no type here, or an immutable one. An argument typed
+    `Any` may be anything, an iterator `deque(it, maxlen=0)` drains included."""
     receiver = (call.func.value,) if isinstance(call.func, ast.Attribute) else ()
     receiver_types = tuple(view.type_of(r) for r in receiver)
     argument_types = tuple(view.type_of(a) for a in (*call.args, *(k.value for k in call.keywords)))
     judge = view.judge
     return any(
         t is not None and judge.mutable_reason(t) is not None for t in receiver_types
-    ) or any(t is None or judge.mutable_reason(t) is not None for t in argument_types)
+    ) or any(
+        t is None or isinstance(t, AnyT) or judge.mutable_reason(t) is not None
+        for t in argument_types
+    )
 
 
 def _aliased_method_of_mutable(call: ast.Call, callee: str, view: SemanticView) -> bool:

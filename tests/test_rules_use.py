@@ -42,6 +42,7 @@ class Use001Test(RuleTestCase):
         self.assert_typed_marks(
             """
             import math
+            from collections import deque
             from collections.abc import Iterator
 
             def check(value: str) -> None:
@@ -63,6 +64,12 @@ class Use001Test(RuleTestCase):
                 def named(self, part: str) -> "Builder":
                     self.parts = [part]
                     return self
+
+            def consume(iterator):  # type: ignore[no-untyped-def]
+                deque(iterator, maxlen=0)
+
+            def drain(lines: Iterator[str]) -> None:
+                deque(lines, maxlen=0)
 
             def run(text: str, rows: list[int], lines: Iterator[str], b: Builder) -> None:
                 check(text)
