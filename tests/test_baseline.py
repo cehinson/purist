@@ -1,10 +1,11 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from purist.io.baseline_file import BaselineError, read_baseline, write_baseline
 from purist.model.diagnostics import Diagnostic, Span
-from purist.suppress.baseline import fingerprints, new_violations, shrink
+from purist.suppress.baseline import Entry, entries, fingerprints, new_violations, render, update
 
 
 def located(line: int, rule_id: str, text: str, path: str = "a.py") -> tuple[Diagnostic, str]:
@@ -33,9 +34,33 @@ class FingerprintTest(unittest.TestCase):
         found = new_violations(now, frozenset(fingerprints(old)))
         self.assertEqual(tuple(d.span.line for d in found), (2,))
 
-    def test_baseline_only_shrinks(self) -> None:
-        self.assertEqual(shrink(frozenset({"a", "b"}), None), frozenset({"a", "b"}))
-        self.assertEqual(shrink(frozenset({"a", "c"}), frozenset({"a", "b"})), frozenset({"a"}))
+    def test_new_baseline_takes_everything(self) -> None:
+        current = entries((located(1, "EFF001", "print(x)"),))
+        self.assertEqual(update(current, None, add=False).entries, current)
+
+    def test_existing_baseline_drops_fixed_and_adds_new_only_when_asked(self) -> None:
+        a, c = entries((located(1, "EFF001", "print(a)"), located(2, "EFF001", "print(c)")))
+        existing = frozenset({a.fingerprint, "fixed:0"})
+        kept = update((a, c), existing, add=False)
+        self.assertEqual((kept.entries, kept.removed, kept.new), ((a,), 1, (c,)))
+        added = update((a, c), existing, add=True)
+        self.assertEqual((added.entries, added.removed, added.new), ((a, c), 1, (c,)))
+
+    def test_render_lists_problems_by_file(self) -> None:
+        b = Entry("EFF001", "b.py", "calls `print()`", "f2:0")
+        a = Entry("MOD002", "a.py", "`X` is not `Final`", "f1:0")
+        document = json.loads(render((b, a)))
+        self.assertEqual(document["version"], 2)
+        self.assertEqual([p["path"] for p in document["problems"]], ["a.py", "b.py"])
+        self.assertEqual(
+            document["problems"][0],
+            {
+                "rule": "MOD002",
+                "path": "a.py",
+                "message": "`X` is not `Final`",
+                "fingerprint": "f1:0",
+            },
+        )
 
 
 class BaselineFileTest(unittest.TestCase):
@@ -43,8 +68,15 @@ class BaselineFileTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "baseline.json"
             self.assertIsNone(read_baseline(path))
-            self.assertIsNone(write_baseline(path, frozenset({"x:0", "y:0"})))
+            recorded = (Entry("EFF001", "a.py", "m", "x:0"), Entry("EFF001", "a.py", "m", "y:0"))
+            self.assertIsNone(write_baseline(path, recorded))
             self.assertEqual(read_baseline(path), frozenset({"x:0", "y:0"}))
+
+    def test_reads_version_1(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "baseline.json"
+            path.write_text('{"version": 1, "fingerprints": ["x:0"]}', encoding="utf-8")
+            self.assertEqual(read_baseline(path), frozenset({"x:0"}))
 
     def test_invalid_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

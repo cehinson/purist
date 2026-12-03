@@ -127,9 +127,14 @@ def test_cli_baseline_shrinks_and_reports(
     calc = tmp_path / "src" / "app" / "calc.py"
     calc.write_text(CORE_CODE.replace("print(xs)", "print(xs, 1)"), encoding="utf-8")
     code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "baseline", "--fast")
-    assert code == 0
-    assert "1 fixed entries were removed." in out
-    assert "1 new problems were not added" in out
+    assert code == 1
+    assert "Removed 1 fixed problem from base.json." in out
+    assert "1 new problem not in base.json." in out
+    assert "src/app/calc.py:" in out  # the new problem, listed
+    code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "baseline", "--fast", "--add")
+    assert (code, out) == (0, "Added 1 new problem to base.json.\n")
+    code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "baseline", "--fast")
+    assert (code, out) == (0, "base.json is up to date: 1 problem.\n")
 
 
 def test_cli_without_mypy_runs_syntax_rules(
@@ -243,7 +248,7 @@ def test_baseline_file_failures(tmp_path: Path) -> None:
     assert isinstance(read_baseline(path), BaselineError)
     path.write_text('{"version": 1, "fingerprints": [1]}', encoding="utf-8")
     assert isinstance(read_baseline(path), BaselineError)
-    assert isinstance(write_baseline(tmp_path / "no" / "b.json", frozenset()), BaselineError)
+    assert isinstance(write_baseline(tmp_path / "no" / "b.json", ()), BaselineError)
 
 
 def test_changed_lines_git_missing_or_failing(

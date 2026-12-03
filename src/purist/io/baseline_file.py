@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import final
 
-from purist.suppress.baseline import FORMAT_VERSION, render
+from purist.suppress.baseline import FORMAT_VERSION, Entry, render
 
 
 @final
@@ -28,18 +28,28 @@ def read_baseline(path: Path) -> frozenset[str] | BaselineError | None:
         document = json.loads(text)
     except json.JSONDecodeError as error:
         return BaselineError(f"{path} is not valid JSON: {error}")
-    if not isinstance(document, dict) or document.get("version") != FORMAT_VERSION:
-        return BaselineError(f"{path} is not a version {FORMAT_VERSION} purist baseline")
-    entries = document.get("fingerprints")
-    if not isinstance(entries, list) or not all(isinstance(e, str) for e in entries):
-        return BaselineError(f"{path}: `fingerprints` must be a list of strings")
-    return frozenset(str(entry) for entry in entries)
+    version = document.get("version") if isinstance(document, dict) else None
+    match version:
+        case 1:
+            found = document.get("fingerprints")
+        case 2:
+            problems = document.get("problems")
+            found = (
+                [p.get("fingerprint") if isinstance(p, dict) else None for p in problems]
+                if isinstance(problems, list)
+                else None
+            )
+        case _:
+            return BaselineError(f"{path} is not a purist baseline (version 1 or {FORMAT_VERSION})")
+    if not isinstance(found, list) or not all(isinstance(f, str) for f in found):
+        return BaselineError(f"{path}: each entry needs a fingerprint string")
+    return frozenset(str(fingerprint) for fingerprint in found)
 
 
-def write_baseline(path: Path, baseline: frozenset[str]) -> BaselineError | None:
+def write_baseline(path: Path, recorded: tuple[Entry, ...]) -> BaselineError | None:
     """Write the baseline file."""
     try:
-        path.write_text(render(baseline), encoding="utf-8")
+        path.write_text(render(recorded), encoding="utf-8")
     except OSError as error:
         return BaselineError(f"cannot write {path}: {error}")
     return None
