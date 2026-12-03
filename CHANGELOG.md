@@ -89,6 +89,9 @@ Earlier entries use the new name.
 
 ### Commands and settings
 
+- Rule IDs in `disable` and `enable` that aren't rules are a configuration error, like
+  unknown keys. A `core`, `kernel` or `composition_root` entry that matches no module is
+  warned about when checking the whole project.
 - The baseline file (version 2) lists each problem's rule, file and message next to its
   fingerprint, so a change to it can be reviewed. Version 1 files are still read, and
   rewritten as version 2 by `purist baseline`.
