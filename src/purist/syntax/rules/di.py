@@ -19,6 +19,7 @@ from purist.semantic.facts import (
     TypeVarT,
     UnionT,
     UnknownT,
+    as_class_object,
 )
 from purist.semantic.properties import TypeJudge
 from purist.semantic.view import SemanticView
@@ -147,8 +148,8 @@ def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) ->
     if _users_compose(ctx):
         return ()
     judge = view.judge
-    callee = view.type_of(node.func)
-    if not isinstance(callee, TypeObjT):
+    callee = as_class_object(view.type_of(node.func))
+    if callee is None:
         return ()
     facts = judge.classes.get(callee.fullname)
     if facts is None or not judge.is_service(callee.fullname):

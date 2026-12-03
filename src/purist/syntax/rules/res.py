@@ -8,7 +8,7 @@ from typing import Final
 from purist.config.model import ALL_ZONES, Zone
 from purist.model.diagnostics import Autofix, Diagnostic
 from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import NamedT
+from purist.semantic.facts import as_named
 from purist.semantic.purity import PurityTable
 from purist.semantic.view import SemanticView
 from purist.syntax.context import FileContext, FunctionNode
@@ -454,8 +454,8 @@ def _waits(call: ast.Call, ctx: FileContext) -> bool:
 
 def _check_thread(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
     """A thread or process started and dropped, or kept in a local nothing joins."""
-    t = view.type_of(node)
-    facts = view.class_facts(t.fullname) if isinstance(t, NamedT) else None
+    t = as_named(view.type_of(node))
+    facts = None if t is None else view.class_facts(t.fullname)
     if facts is None or not THREAD_CLASSES & set(facts.ancestors):
         return ()
     kind = "process" if "multiprocessing.process.BaseProcess" in facts.ancestors else "thread"

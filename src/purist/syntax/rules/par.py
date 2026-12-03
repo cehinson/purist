@@ -20,9 +20,10 @@ from purist.semantic.facts import (
     TypeVarT,
     UnionT,
     UnknownT,
+    as_named,
 )
 from purist.semantic.properties import with_reason
-from purist.semantic.purity import CallSite, Impure, PurityTable
+from purist.semantic.purity import CallSite, PurityTable, is_impure
 from purist.semantic.view import SemanticView
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on_graph, on_typed
@@ -82,10 +83,11 @@ PAR002: Final = RuleMeta(
 
 
 def _is_executor(t: TypeRef | None, view: SemanticView) -> bool:
-    if not isinstance(t, NamedT):
+    named = as_named(t)
+    if named is None:
         return False
-    facts = view.class_facts(t.fullname)
-    ancestors = (t.fullname,) if facts is None else facts.ancestors
+    facts = view.class_facts(named.fullname)
+    ancestors = (named.fullname,) if facts is None else facts.ancestors
     return any(base in EXECUTOR_BASES for base in ancestors)
 
 
@@ -260,7 +262,7 @@ def _worker_problem(worker: WorkerCall, site: CallSite, purity: PurityTable) -> 
         case Handoff.PARALLEL:
             # Logging is thread-safe and ambient: a worker that only logs shares nothing.
             ambient = purity.with_ambient
-            if not isinstance(ambient.of_call(site), Impure):
+            if not is_impure(ambient.of_call(site)):
                 return None
             return f"runs on a worker and is impure: {ambient.explain(site)}"
         case Handoff.OFF_THE_LOOP:

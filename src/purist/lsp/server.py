@@ -145,12 +145,12 @@ class Session:
 
     async def _reload(self, state: ProjectState) -> None:
         """The project's config changed: read it again, and check with it."""
-        reloaded = await asyncio.to_thread(load_project, state.project.root)
-        if isinstance(reloaded, ConfigError):
-            self.tell(reloaded.message, lsp.MessageType.Error)
-            return
-        state.project = reloaded
-        self.check_saved(state)
+        match await asyncio.to_thread(load_project, state.project.root):
+            case ConfigError(message=message):
+                self.tell(message, lsp.MessageType.Error)
+            case Project() as reloaded:
+                state.project = reloaded
+                self.check_saved(state)
 
     # --- checks -----------------------------------------------------------------------
 
@@ -159,13 +159,18 @@ class Session:
         path = uris.to_fs_path(uri) if uri.startswith("file:") else None
         if path is None or not path.endswith(".py"):
             return None
-        found = await asyncio.to_thread(load_project, Path(path).parent)
-        if isinstance(found, ConfigError):
-            self.tell(found.message, lsp.MessageType.Error)
-            return None
-        state = self.projects.get(found.root)
+        match await asyncio.to_thread(load_project, Path(path).parent):
+            case ConfigError(message=message):
+                self.tell(message, lsp.MessageType.Error)
+                return None
+            case Project() as found:
+                return self._state_of(found)
+
+    def _state_of(self, project: Project) -> ProjectState:
+        """The project's state, made and checked the first time."""
+        state = self.projects.get(project.root)
         if state is None:
-            state = self.projects[found.root] = ProjectState(found)
+            state = self.projects[project.root] = ProjectState(project)
             self.check_saved(state)
         return state
 

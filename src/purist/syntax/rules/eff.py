@@ -7,14 +7,28 @@ from typing import Final, assert_never
 from purist.config.model import ALL_ZONES, PURE_ZONES, Zone
 from purist.model.diagnostics import Diagnostic
 from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import AnyT, CallableT, NamedT
+from purist.semantic.facts import (
+    AnyT,
+    CallableT,
+    LiteralT,
+    NamedT,
+    NoneT,
+    TupleT,
+    TypeObjT,
+    TypeRef,
+    TypeVarT,
+    UnionT,
+    UnknownT,
+    as_named,
+    is_callable,
+)
 from purist.semantic.ownership import Result
 from purist.semantic.purity import (
-    Impure,
-    Pure,
     PurityTable,
     Receiver,
     changes_parameter,
+    is_impure,
+    is_pure,
     receiver_for,
     unwrap,
 )
@@ -283,7 +297,7 @@ def _check_impure_calls(
         return _once_per_function(node, scope, what, ctx)
     if site.callee in purity.pure_zone_functions:
         return ()  # a core/kernel callee's own effects are reported inside it
-    if not isinstance(purity.of_call(site), Impure):
+    if not is_impure(purity.of_call(site)):
         return ()
     what = f"`{site.shown}(...)` is impure: {purity.explain(site)}"
     return _once_per_function(node, scope, what, ctx)
@@ -313,7 +327,7 @@ def _check_impure_decorators(
     found: list[Diagnostic] = []
     for decorator in node.decorator_list:
         site = decorator_site(decorator, ctx, view)
-        if site is None or not isinstance(purity.of_call(site), Impure):
+        if site is None or not is_impure(purity.of_call(site)):
             continue
         callee = None if site.callee is None else unwrap(site.callee, purity.verdicts)
         if callee in purity.pure_zone_functions:
@@ -437,12 +451,11 @@ def _does_nothing(
     signature = view.signature(node)
     if fullname is None or signature is None:
         return False
-    if not isinstance(purity.verdicts.get(fullname), Pure):
+    if not is_pure(purity.verdicts.get(fullname)):
         return False
     judge = view.judge
     if any(
-        isinstance(p.type, CallableT) or judge.mutable_reason(p.type) is not None
-        for p in signature.params
+        is_callable(p.type) or judge.mutable_reason(p.type) is not None for p in signature.params
     ):
         return False
     return not any(
@@ -513,12 +526,32 @@ ORDERED_RESULTS: Final = frozenset({"builtins.list", "builtins.tuple", "builtins
 
 def _unstable_set(expr: ast.expr, view: SemanticView) -> str | None:
     """`expr` if it is a set whose iteration order changes between processes."""
-    t = view.type_of(expr)
-    if not (isinstance(t, NamedT) and t.fullname in SETS and t.args):
-        return None
-    item = t.args[0]
-    stable = isinstance(item, NamedT) and item.fullname in STABLE_HASHES
-    return None if stable or isinstance(item, AnyT) else ast.unparse(expr)
+    match as_named(view.type_of(expr)):
+        case NamedT(fullname=name, args=(item, *_)) if name in SETS:
+            return None if _hashes_the_same(item) else ast.unparse(expr)
+        case NamedT() | None:
+            return None
+
+
+def _hashes_the_same(t: TypeRef) -> bool:
+    """Whether values of type `t` hash the same in every process, so a set of them
+    iterates in the same order. `Any` is given the benefit of the doubt."""
+    match t:
+        case NamedT(fullname=name):
+            return name in STABLE_HASHES
+        case AnyT():
+            return True
+        case (
+            TupleT()
+            | UnionT()
+            | LiteralT()
+            | CallableT()
+            | TypeObjT()
+            | NoneT()
+            | TypeVarT()
+            | UnknownT()
+        ):
+            return False
 
 
 def _set_order_source(node: ast.expr, ctx: FileContext, view: SemanticView) -> str | None:
