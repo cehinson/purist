@@ -360,3 +360,16 @@ def test_cli_without_a_command_prints_the_help(
     assert code == 2
     assert out.startswith("usage: purist")
     assert "check     check files for problems" in out
+
+
+def test_cli_zones_says_when_none_are_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_project(tmp_path, "")
+    code, out, err = run_cli(tmp_path, monkeypatch, capsys, "zones")
+    assert code == 0
+    assert "shell   app.calc" in out
+    assert "no zones are set, so every module is shell" in err
+    (tmp_path / "pyproject.toml").write_text('[tool.purist]\ncore = ["app"]\n', "utf-8")
+    _, _, err = run_cli(tmp_path, monkeypatch, capsys, "zones")
+    assert "no zones are set" not in err
