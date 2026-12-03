@@ -37,7 +37,7 @@ def summary(
     fixed: Sequence[Diagnostic] | None = None,
 ) -> str:
     """How the check went: one line, and above `TABLE_FROM` findings a table by rule with
-    where each clusters in test code, and what to do next. `baselined` is how many
+    where each clusters in test code before it, and what to do next after it. `baselined` is how many
     findings the baseline hides, and None without a baseline. `tests` is the `tests`
     setting. `fixed` is what `--fix` fixed, and None when it didn't run: the line then
     starts with the fixes, and `diagnostics` are what remains."""
@@ -72,7 +72,8 @@ def summary(
         else " To start from here and see only new problems, set `baseline` in "
         "[tool.purist] and run `purist baseline`."
     )
-    return f"{head}\n{rows}\n`purist explain RULE` says why and how to fix.{start}\n"
+    # The table, then the count: the count is what people read last, as with ruff.
+    return f"{rows}\n{head}`purist explain RULE` says why and how to fix.{start}\n"
 
 
 def root_note(diagnostics: Sequence[Diagnostic], modules: Mapping[str, str]) -> str:
