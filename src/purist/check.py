@@ -1,5 +1,7 @@
 """Check a set of source files. Core: sources and type facts in, diagnostics out."""
 
+from __future__ import annotations
+
 import ast
 import dataclasses
 from collections.abc import Mapping, Sequence
@@ -58,7 +60,7 @@ def check_sources(
 
 
 def check_analysis(
-    analysis: "Analysis",
+    analysis: Analysis,
     config: Config,
     facts: TypeFacts | None,
     rules: tuple[SyntaxRule, ...] = ALL_RULES,
@@ -91,7 +93,7 @@ class Analysis:
     functions: tuple[tuple[str, FunctionNode], ...] = ()
     """Each function in the call graph, with the module that defines it."""
 
-    def untyped_calls(self) -> "UntypedCalls":
+    def untyped_calls(self) -> UntypedCalls:
         """How many calls in typed files have no known target, and where most are."""
         calls = tuple((module, call) for module, node in self.functions for call in node.calls)
         by_module: dict[str, int] = {}
