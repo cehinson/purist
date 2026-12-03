@@ -93,6 +93,7 @@ flowchart LR
 | Value class | A frozen dataclass, `NamedTuple`, `Enum`, frozen attrs or pydantic model, or exception. |
 | Service | One of the project's plain classes with evidence of collaborators: it holds a resource, an interface, another service or a library object, or its methods do I/O. Other plain classes are data with methods. There is no marker; purist decides from the code. |
 | Interface | One of the project's `Protocol`s or abstract classes. Services depend on these. |
+| Shared object | A lock, event, semaphore, barrier or queue. Its users coordinate through the one instance, so it is made to be shared. Using one is an effect, but not I/O, and holding one doesn't make a class a service: there is nothing in it to configure or fake. |
 | Closed type | An `Enum`, a `Literal`, `bool`, a `@final` class, or a union of those. |
 | Deeply immutable | Can't change at any depth: `int`, `str`, `tuple` and `frozenset` of immutable types, enums, and frozen classes whose fields are all deeply immutable. A library type purist knows nothing about counts as mutable. |
 | Pure function | Has no effects and calls only pure functions. purist works this out for the project's code and keeps a list for libraries. A library function not on the list counts as impure. |

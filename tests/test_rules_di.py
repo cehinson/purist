@@ -200,7 +200,7 @@ class Buffer:
 
 def build(patch: pytest.MonkeyPatch) -> None:
     print(Hasher(), Patcher(patch), Missing())  # E: DI001
-    print(Hub(), Buffer())  # E: DI001
+    print(Hub(), Buffer())  # a shared object and a buffer: nothing to fake
 """,
             zone=Zone.SHELL,
         )
@@ -428,6 +428,48 @@ def build(repo: OrderRepo) -> None:
     print(Panel("x"), Service(repo), Either(repo))  # E: DI001, DI001
 """,
             zone=Zone.SHELL,
+        )
+
+    def test_di001_shared_objects_are_not_evidence_of_a_service(self) -> None:
+        source = (
+            SERVICES
+            + """
+import asyncio
+import threading
+
+class Gate:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._redeemed = False
+
+    def redeem(self) -> bool:
+        with self._lock:
+            done, self._redeemed = self._redeemed, True
+        return not done
+
+class Signal:
+    def __init__(self) -> None:
+        self._wake = asyncio.Event()
+
+    async def wait(self) -> None:
+        await self._wake.wait()
+
+class Guarded:
+    def __init__(self, repo: PostgresOrderRepo) -> None:
+        self._lock = threading.Lock()
+        self.repo = repo
+
+def build(repo: PostgresOrderRepo) -> None:
+    print(Gate(), Signal(), Guarded(repo))
+"""
+        )
+        (found,) = (
+            d for d in run_typed(source, self.rules, zone=Zone.SHELL) if d.rule_id == "DI001"
+        )
+        self.assertEqual(
+            found.what,
+            "builds service `Guarded` outside the composition root; "
+            "it holds `repo`, a service `PostgresOrderRepo`",
         )
 
     def test_di001_message_says_what_the_service_holds_or_implements(self) -> None:

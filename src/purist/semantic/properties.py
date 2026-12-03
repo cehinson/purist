@@ -27,7 +27,7 @@ from purist.semantic.facts import (
     UnknownT,
     as_named,
 )
-from purist.semantic.modules import EFFECT_MODULES
+from purist.semantic.modules import EFFECT_MODULES, SHARED_BY_DESIGN
 
 IMMUTABLE_SCALARS: Final = frozenset(
     {
@@ -331,6 +331,28 @@ class TypeJudge:
             and (facts.is_protocol or facts.is_abstract or facts.ancestors[1:2] == ("abc.ABC",))
         )
 
+    def is_shared(self, t: TypeRef) -> bool:
+        """A shared object: a lock, event or queue (or one of them or `None`). Its users
+        coordinate through the one instance, so sharing it is its purpose."""
+        match t:
+            case NamedT(fullname=name):
+                facts = self.classes.get(name)
+                ancestors = (name,) if facts is None else facts.ancestors
+                return any(a in SHARED_BY_DESIGN for a in ancestors)
+            case UnionT(members=members):
+                return all(self.is_shared(m) for m in members if not isinstance(m, NoneT))
+            case (
+                TupleT()
+                | LiteralT()
+                | CallableT()
+                | TypeObjT()
+                | NoneT()
+                | TypeVarT()
+                | AnyT()
+                | UnknownT()
+            ):
+                return False
+
     def is_descriptor(self, t: TypeRef) -> bool:
         """A class-level declaration such as an ORM column: it has `__get__` or `__set__`."""
         named = as_named(t)
@@ -452,8 +474,9 @@ class TypeJudge:
         """An object with behavior from outside the project.
 
         Third-party: an engine, a session factory, an SDK client. Standard library: only
-        classes from effect modules (`asyncio.Event`, `random.Random`, `threading.Lock`);
-        other stdlib classes such as `CookieJar` and `StringIO` are data.
+        classes from effect modules (`random.Random`, `selectors.DefaultSelector`); other
+        stdlib classes such as `CookieJar` and `StringIO` are data. A shared object (a lock,
+        event or queue) isn't one: there is nothing in it to configure or fake.
         """
         facts = self.classes.get(name)
         if (
@@ -461,6 +484,7 @@ class TypeJudge:
             or not facts.is_plain
             or self._is_first_party(facts)
             or self._declared_immutable(name)
+            or any(a in SHARED_BY_DESIGN for a in facts.ancestors)
         ):
             return False
         if not facts.is_stdlib:

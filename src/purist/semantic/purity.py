@@ -25,7 +25,12 @@ from typing import Final, final
 from purist.config.model import is_within
 from purist.model.diagnostics import Span
 from purist.semantic.allowlist import Allowlist
-from purist.semantic.modules import AMBIENT_MODULES, ASYNC_SUBMODULES, BLOCKING_MODULES
+from purist.semantic.modules import (
+    AMBIENT_MODULES,
+    ASYNC_SUBMODULES,
+    BLOCKING_MODULES,
+    SHARED_BY_DESIGN,
+)
 from purist.semantic.ownership import (
     Held,
     Owner,
@@ -357,11 +362,16 @@ def io_functions(
     I/O if it has an I/O effect (`open()`, ...) or calls into a library module that exists
     for I/O (`io_modules`, except logging). Unknown library calls don't count, and neither
     do calls within the project: when checking httpx itself, `httpx` is just the project.
+    Nor do locks, events and queues: they coordinate threads and tasks, without I/O.
     """
     modules = io_modules - AMBIENT_MODULES
 
     def into_io(callee: str) -> bool:
-        return not allowlist.allows(callee) and any(is_within(callee, m) for m in modules)
+        return (
+            not allowlist.allows(callee)
+            and any(is_within(callee, m) for m in modules)
+            and not any(is_within(callee, s) for s in SHARED_BY_DESIGN)
+        )
 
     return _effect_paths(
         tuple(functions),
