@@ -721,6 +721,65 @@ class Payment:                                       # ❌
 type Payment = CardPayment | BankPayment             # ✅ each case has its fields required
 ```
 
+### SUM008 — Dispatch on a class hierarchy is a union
+**Zones:** all, not in tests · **Level:** T · off by default
+
+An `if`/`elif` chain of `isinstance` tests, where every tested class is a project subclass
+of the value's declared base class, treats the subclasses as a closed set of cases. The
+type says any subclass may come, so a new one falls through unnoticed. The finding names
+the subclasses the chain doesn't test. A chain that picks out a few of many subclasses is
+special-casing, not dispatch, and isn't reported unless its `else` raises. Neither is a
+method that overrides a base class's, whose parameter type isn't its own to narrow.
+
+```python
+def handle(event: Event) -> str:                 # ❌ Event is a base class
+    if isinstance(event, Placed): ...
+    elif isinstance(event, Cancelled): ...
+
+type Event = Placed | Cancelled                  # ✅
+def handle(event: Event) -> str:
+    match event:
+        case Placed(): ...
+        case Cancelled(): ...
+```
+
+### SUM009 — A flag that says which fields are set is a union
+**Zones:** all, not in tests · **Level:** T · off by default
+
+A `bool` field whose two sides read different optional fields of the same object (`value`
+when true, `error` when false) is a hand-written tag. A flag both sides read the same
+fields under chooses behavior and isn't reported. A function that returns a `bool` next to
+optional values is reported too.
+
+```python
+@dataclass(frozen=True)
+class Result:                                    # ❌
+    ok: bool
+    value: int | None
+    error: str | None
+
+def parse(text: str) -> tuple[bool, int | None]: # ❌
+
+type Result = Ok | Failed                        # ✅ Ok(value), Failed(error)
+```
+
+### SUM011 — A dict dispatched on a tag key is a union
+**Zones:** all, not in tests · **Level:** T · off by default
+
+Two or more branches that compare the same key of a dict (`msg["type"]` or
+`msg.get("type")`) with strings, and read different other keys of it, mean the dict is one
+of several shapes. Branches that only pass the dict on (routing) aren't reported. A key
+typed as a `Literal`, as in a union of `TypedDict`s, is a tagged union already.
+
+```python
+if item["type"] == "keyboard": ...               # ❌
+elif item["type"] == "mouse": ...
+
+match parse_input(item):                         # ✅ KeyboardInput | MouseInput
+    case KeyboardInput(key=key): ...
+    case MouseInput(x=x, y=y): ...
+```
+
 ---
 
 ## ERR: errors

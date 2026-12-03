@@ -12,6 +12,9 @@ Earlier entries use the new name.
 
 ### New rules
 
+- Off by default: **SUM008** (`isinstance` dispatch over a class hierarchy), **SUM009**
+  (a flag that says which fields are set) and **SUM011** (a dict dispatched on a tag
+  key). They find values that should be sum types.
 - **USE001**: the result of a pure call is used.
 - **USE002**: a returned union of outcomes is handled.
 - **AIO001**: async functions don't call blocking I/O, directly or through other functions.
