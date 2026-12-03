@@ -1,5 +1,6 @@
 """Configuration model and zone assignment. Core: pure functions over frozen data."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Final, final
@@ -119,6 +120,36 @@ def is_test_path(path: str, tests: tuple[str, ...]) -> bool:
 def is_within(module: str, prefix: str) -> bool:
     """True if `module` is `prefix` or a submodule of it."""
     return module == prefix or module.startswith(prefix + ".")
+
+
+def unmatched_zones(config: Config, modules: Iterable[str]) -> tuple[tuple[str, str], ...]:
+    """Each zone entry that names none of `modules`, with its setting: `("core",
+    "app.domian")`. A typo there leaves the module in the shell, and nothing says so."""
+    names = frozenset(modules)
+    settings = (
+        ("core", config.core),
+        ("kernel", config.kernel),
+        ("composition_root", config.composition_root),
+    )
+    return tuple(
+        (setting, entry)
+        for setting, entries in settings
+        for entry in entries
+        if not any(is_within(module, entry) for module in names)
+    )
+
+
+def unknown_rules(config: Config, known: frozenset[str]) -> ConfigError | None:
+    """An error naming the rule IDs in `disable` and `enable` that aren't rules."""
+    unknown = sorted((config.disable | config.enable) - known)
+    if not unknown:
+        return None
+    cased = [
+        f"{rule} (write {rule.upper()})" if rule.upper() in known else rule for rule in unknown
+    ]
+    return ConfigError(
+        f"unknown rule(s) in `disable` or `enable`: {', '.join(cased)}. `purist rules` lists them."
+    )
 
 
 def zone_of(module: str, config: Config) -> Zone:

@@ -309,3 +309,24 @@ def test_check_test_fixtures_on_the_path_are_not_missing_packages(
     (root / "tests" / "test_apps.py").write_text("import site_app\n", encoding="utf-8")
     _, _, err = run_cli(root, monkeypatch, capsys, "check")
     assert "site_app" not in err
+
+
+def test_cli_unknown_rule_ids_are_a_config_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_project(tmp_path, 'core = ["app"]\ndisable = ["XYZ999", "mod002", "MYPY"]\n')
+    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast")
+    assert code == 2
+    assert "unknown rule(s) in `disable` or `enable`: XYZ999, mod002 (write MOD002)" in err
+
+
+def test_cli_warns_about_zone_entries_that_match_no_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_project(tmp_path, 'core = ["app", "ap.domain"]\ncomposition_root = ["app.mian"]\n')
+    _, _, err = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast")
+    assert "`core` entry `ap.domain` matches no module" in err
+    assert "`composition_root` entry `app.mian` matches no module" in err
+    assert "`app`" not in err
+    _, _, some = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast", "src/app")
+    assert "matches no module" not in some  # checking some paths: the module may be elsewhere

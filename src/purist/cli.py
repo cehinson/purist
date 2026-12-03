@@ -18,10 +18,10 @@ from purist.check import (
     source_zone,
     with_line_text,
 )
-from purist.config.model import Config, ConfigError, ProjectKind
+from purist.config.model import Config, ConfigError, ProjectKind, unmatched_zones
 from purist.fixes import Fixed, fix_source
 from purist.io.baseline_file import BaselineError, read_baseline, write_baseline
-from purist.io.files import discover, load_sources, write_source
+from purist.io.files import discover, load_sources, module_name, write_source
 from purist.io.git import GitError, changed_lines
 from purist.model.diagnostics import Diagnostic, sort_key
 from purist.model.rules import MYPY_EXPLAINED, MYPY_RULE_ID
@@ -102,8 +102,7 @@ def _run(args: argparse.Namespace) -> int:
         sys.stderr.write(f"purist: no such file or directory: {missing[0]}\n")
         return EXIT_ERROR
     files = discover(paths, root, config)
-    if not files:
-        sys.stderr.write("purist: no Python files found (check the paths and `exclude`)\n")
+    _warn_about_files(files, root, config, whole_project=not args.paths)
     match args.command:
         case "zones":
             sources, _ = load_sources(files, root, config)
@@ -124,6 +123,24 @@ def _run(args: argparse.Namespace) -> int:
             return _baseline(project, sources, facts, dry_run=args.dry_run, add=args.add)
         case _:
             return _check(project, files, args)
+
+
+def _warn_about_files(
+    files: tuple[Path, ...], root: Path, config: Config, *, whole_project: bool
+) -> None:
+    """Warn when there is nothing to check, and about zone entries that name no module: a
+    typo leaves the module in the shell, where the rules it was meant for don't run. Only
+    for the whole project, since some paths may leave out the module an entry names."""
+    if not files:
+        sys.stderr.write("purist: no Python files found (check the paths and `exclude`)\n")
+    if not whole_project:
+        return
+    modules = (module_name(file, root, config)[0] for file in files)
+    sys.stderr.writelines(
+        f"purist: `{setting}` entry `{entry}` matches no module; "
+        "`purist zones` lists the module names\n"
+        for setting, entry in unmatched_zones(config, modules)
+    )
 
 
 def _type_facts(
