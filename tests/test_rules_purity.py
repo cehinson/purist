@@ -52,6 +52,26 @@ class Eff002Test(RuleTestCase):
             ),
         )
 
+    def test_eff002_shared_objects_are_effects_though_not_io(self) -> None:
+        found = self._found(
+            """
+            import asyncio
+
+            def gate() -> asyncio.Event:
+                return asyncio.Event()
+            """
+        )
+        self.assertEqual(
+            found,
+            (
+                (
+                    "EFF002",
+                    "`asyncio.Event(...)` is impure: "
+                    "calls `asyncio.locks.Event.__init__`, which is not known to be pure",
+                ),
+            ),
+        )
+
     def test_eff002_repeated_calls_reported_once_per_function(self) -> None:
         many = "\n".join(f"    shelve.open(key + '{n}')" for n in range(7))
         found = self._found(

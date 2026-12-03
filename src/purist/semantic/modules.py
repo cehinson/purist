@@ -192,3 +192,34 @@ ASYNC_SUBMODULES: Final = frozenset({"redis.asyncio"})
 """Parts of `BLOCKING_MODULES` that are made for event loops."""
 AMBIENT_MODULES: Final = frozenset({"logging"})
 """Effect modules any code may use without becoming a service: logging is ambient."""
+SHARED_BY_DESIGN: Final = frozenset(
+    {
+        "_thread.LockType",
+        "_thread.lock",
+        "_thread.RLock",
+        "threading.Barrier",
+        "threading.Condition",
+        "threading.Event",
+        "threading.Semaphore",
+        "threading.BoundedSemaphore",
+        "queue.Queue",
+        "queue.SimpleQueue",
+        "_queue.SimpleQueue",
+        "multiprocessing.queues.Queue",
+        "multiprocessing.queues.SimpleQueue",
+        "multiprocessing.synchronize.Barrier",
+        "multiprocessing.synchronize.Condition",
+        "multiprocessing.synchronize.Event",
+        "multiprocessing.synchronize.SemLock",
+        "asyncio.locks.Condition",
+        "asyncio.locks.Event",
+        "asyncio.locks.Lock",
+        "asyncio.locks.Semaphore",
+        "asyncio.locks.BoundedSemaphore",
+        "asyncio.locks.Barrier",
+        "asyncio.queues.Queue",
+    }
+)
+"""Synchronization primitives and queues: shared objects, made to be shared between workers
+and tasks. Using one is an effect, but not I/O, and holding one doesn't make a class a
+service. Prefixes, like `EFFECT_MODULES`; for types, subclasses (`PriorityQueue`) count."""
