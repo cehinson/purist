@@ -26,23 +26,33 @@ def summary(
     diagnostics: Sequence[Diagnostic],
     rules: Mapping[str, RuleMeta],
     *,
-    baselined: int = 0,
-    has_baseline: bool = True,
+    baselined: int | None = 0,
     tests: tuple[str, ...] = (),
+    fixed: Sequence[Diagnostic] | None = None,
 ) -> str:
     """How the check went: one line, and above `TABLE_FROM` findings a table by rule with
-    where each clusters in test code, and what to do next. `tests` is the `tests`
-    setting."""
+    where each clusters in test code, and what to do next. `baselined` is how many
+    findings the baseline hides, and None without a baseline. `tests` is the `tests`
+    setting. `fixed` is what `--fix` fixed, and None when it didn't run: the line then
+    starts with the fixes, and `diagnostics` are what remains."""
     hidden = f" ({baselined:,} more in the baseline)" if baselined else ""
+    done = f"{fixed_note(fixed)} " if fixed else ""
     found = len(diagnostics)
     if found == 0:
-        return f"All checks passed.{hidden}\n"
+        return f"{done}All checks passed.{hidden}\n"
     files = len({d.span.path for d in diagnostics})
     fixable = sum(d.autofix is not None for d in diagnostics)
-    noun = "problem" if found == 1 else "problems"
     where = "" if files == 1 else f" in {files:,} files"
-    fixes = f" [*] {fixable:,} fixable with `purist check --fix`." if fixable else ""
-    head = f"Found {found:,} {noun}{where}.{hidden}{fixes}\n"
+    if done:
+        remain = "remains" if found == 1 else "remain"
+        told = f"{done}{_amount(found, 'problem')} {remain}{where}."
+    else:
+        told = f"Found {_amount(found, 'problem')}{where}."
+    if fixable:
+        fixes = f" [*] {fixable:,} fixable with `purist check --fix`."
+    else:
+        fixes = " None can be fixed automatically." if fixed is not None and not fixed else ""
+    head = f"{told}{hidden}{fixes}\n"
     if found <= TABLE_FROM:
         return head
     by_rule: dict[str, list[Diagnostic]] = {}
@@ -52,11 +62,24 @@ def summary(
     rows = "".join(_row(rule, found_here, rules.get(rule), tests) for rule, found_here in ranked)
     start = (
         ""
-        if has_baseline
+        if baselined is not None
         else " To start from here and see only new problems, set `baseline` in "
         "[tool.purist] and run `purist baseline`."
     )
     return f"{head}\n{rows}\n`purist explain RULE` says why and how to fix.{start}\n"
+
+
+def fixed_note(fixed: Sequence[Diagnostic]) -> str:
+    """`Fixed 3 problems in 2 files: MOD002 (2), SUP001 (1).`, or empty."""
+    if not fixed:
+        return ""
+    files = len({d.span.path for d in fixed})
+    by_rule = Counter(d.rule_id for d in fixed)
+    rules = ", ".join(
+        f"{rule} ({n:,})" for rule, n in sorted(by_rule.items(), key=lambda i: (-i[1], i[0]))
+    )
+    where = f" in {_amount(files, 'file')}"
+    return f"Fixed {_amount(len(fixed), 'problem')}{where}: {rules}."
 
 
 def _row(
@@ -128,6 +151,11 @@ def coverage_note(
 
 def _count(names: Sequence[str], noun: str) -> str:
     return f"1 {noun}" if len(names) == 1 else f"{len(names)} {noun}s"
+
+
+def _amount(n: int, noun: str) -> str:
+    """`1 problem`, `1,204 problems`."""
+    return f"1 {noun}" if n == 1 else f"{n:,} {noun}s"
 
 
 def _names(names: Sequence[str]) -> str:

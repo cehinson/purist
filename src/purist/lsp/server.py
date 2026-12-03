@@ -291,9 +291,9 @@ class Session:
             for d in fixable
             if _overlaps((lsp_d := to_lsp(d, lines, encoding)).range, wanted)
         ]
-        edits, count = fix_edits(path, found.text, fixable, STDLIB)
-        if count:
-            title = f"purist: fix all ({count})"
+        edits, fixed = fix_edits(path, found.text, fixable, STDLIB)
+        if fixed:
+            title = f"purist: fix all ({len(fixed)})"
             actions.append(
                 _action(title, FIX_ALL, uri=uri, edits=edits, lines=lines, encoding=encoding)
             )
