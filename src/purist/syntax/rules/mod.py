@@ -8,9 +8,9 @@ from typing import Final
 from purist.config.model import ALL_ZONES, NOT_ROOT, PURE_ZONES
 from purist.model.diagnostics import Diagnostic
 from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import NamedT, TypeRef
+from purist.semantic.facts import TypeRef, as_named
 from purist.semantic.properties import with_reason
-from purist.semantic.purity import Impure, PurityTable
+from purist.semantic.purity import PurityTable, is_impure
 from purist.semantic.view import SemanticView
 from purist.syntax.autofixes import add_final, bound_by, scope_nodes
 from purist.syntax.callgraph import call_site
@@ -458,12 +458,13 @@ def _check_configuration(node: ast.Module, ctx: FileContext, view: SemanticView)
 def _declaration_hint(t: TypeRef, ctx: FileContext) -> str | None:
     """The fix, plus how to declare the receiver's class a framework global, in the shell:
     a CLI spec or registry filled at import time may be a declaration that does no I/O."""
-    if not isinstance(t, NamedT) or ctx.zone in PURE_ZONES:
+    named = as_named(t)
+    if named is None or ctx.zone in PURE_ZONES:
         return None
-    short = t.fullname.rsplit(".", 1)[-1]
+    short = named.fullname.rsplit(".", 1)[-1]
     return (
         f"{MOD003.fix} If `{short}` only records declarations, like a router or a parser "
-        f'spec, list it: `framework_globals = ["{t.fullname}"]`.'
+        f'spec, list it: `framework_globals = ["{named.fullname}"]`.'
     )
 
 
@@ -498,7 +499,7 @@ def _check_impure_initializers(
             site = call_site(call, frozenset(), ctx, view)
             if site is not None and ctx.is_test and site.callee in TEST_SETUP_CALLS:
                 continue
-            if site is not None and isinstance(purity.of_call(site), Impure):
+            if site is not None and is_impure(purity.of_call(site)):
                 what = f"`{site.shown}(...)` runs at import time and is impure: "
                 found.append(ctx.diagnostic(MOD003_GRAPH, stmt, what + purity.explain(site)))
                 break

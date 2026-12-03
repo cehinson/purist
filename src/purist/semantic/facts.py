@@ -101,6 +101,87 @@ type TypeRef = (
     NamedT | TupleT | UnionT | LiteralT | CallableT | TypeObjT | NoneT | TypeVarT | AnyT | UnknownT
 )
 
+
+def as_named(t: TypeRef | None) -> NamedT | None:
+    """`t` if it is an instance of a class."""
+    match t:
+        case NamedT():
+            return t
+        case (
+            TupleT()
+            | UnionT()
+            | LiteralT()
+            | CallableT()
+            | TypeObjT()
+            | NoneT()
+            | TypeVarT()
+            | AnyT()
+            | UnknownT()
+            | None
+        ):
+            return None
+
+
+def as_class_object(t: TypeRef | None) -> TypeObjT | None:
+    """`t` if it is a class object itself."""
+    match t:
+        case TypeObjT():
+            return t
+        case (
+            NamedT()
+            | TupleT()
+            | UnionT()
+            | LiteralT()
+            | CallableT()
+            | NoneT()
+            | TypeVarT()
+            | AnyT()
+            | UnknownT()
+            | None
+        ):
+            return None
+
+
+def as_union(t: TypeRef | None) -> UnionT | None:
+    """`t` if it is a union."""
+    match t:
+        case UnionT():
+            return t
+        case (
+            NamedT()
+            | TupleT()
+            | LiteralT()
+            | CallableT()
+            | TypeObjT()
+            | NoneT()
+            | TypeVarT()
+            | AnyT()
+            | UnknownT()
+            | None
+        ):
+            return None
+
+
+def is_callable(t: TypeRef | None) -> bool:
+    """Whether `t` is a function or another callable value."""
+    match t:
+        case CallableT():
+            return True
+        case (
+            NamedT()
+            | TupleT()
+            | UnionT()
+            | LiteralT()
+            | TypeObjT()
+            | NoneT()
+            | TypeVarT()
+            | AnyT()
+            | UnknownT()
+            | None
+        ):
+            return False
+
+
 type SpanKey = tuple[int, int, int, int]
 """(line, col, end_line, end_col), as in `ast`."""
 

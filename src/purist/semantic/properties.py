@@ -25,6 +25,7 @@ from purist.semantic.facts import (
     TypeVarT,
     UnionT,
     UnknownT,
+    as_named,
 )
 from purist.semantic.modules import EFFECT_MODULES
 
@@ -318,9 +319,8 @@ class TypeJudge:
 
     def is_descriptor(self, t: TypeRef) -> bool:
         """A class-level declaration such as an ORM column: it has `__get__` or `__set__`."""
-        if not isinstance(t, NamedT):
-            return False
-        facts = self.classes.get(t.fullname)
+        named = as_named(t)
+        facts = None if named is None else self.classes.get(named.fullname)
         return facts is not None and bool(facts.methods & DESCRIPTOR_METHODS)
 
     def has_unknown_base(self, facts: ClassFacts) -> bool:
@@ -470,9 +470,22 @@ class TypeJudge:
 
     def describe(self, t: TypeRef) -> str:
         """A short, readable form of a type for messages, using alias names where written."""
-        if isinstance(t, NamedT | UnionT) and t.alias is not None:
-            return t.alias
-        return self._spell_out(t)
+        match t:
+            case NamedT(alias=str() as alias) | UnionT(alias=str() as alias):
+                return alias
+            case (
+                NamedT()
+                | UnionT()
+                | TupleT()
+                | LiteralT()
+                | CallableT()
+                | TypeObjT()
+                | NoneT()
+                | TypeVarT()
+                | AnyT()
+                | UnknownT()
+            ):
+                return self._spell_out(t)
 
     def _spell_out(self, t: TypeRef) -> str:
         match t:

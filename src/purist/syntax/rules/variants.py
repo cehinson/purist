@@ -12,7 +12,7 @@ from typing import Final
 
 from purist.config.model import ALL_ZONES
 from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import NamedT
+from purist.semantic.facts import NamedT, as_named
 from purist.semantic.view import SemanticView
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on, on_typed
@@ -153,9 +153,9 @@ def _declared_str_field(field: ast.Attribute, view: SemanticView) -> str | None:
     declares `status`) is the project's and the field's type is `str`."""
     if view.type_of(field) != NamedT("builtins.str"):
         return None
-    owner = view.type_of(field.value)
-    facts = view.class_facts(owner.fullname) if isinstance(owner, NamedT) else None
-    if not isinstance(owner, NamedT) or facts is None:
+    owner = as_named(view.type_of(field.value))
+    facts = None if owner is None else view.class_facts(owner.fullname)
+    if owner is None or facts is None:
         return None  # not an instance: a module's or a class's own attribute
     judge = view.judge
     # Base first: a dataclass's facts list its inherited fields too, but the field is
