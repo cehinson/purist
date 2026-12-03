@@ -78,16 +78,16 @@ class SummaryTest(unittest.TestCase):
         )
         text = summary(found, RULES_BY_ID, baselined=None)
         lines = text.splitlines()
-        self.assertEqual(
-            lines[0], "Found 63 problems in 56 files. [*] 31 fixable with `purist check --fix`."
-        )
-        self.assertEqual(lines[1], "")
         self.assertRegex(
-            lines[2], r"^  MOD002      30  Module-level constants are Final +all fixable$"
+            lines[0], r"^  MOD002      30  Module-level constants are Final +all fixable$"
         )
-        self.assertRegex(lines[3], r"^  MOD003      30  .+  24 in tests/data/$")
-        self.assertRegex(lines[4], r"^  EFF001       2  .+  1 fixable$")
-        self.assertEqual(lines[5], "  XYZ999       1")
+        self.assertRegex(lines[1], r"^  MOD003      30  .+  24 in tests/data/$")
+        self.assertRegex(lines[2], r"^  EFF001       2  .+  1 fixable$")
+        self.assertEqual(lines[3], "  XYZ999       1")
+        self.assertEqual(lines[4], "")
+        self.assertEqual(  # the count comes after the table, where people read last
+            lines[5], "Found 63 problems in 56 files. [*] 31 fixable with `purist check --fix`."
+        )
         self.assertIn("set `baseline` in [tool.purist] and run `purist baseline`", text)
         self.assertNotIn("purist baseline", summary(found, RULES_BY_ID))
 
