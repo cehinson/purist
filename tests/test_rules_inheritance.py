@@ -89,6 +89,66 @@ class Inh001Test(RuleTestCase):
             """,
         )
 
+    def test_attribute_the_subclass_defines_as_a_property_not_reported(self) -> None:
+        self.assert_marks(
+            """
+            class Caller:
+                def __init__(self, spec: str | None) -> None:
+                    self.spec = spec
+
+                def has_spec(self) -> bool:
+                    return self.spec is not None
+
+            class Subset(Caller):
+                def __init__(self, orig: Caller) -> None:
+                    self._orig = orig
+
+                @property
+                def spec(self) -> str | None:
+                    return self._orig.spec
+            """,
+        )
+
+    def test_reader_only_the_overridden_methods_call_not_reported(self) -> None:
+        self.assert_marks(
+            """
+            class Worker:
+                def __init__(self, treasury: str) -> None:
+                    self._treasury = treasury
+
+                def tick(self) -> str:
+                    return self._run()
+
+                def _run(self) -> str:
+                    return self._jobs()
+
+                def _jobs(self) -> str:
+                    return self._treasury
+
+            class FakeWorker(Worker):
+                def __init__(self) -> None:
+                    self.ticks = 0
+
+                def tick(self) -> str:
+                    return "fake"
+
+            class PartlyFake(Worker):
+                def __init__(self) -> None:  # E: INH001
+                    self.ticks = 0
+
+                def tick(self) -> str:
+                    return self._run()
+
+            class Unrelated:
+                def __init__(self) -> None:
+                    self.count = 0
+
+            class StillFake(FakeWorker, Unrelated):
+                def __init__(self) -> None:
+                    self.speed = 1
+            """,
+        )
+
     def test_message_names_the_attribute_and_its_reader(self) -> None:
         source = (
             "class P:\n    def __init__(self) -> None:\n        self.x = 1\n"

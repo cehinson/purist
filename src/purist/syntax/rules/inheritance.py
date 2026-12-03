@@ -25,10 +25,12 @@ from purist.syntax.classes import (
     methods,
     record_base,
     resolve_base,
+    self_reads,
     self_sets,
 )
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on, on_typed
+from purist.syntax.index import ClassEntry
 
 INH001: Final = RuleMeta(
     id="INH001",
@@ -122,15 +124,17 @@ def _check_init(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
         return ()
     own = frozenset(m.name for m in methods(node))
     bases = ancestry(node, ctx)
+    # A method, property or class attribute of the subclass replaces the base's attribute.
     sets = frozenset(name for m in methods(node) for name in self_sets(m)) | class_names(node)
     defaults = frozenset(name for base in bases for name in base.class_names)
+    reachable = _reachable(node, bases, own)
     for base in bases:
-        unset = base.init_sets - sets - defaults
+        unset = base.init_sets - sets - own - defaults
         reader = next(
             (
                 (method, sorted(read & unset))
                 for method, read in base.reads
-                if method not in own and method != "__init__" and read & unset
+                if method in reachable and read & unset
             ),
             None,
         )
@@ -143,6 +147,32 @@ def _check_init(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
             )
             return (ctx.diagnostic(INH001, init, what),)
     return ()
+
+
+def _reachable(
+    node: ast.ClassDef, bases: Sequence[ClassEntry], own: frozenset[str]
+) -> frozenset[str]:
+    """The base methods that can run on an instance of the subclass.
+
+    They start from the base's API the subclass keeps (public methods and dunders other
+    than `__init__`) and from what the subclass's own methods use on `self`, then follow
+    what each reads on `self`. A private helper whose only callers the subclass overrides
+    never runs (a test double that replaces `tick`, the only caller of `_run_jobs`).
+    """
+    defined: dict[str, frozenset[str]] = {}
+    for base in reversed(bases):  # the nearest base's version wins
+        defined.update(base.reads)
+    used = frozenset(name for m in methods(node) for name in self_reads(m))
+    pending = [m for m in defined if m != "__init__" and (not m.startswith("_") or _is_dunder(m))]
+    pending.extend(name for name in used if name in defined)
+    seen: set[str] = set()
+    while pending:
+        method = pending.pop()
+        if method in seen or method in own:
+            continue
+        seen.add(method)
+        pending.extend(name for name in defined[method] if name in defined)
+    return frozenset(seen)
 
 
 def _calls_an_init(init: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:

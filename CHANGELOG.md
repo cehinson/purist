@@ -10,6 +10,9 @@ before 1.0, a minor version may add rules or change what a rule reports.
 - **MYPY reports only the files the project's mypy checks**: those in mypy's `files`
   setting, when set, and not matching its `exclude`. mypy still sees every file, so the
   other rules keep their types. On click, this removed 1,536 errors from outside `src`.
+- **INH001** no longer reports an attribute the subclass defines itself, as a property,
+  method or class attribute, or one read only by base methods that can't run on the
+  subclass, because it overrides every method that calls them.
 
 ## 0.6.0
 
