@@ -582,14 +582,6 @@ class Capture:
         in_core = source.format(mark="E: DI002, DI003")
         self.assert_typed_marks(in_core, zone=Zone.CORE, config=library)
 
-    def test_di001_without_a_composition_root_suggests_library_kind(self) -> None:
-        source = SERVICES + "\nclock = SystemClock()\n"
-        (configured,) = run_typed(source, self.rules, zone=Zone.SHELL)
-        self.assertNotIn("library", configured.fix)
-        no_root = Config(core=("app.domain",), kernel=("app.numerics",))
-        (unconfigured,) = run_typed(source, self.rules, zone=Zone.SHELL, config=no_root)
-        self.assertEqual(unconfigured.fix, di.DI001.fix + di.LIBRARY_HINT)
-
     def test_di001_root_and_tests_may_build_services(self) -> None:
         source = SERVICES + "\nclock = SystemClock()\n"
         self.assert_typed_marks(source, zone=Zone.ROOT)

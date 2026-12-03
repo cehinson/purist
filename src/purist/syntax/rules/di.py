@@ -137,12 +137,6 @@ def _built_from_scoped_resource(node: ast.Call, ctx: FileContext) -> bool:
     return any(isinstance(a, ast.Name) and a.id in opened for a in arguments)
 
 
-LIBRARY_HINT: Final = (
-    " This project has no `composition_root`: if it is a library, whose users build its "
-    'objects, set `kind = "library"`.'
-)
-
-
 def _users_compose(ctx: FileContext) -> bool:
     """Library code outside core: its users are its composition root, so it builds its own
     objects and wires them together concretely (`Capture(console)`)."""
@@ -169,8 +163,7 @@ def _check_construction(node: ast.Call, ctx: FileContext, view: SemanticView) ->
     io = judge.io_reason(callee.fullname)
     if io is not None:
         message += f"; it does I/O: {io}"
-    fix = None if ctx.config.composition_root else DI001.fix + LIBRARY_HINT
-    return (ctx.diagnostic(DI001, node, message, fix=fix),)
+    return (ctx.diagnostic(DI001, node, message),)
 
 
 def _check_dependencies(node: ast.ClassDef, ctx: FileContext, view: SemanticView) -> Diagnostics:
