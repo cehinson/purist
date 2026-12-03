@@ -1,5 +1,7 @@
 """Command line interface. Composition root: reads config and files, wires, prints."""
 
+from __future__ import annotations
+
 import argparse
 import difflib
 import importlib.metadata
@@ -7,8 +9,9 @@ import importlib.util
 import os
 import sys
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, final
 
 from purist.catalog import KNOWN_IDS, RULES_BY_ID, rule_meta
 from purist.check import (
@@ -20,11 +23,11 @@ from purist.check import (
 )
 from purist.config.model import Config, ConfigError, ProjectKind, unmatched_zones
 from purist.fixes import Fixed, fix_source
-from purist.io.baseline_file import BaselineError, read_baseline, write_baseline
+from purist.io.baseline_file import BaselineError, Hashed, Listed, read_recorded, write_baseline
 from purist.io.files import discover, load_sources, module_name, write_source
 from purist.io.git import GitError, changed_lines
 from purist.model.diagnostics import Diagnostic, sort_key
-from purist.model.rules import MYPY_EXPLAINED, MYPY_RULE_ID, is_selected
+from purist.model.rules import MYPY_EXPLAINED, MYPY_RULE_ID, Level, is_selected
 from purist.output.formats import (
     PLAIN,
     Format,
@@ -56,7 +59,7 @@ from purist.runner import (
     without_baseline,
 )
 from purist.semantic.facts import TypeFacts
-from purist.suppress.baseline import entries, update
+from purist.suppress.baseline import Entry, Scope, entries, update
 from purist.suppress.comments import parse_suppressions
 from purist.suppress.diff import ChangedLines, new_suppressions, only_changed
 
@@ -66,6 +69,11 @@ EXIT_ERROR: Final = 2
 
 
 EXIT_INTERRUPTED: Final = 130
+VERSION_1_PARTIAL: Final = (
+    "is a version 1 baseline, which doesn't record each problem's rule, so a run that skips "
+    "rules or files can't tell what it didn't check. Run `purist baseline` once on the "
+    "whole project without --fast, to rewrite it as version 2."
+)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -133,7 +141,7 @@ def _run_in(project: Project, args: argparse.Namespace) -> int:
             facts = _type_facts(files, project, fast=args.fast)
             sys.stderr.write(coverage_note(_coverage(facts, sources, config)))
             project = with_inferred_io(project, sources, fast=facts is None)
-            return _baseline(project, sources, facts, dry_run=args.dry_run, add=args.add)
+            return _baseline(project, sources, facts, args)
         case _:
             return _check(project, files, args)
 
@@ -367,23 +375,39 @@ def _baseline(
     project: Project,
     sources: tuple[Source, ...],
     facts: TypeFacts | None,
-    *,
-    dry_run: bool,
-    add: bool,
+    args: argparse.Namespace,
 ) -> int:
     """`purist baseline`: record the problems found now. An existing baseline only drops
-    fixed problems, unless `add` accepts the new ones; without it, they are listed and the
-    exit status is 1, as for `check`."""
-    root, config = project.root, project.config
+    fixed problems, unless `--add` accepts the new ones; without it, they are listed and
+    the exit status is 1, as for `check`. Problems the run didn't look for (`--fast`, files
+    mypy skipped, paths not given) stay as they were."""
+    config = project.config
     assert config.baseline is not None  # checked before the type tier runs
+    scope = _scope(sources, facts, whole_project=not args.paths)
+    match _recorded(project.root / config.baseline, config.baseline, scope, sources):
+        case BaselineError(message=message):
+            sys.stderr.write(f"purist: {message}\n")
+            return EXIT_ERROR
+        case _Recorded() as recorded:
+            return _rewrite(project, sources, facts, args, recorded)
+
+
+def _rewrite(
+    project: Project,
+    sources: tuple[Source, ...],
+    facts: TypeFacts | None,
+    args: argparse.Namespace,
+    recorded: _Recorded,
+) -> int:
+    """Write the next baseline, and say what changed."""
+    root, config = project.root, project.config
+    dry_run, add = args.dry_run, args.add
+    assert config.baseline is not None
     path, name = root / config.baseline, config.baseline
-    existing = read_baseline(path)
-    if isinstance(existing, BaselineError):
-        sys.stderr.write(f"purist: {existing.message}\n")
-        return EXIT_ERROR
+    existing, unchecked = recorded.fingerprints, recorded.unchecked
     found = check_sources(sources, config, facts, allowlist=allowlist(config, facts))
     located = with_line_text(found, sources)
-    result = update(entries(located), existing, add=add)
+    result = update(entries(located), existing, add=add, unchecked=unchecked)
     if not dry_run:
         error = write_baseline(path, result.entries)
         if error is not None:
@@ -401,6 +425,9 @@ def _baseline(
         said.append(f"{verb} {_plural(len(result.new), 'new problem')} to {name}.")
     if not said and not result.new:
         said.append(f"{name} is up to date: {_plural(len(result.entries), 'problem')}.")
+    if result.kept:
+        why = " (--fast skips the rules that need types)" if args.fast else ""
+        said.append(f"Kept {_plural(result.kept, 'problem')} this run didn't check{why}.")
     sys.stdout.writelines(f"{line}\n" for line in said)
     if not result.new or add:
         return EXIT_CLEAN
@@ -412,6 +439,48 @@ def _baseline(
         f"`purist baseline --add` to accept {them}:\n" + render_concise(unrecorded, PLAIN)
     )
     return EXIT_VIOLATIONS
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class _Recorded:
+    """An existing baseline, as `purist baseline` updates it."""
+
+    fingerprints: frozenset[str] | None
+    """None when there is no baseline file yet."""
+    unchecked: tuple[Entry, ...]
+    """Its problems the run won't look for."""
+
+
+def _recorded(
+    path: Path, name: str, scope: Scope, sources: tuple[Source, ...]
+) -> _Recorded | BaselineError:
+    """The baseline's fingerprints (None without a file), and its problems this run won't
+    look for. A version 1 file records no rules, so only a whole run can update it."""
+    match read_recorded(path):
+        case BaselineError() as error:
+            return error
+        case None:
+            return _Recorded(None, ())
+        case Hashed(fingerprints=found):
+            if scope.is_whole(s.path for s in sources):
+                return _Recorded(found, ())
+            return BaselineError(f"{name} {VERSION_1_PARTIAL}")
+        case Listed(entries=listed):
+            unchecked = tuple(e for e in listed if not scope.covers(e))
+            return _Recorded(frozenset(e.fingerprint for e in listed), unchecked)
+
+
+def _scope(sources: tuple[Source, ...], facts: TypeFacts | None, *, whole_project: bool) -> Scope:
+    """What this run checks: the rules that need types ran only on the files mypy typed."""
+    typed_rules = frozenset(
+        meta.id for meta in RULES_BY_ID.values() if meta.level is not Level.SYNTAX
+    ) | {MYPY_RULE_ID}
+    typed_paths = frozenset(
+        s.path for s in sources if facts is not None and s.module in facts.modules
+    )
+    paths = None if whole_project else frozenset(s.path for s in sources)
+    return Scope(typed_rules, typed_paths, paths)
 
 
 def _serve() -> int:
