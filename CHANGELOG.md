@@ -21,6 +21,8 @@ before 1.0, a minor version may add rules or change what a rule reports.
   it can't see, not a missing variant.
 - **USE003** no longer reports `for b in it:` nested in `for a in it:`. The inner loop
   takes the rest of the same iterator on purpose, and the outer loop then ends.
+- **USE001** no longer reports a pure call given an argument typed `Any`, which may be an
+  iterator the call drains (`deque(iterator, maxlen=0)`).
 
 ## 0.6.0
 
