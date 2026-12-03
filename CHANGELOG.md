@@ -26,6 +26,9 @@ before 1.0, a minor version may add rules or change what a rule reports.
   parameter typed as a base class is immutable when every project subclass is; in a
   library, or for an ABC given virtual subclasses with `.register`, it is judged like a
   Protocol.
+- **SUM004 reports only bases that hold state**, its title now "Subclasses don't inherit
+  mutable state". Subclassing a class without state, a record or a frozen value is fine;
+  the message names the class the state comes from.
 - IMM006 no longer offers `Final` for annotations in a dataclass's undecorated subclass,
   which hid that they aren't fields (INH002 reports them).
 - SUM003, SUM004, DI002 and IMM001 messages name ABCs next to Protocols.

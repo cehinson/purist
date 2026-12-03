@@ -72,13 +72,15 @@ SUM005: Final = RuleMeta(
 )
 SUM004: Final = RuleMeta(
     id="SUM004",
-    title="No open class hierarchies",
+    title="Subclasses don't inherit mutable state",
     in_tests=False,
     zones=ALL_ZONES,
     level=Level.SYNTAX,
-    why="inheriting from a concrete class spreads behavior across files and keeps types open.",
-    fix="share behavior by composition; model variants as a union of final classes; "
-    "use a Protocol or an ABC for interfaces.",
+    why="a base class that holds state splits one object's state, and the code that keeps "
+    "it consistent, across files: a change to the base can break a subclass without "
+    "touching it.",
+    fix="hold the stateful object as a field and pass in what varies (composition); for "
+    "an interface, use a Protocol or an ABC without state.",
 )
 
 
@@ -475,9 +477,14 @@ def _check_subclass(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
     for base in node.bases:
         name = resolve_base(base, ctx)
         entry = None if name is None else index.classes.get(name)
-        if entry is not None and not entry.subclassable:
-            what = f"`{node.name}` inherits from {entry.kind.value} `{ast.unparse(base)}`"
-            found.append(ctx.diagnostic(SUM004, node, what))
+        stateful = None if entry is None else entry.stateful_base(index)
+        if entry is None or stateful is None:
+            continue
+        source = stateful.qualname.rsplit(".", maxsplit=1)[-1]
+        what = f"`{node.name}` inherits mutable state from `{source}`"
+        if stateful is not entry:
+            what += f", through `{ast.unparse(base)}`"
+        found.append(ctx.diagnostic(SUM004, node, what))
     return tuple(found)
 
 

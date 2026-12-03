@@ -29,8 +29,8 @@ class TestCodeTest(RuleTestCase):
             now: float = 0.0
 
         class Sweeps:
-            def run(self) -> None:
-                pass
+            def __init__(self) -> None:
+                self.count = 0
 
         class RacedSweeps(Sweeps):{sum}
             pass

@@ -650,22 +650,25 @@ type Shape = Circle | Square           # ✅ a closed union
 def area(shape: Shape) -> float: ...
 ```
 
-### SUM004 — No open class hierarchies
+### SUM004 — Subclasses don't inherit mutable state
 **Zones:** all, not in tests · **Level:** S
 
-Inheriting from a concrete class spreads behavior across files and keeps types open. Only
-`Protocol`, `Exception`, `Enum` and abstract classes may be subclassed: an ABC whose
-methods are all abstract, or one with an abstract method and no state of its own, such as
-abstract hooks beside concrete methods built on them. Off with
+A base class that holds state, in its body or on `self`, splits one object's state and the
+code that keeps it consistent across files: a change to the base can break a subclass
+without touching it. Bases without state, records, frozen values, exceptions, enums,
+Protocols and ABCs that are interfaces may be subclassed. A subclass is also reported when
+the state comes from further up, through a base without state of its own. Off with
 `kind = "library"`, since users extend a library by subclassing.
 
 ```python
-class BaseHandler:            # ❌ a concrete class used as a base
-    def log(self) -> None: ...
+class BaseHandler:                # ❌ OrderHandler inherits `handled`
+    def __init__(self) -> None:
+        self.handled = 0
 class OrderHandler(BaseHandler): ...
 
-class Handler(Protocol):      # ✅
-    def handle(self, e: Event) -> Outcome: ...
+class OrderHandler:               # ✅ holds a handler instead
+    def __init__(self, handler: BaseHandler) -> None:
+        self.handler = handler
 ```
 
 ### SUM005 — A match on a closed type handles every case
