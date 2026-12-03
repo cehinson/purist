@@ -3,9 +3,24 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from purist.io.baseline_file import BaselineError, read_baseline, write_baseline
+from purist.io.baseline_file import (
+    BaselineError,
+    Hashed,
+    Listed,
+    read_baseline,
+    read_recorded,
+    write_baseline,
+)
 from purist.model.diagnostics import Diagnostic, Span
-from purist.suppress.baseline import Entry, entries, fingerprints, new_violations, render, update
+from purist.suppress.baseline import (
+    Entry,
+    Scope,
+    entries,
+    fingerprints,
+    new_violations,
+    render,
+    update,
+)
 
 
 def located(line: int, rule_id: str, text: str, path: str = "a.py") -> tuple[Diagnostic, str]:
@@ -46,6 +61,31 @@ class FingerprintTest(unittest.TestCase):
         added = update((a, c), existing, add=True)
         self.assertEqual((added.entries, added.removed, added.new), ((a, c), 1, (c,)))
 
+    def test_unchecked_problems_are_kept_not_counted_as_fixed(self) -> None:
+        a, typed = entries((located(1, "EFF001", "print(a)"), located(2, "MYPY", "x: int = ''")))
+        existing = frozenset({a.fingerprint, typed.fingerprint, "fixed:0"})
+        result = update((a,), existing, add=False, unchecked=(typed,))
+        self.assertEqual((result.entries, result.removed, result.kept), ((a, typed), 1, 1))
+
+    def test_unchecked_problem_found_again_is_not_kept_twice(self) -> None:
+        (a,) = entries((located(1, "EFF001", "print(a)"),))
+        result = update((a,), frozenset({a.fingerprint}), add=False, unchecked=(a,))
+        self.assertEqual((result.entries, result.kept), ((a,), 0))
+
+    def test_scope_covers_what_the_run_checked(self) -> None:
+        syntax = Entry("EFF001", "a.py", "m", "s:0")
+        typed = Entry("MYPY", "a.py", "m", "t:0")
+        elsewhere = Entry("EFF001", "b.py", "m", "e:0")
+        fast = Scope(frozenset({"MYPY"}), frozenset())
+        self.assertEqual([fast.covers(e) for e in (syntax, typed, elsewhere)], [True, False, True])
+        typed_a = Scope(frozenset({"MYPY"}), frozenset({"a.py"}))
+        self.assertTrue(typed_a.covers(typed))
+        some_paths = Scope(frozenset({"MYPY"}), frozenset({"a.py"}), frozenset({"a.py"}))
+        self.assertFalse(some_paths.covers(elsewhere))
+        self.assertTrue(typed_a.is_whole(["a.py"]))
+        self.assertFalse(fast.is_whole(["a.py"]))
+        self.assertFalse(some_paths.is_whole(["a.py"]))
+
     def test_render_lists_problems_by_file(self) -> None:
         b = Entry("EFF001", "b.py", "calls `print()`", "f2:0")
         a = Entry("MOD002", "a.py", "`X` is not `Final`", "f1:0")
@@ -77,6 +117,15 @@ class BaselineFileTest(unittest.TestCase):
             path = Path(directory) / "baseline.json"
             path.write_text('{"version": 1, "fingerprints": ["x:0"]}', encoding="utf-8")
             self.assertEqual(read_baseline(path), frozenset({"x:0"}))
+
+    def test_read_recorded_keeps_each_problem_of_version_2(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "baseline.json"
+            recorded = (Entry("MYPY", "a.py", "m", "x:0"),)
+            write_baseline(path, recorded)
+            self.assertEqual(read_recorded(path), Listed(recorded))
+            path.write_text('{"version": 1, "fingerprints": ["x:0"]}', encoding="utf-8")
+            self.assertEqual(read_recorded(path), Hashed(frozenset({"x:0"})))
 
     def test_invalid_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

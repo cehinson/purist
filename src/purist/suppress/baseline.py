@@ -63,6 +63,31 @@ def entries(items: tuple[Located, ...]) -> tuple[Entry, ...]:
 
 @final
 @dataclass(frozen=True, slots=True)
+class Scope:
+    """What a run checked, so `purist baseline` can tell a fixed problem from one the run
+    didn't look for: `--fast` skips the rules that need types, mypy may skip files or not
+    run, and a run given paths checks only those."""
+
+    typed_rules: frozenset[str]
+    """The rules that need types."""
+    typed_paths: frozenset[str]
+    """The files the rules that need types ran on."""
+    paths: frozenset[str] | None = None
+    """The files checked; None for the whole project, where a file that's gone (deleted or
+    excluded) has nothing left to record."""
+
+    def covers(self, entry: Entry) -> bool:
+        """Whether this run would have found the recorded problem again."""
+        checked = self.paths is None or entry.path in self.paths
+        return checked and (entry.rule not in self.typed_rules or entry.path in self.typed_paths)
+
+    def is_whole(self, paths: Iterable[str]) -> bool:
+        """Whether every rule ran on every one of `paths`, the project's files."""
+        return self.paths is None and all(p in self.typed_paths for p in paths)
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class Update:
     """What `purist baseline` does to the file."""
 
@@ -72,18 +97,29 @@ class Update:
     """Recorded problems that are fixed now."""
     new: tuple[Entry, ...]
     """Problems an existing baseline doesn't record: added with `add`, left out without."""
+    kept: int = 0
+    """Recorded problems this run didn't check, kept as they were."""
 
 
-def update(current: tuple[Entry, ...], existing: frozenset[str] | None, *, add: bool) -> Update:
+def update(
+    current: tuple[Entry, ...],
+    existing: frozenset[str] | None,
+    *,
+    add: bool,
+    unchecked: tuple[Entry, ...] = (),
+) -> Update:
     """The next baseline. A new baseline takes every problem. An existing one drops the
     fixed ones, and takes new ones only with `add`: new problems are for fixing, so
-    accepting one is a choice."""
+    accepting one is a choice. `unchecked` are recorded problems the run didn't look for:
+    they aren't fixed, so they stay."""
     if existing is None:
         return Update(current, 0, ())
     found = frozenset(entry.fingerprint for entry in current)
+    held = tuple(e for e in unchecked if e.fingerprint not in found)
     new = tuple(entry for entry in current if entry.fingerprint not in existing)
-    kept = current if add else tuple(e for e in current if e.fingerprint in existing)
-    return Update(kept, len(existing - found), new)
+    recorded = current if add else tuple(e for e in current if e.fingerprint in existing)
+    removed = existing - found - frozenset(e.fingerprint for e in held)
+    return Update((*recorded, *held), len(removed), new, len(held))
 
 
 def render(recorded: Iterable[Entry]) -> str:

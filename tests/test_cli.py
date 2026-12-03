@@ -182,6 +182,41 @@ class CliTest(unittest.TestCase):
         self.assertIn("no such file or directory: no/such/dir", result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_baseline_fast_keeps_problems_of_the_rules_that_need_types(self) -> None:
+        shell = self.project / "src" / "app" / "adapters.py"
+        shell.write_text("def count() -> int:\n    return 'x'\n", encoding="utf-8")
+        self.assertEqual(run(self.project, "baseline").returncode, 0)
+        baseline = self.project / ".purist-baseline.json"
+        before = json.loads(baseline.read_text(encoding="utf-8"))["problems"]
+        self.assertIn("MYPY", [p["rule"] for p in before])
+        fast = run(self.project, "baseline", "--fast")
+        self.assertEqual(fast.returncode, 0, fast.stderr)
+        self.assertIn("this run didn't check (--fast skips", fast.stdout)
+        self.assertNotIn("Removed", fast.stdout)
+        self.assertEqual(json.loads(baseline.read_text(encoding="utf-8"))["problems"], before)
+        self.assertEqual(run(self.project, "check").returncode, 0)
+
+    def test_baseline_on_some_paths_keeps_the_other_files_problems(self) -> None:
+        self.assertEqual(run(self.project, "baseline", "--fast").returncode, 0)
+        baseline = self.project / ".purist-baseline.json"
+        before = baseline.read_text(encoding="utf-8")
+        (self.project / "src" / "app" / "other.py").write_text(
+            "def one() -> int:\n    return 1\n", encoding="utf-8"
+        )
+        result = run(self.project, "baseline", "--fast", "src/app/other.py")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(baseline.read_text(encoding="utf-8"), before)
+
+    def test_baseline_fast_refuses_to_update_a_version_1_file(self) -> None:
+        baseline = self.project / ".purist-baseline.json"
+        baseline.write_text('{"version": 1, "fingerprints": []}', encoding="utf-8")
+        result = run(self.project, "baseline", "--fast")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("version 1 baseline", result.stderr)
+        whole = run(self.project, "baseline", "--add")  # a whole run rewrites it
+        self.assertEqual(whole.returncode, 0, whole.stderr)
+        self.assertEqual(json.loads(baseline.read_text(encoding="utf-8"))["version"], 2)
+
     def test_baseline_dry_run_writes_nothing(self) -> None:
         result = run(self.project, "baseline", "--fast", "--dry-run")
         self.assertEqual(result.returncode, 0)
