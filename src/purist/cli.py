@@ -14,7 +14,6 @@ from purist.catalog import RULES_BY_ID, rule_meta
 from purist.check import (
     Source,
     UntypedCalls,
-    analyze_sources,
     check_sources,
     source_zone,
     with_line_text,
@@ -49,7 +48,6 @@ from purist.runner import (
     without_baseline,
 )
 from purist.semantic.facts import TypeFacts
-from purist.suggest import render_suggestion, suggest_core
 from purist.suppress.baseline import fingerprints, shrink
 from purist.suppress.comments import parse_suppressions
 from purist.suppress.diff import new_suppressions, only_changed
@@ -100,8 +98,6 @@ def _run(args: argparse.Namespace) -> int:
         sys.stderr.write("purist: no Python files found (check the paths and `exclude`)\n")
     sources, read_errors = load_sources(files, root, config)
     match args.command:
-        case "zones" if args.suggest:
-            return _suggest(project, files, sources)
         case "zones":
             sys.stdout.write(
                 "".join(f"{source_zone(s, config).value:7} {s.module}\n" for s in sources)
@@ -116,21 +112,6 @@ def _run(args: argparse.Namespace) -> int:
             facts = _type_facts(files, project, fast=args.fast)
             project = with_inferred_io(project, sources, fast=facts is None)
             return _check(project, sources=sources, read_errors=read_errors, facts=facts, args=args)
-
-
-def _suggest(project: Project, files: tuple[Path, ...], sources: tuple[Source, ...]) -> int:
-    """`purist zones --suggest`: the shell modules that could be core. Purity needs the
-    call graph, so this needs the type tier."""
-    facts = _type_facts(files, project, fast=False)
-    if facts is None:
-        sys.stderr.write("purist: --suggest needs mypy, to tell which functions are pure\n")
-        return EXIT_ERROR
-    project = with_inferred_io(project, sources, fast=False)
-    config = project.config
-    analysis = analyze_sources(sources, config, facts, allowlist(config, facts))
-    _note_coverage(facts, sources, config, analysis.untyped_calls())
-    sys.stdout.write(render_suggestion(suggest_core(analysis, config), config.core))
-    return EXIT_CLEAN
 
 
 def _type_facts(files: tuple[Path, ...], project: Project, *, fast: bool) -> TypeFacts | None:
@@ -441,11 +422,6 @@ def _parser() -> argparse.ArgumentParser:
         description="Show which zone (core, kernel, shell, root) each module is in.",
     )
     zones.add_argument("paths", nargs="*", metavar="PATH", help="files or directories")
-    zones.add_argument(
-        "--suggest",
-        action="store_true",
-        help="list shell modules that are already pure and could be core (needs mypy)",
-    )
 
     server = commands.add_parser(
         "server",

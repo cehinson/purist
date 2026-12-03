@@ -52,14 +52,9 @@ To pin a release, add its tag: `git+https://github.com/cehinson/purist@v0.5.0`.
      ...
    ```
 
-2. List modules that are ready to be core: pure, and with nothing more the core rules
-   would report. Modules that are close are listed with what to fix first.
-
-   ```sh
-   uv run purist zones --suggest
-   ```
-
-3. Add the ones you want to `pyproject.toml`:
+2. Name the packages that hold your domain logic as `core`, and the entry point as the
+   composition root, in `pyproject.toml`. The next check shows what the core rules ask
+   of them.
 
    ```toml
    [tool.purist]
@@ -67,7 +62,7 @@ To pin a release, add its tag: `git+https://github.com/cehinson/purist@v0.5.0`.
    composition_root = ["myapp.main"]
    ```
 
-4. On an existing codebase, set `baseline = "purist-baseline.json"` and record current problems with `purist baseline`. After that, only new problems fail.
+3. On an existing codebase, set `baseline = "purist-baseline.json"` and record current problems with `purist baseline`. After that, only new problems fail.
 
 ## Zones
 
@@ -90,7 +85,6 @@ purist check --format concise    # one line per problem
 purist check --format json       # also: text, hook, sarif
 purist baseline                  # record current problems
 purist zones                     # show each module's zone
-purist zones --suggest           # list modules that could be core
 purist rules                     # list the rules
 purist explain EFF002            # explain one rule
 purist server                    # the language server, for editors
