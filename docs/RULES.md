@@ -34,6 +34,7 @@ mutable because of something inside it, the message names that part.
 - [MOD: module level](#mod-module-level)
 - [DI: dependency injection](#di-dependency-injection)
 - [SUM: sum types and matching](#sum-sum-types-and-matching)
+- [CAS: cases](#cas-cases)
 - [INH: inheritance](#inh-inheritance)
 - [ERR: errors](#err-errors)
 - [PAR: parallelism](#par-parallelism)
@@ -622,7 +623,10 @@ States are closed types, and every `match` on one handles every case.
 **Zones:** all · **Level:** T
 
 A wildcard case quietly takes in new cases, so adding one is never caught.
-`case _: assert_never(x)` is allowed.
+`case _: assert_never(x)` is allowed. In a `match` on a tuple, `_` in a position that holds
+an enum or a `Literal` is a wildcard on it too, and so is a whole `case _:`; `_` over a
+`bool` or `None` can't take in a new case and is allowed. Or-patterns keep a long list of
+pairs short.
 
 ```python
 match status:
@@ -700,7 +704,9 @@ class OrderHandler:               # ✅ holds a handler instead
 **Zones:** all · **Level:** T
 
 SUM001 forbids the wildcard; this makes sure each case then has its own branch. purist
-turns on mypy's `exhaustive-match` check and reports it for matches on closed types.
+turns on mypy's `exhaustive-match` check and reports it for matches on closed types. On a
+tuple of closed types, purist works out the missing cases itself, and reports each one:
+mypy names only the tuple's type, and reports some complete matches.
 
 ```python
 match result:      # ❌ `Failed` has no case
@@ -722,6 +728,11 @@ more string cases, is a closed set of cases the type checker can't see. A typo i
 caught, and no `match` on it is checked for a missing case. A single comparison, or a
 filter like `rule.id in {"A", "B"}`, is not dispatch and doesn't count. Neither does test
 code, nor strings without a letter: a token's text compared with `"("` is open text.
+The finding also lists the values the project only writes into the field, so the
+`Literal` holds them all. An `int` field is reported the same way when the project sets it
+only to literals and constants and only compares it for equality: it is a code, and an
+`IntEnum` names its values. Constants sharing a prefix (`STATE_PENDING`, `STATE_DONE`)
+that the field holds are named as the enum to make.
 
 ```python
 @dataclass(frozen=True)
@@ -783,7 +794,9 @@ def handle(event: Event) -> str:
 A `bool` field whose two sides read different optional fields of the same object (`value`
 when true, `error` when false) is a hand-written tag. A flag both sides read the same
 fields under chooses behavior and isn't reported. A function that returns a `bool` next to
-optional values is reported too.
+optional values is reported too. So is a class with a closed field whose value, at every
+one of three or more constructions, decides which optional fields are set: each value is a
+class of the union.
 
 ```python
 @dataclass(frozen=True)
@@ -795,6 +808,25 @@ class Result:                                    # ❌
 def parse(text: str) -> tuple[bool, int | None]: # ❌
 
 type Result = Ok | Failed                        # ✅ Ok(value), Failed(error)
+```
+
+### SUM010 — Flags that exclude each other are one Enum
+**Zones:** core, kernel, not in tests · **Level:** S · off by default
+
+A branch that only raises, taken by a combination of two or more bools or enums, says the
+values aren't independent: some combinations are invalid. The type allows them, and every
+caller can still write them. One `Literal` or `Enum` naming each valid combination makes
+the invalid ones impossible to write. SUM007 is the same finding for `is None` tests. A
+range check like `retries < 0` isn't a combination, and the shell, where raw flags arrive,
+isn't checked.
+
+```python
+def sync(dry_run: bool, force: bool) -> None:
+    if dry_run and force:                # ❌ 3 valid states in a type that allows 4
+        raise ValueError("pick one")
+
+type Mode = Literal["normal", "dry_run", "force"]
+def sync(mode: Mode) -> None: ...        # ✅
 ```
 
 ### SUM011 — A dict dispatched on a tag key is a union
@@ -812,6 +844,164 @@ elif item["type"] == "mouse": ...
 match parse_input(item):                         # ✅ KeyboardInput | MouseInput
     case KeyboardInput(key=key): ...
     case MouseInput(x=x, y=y): ...
+```
+
+### SUM012 — Core doesn't dispatch on raw values from outside
+**Zones:** core, kernel, not in tests · **Level:** T · off by default
+
+A dispatch in core, on two or more strings, on a field that is somewhere set from a value
+purist can't follow (`payload["status"]`, a function's result) means anything that
+arrives falls through, and nothing checks that the cases are all handled. The finding
+points at where the value enters: parse it into a `Literal` or `Enum` there, in the
+shell, and reject anything else. It needs the whole project, so a run on some files
+doesn't check it.
+
+```python
+# shell
+order = Order(status=payload["status"])  # the value enters here
+# core
+match order.status:                      # ❌ can hold any string
+    case "open": ...
+    case "paid": ...
+
+order = Order(status=parse_status(payload["status"]))   # ✅ a Status from here on
+```
+
+---
+
+## CAS: cases
+
+Every state reaches a branch written for it, and every branch some state. A decision is a
+run of `if`s that return or raise, an `if`/`elif` chain, or a `match`. purist works out
+which values each branch takes, from the declared types (`bool`, enums, `Literal`,
+optionals), from bounds (`len()`, `Annotated[int, Ge(0)]`) and from the values the
+project writes into a field or passes to a parameter. It reads the conditions of earlier
+branches, enclosing `if`s and `assert`s, and stops trusting one once the location may have
+changed. A condition it can't read leaves the decision alone.
+
+Rules that use the values the project writes (CAS004, CAS005, CAS006) need the whole
+project: a run on some files doesn't check them, and the baseline keeps their entries. A
+field written by code outside the project, such as a model's, a public field of a library
+or a parameter of a function passed as a callback, can hold anything, and isn't checked.
+Each of these rules reports one finding per missing value, and gives the line that sets
+it, which `--diff` also reads.
+
+### CAS001 — Every branch is reachable
+**Zones:** all · **Level:** S · off by default
+
+A branch that the conditions before it leave no value for is dead code, and usually a
+mistake: conditions in the wrong order, or a test already made. This covers bools, enums
+and optionals, thresholds on numbers, and bounds: a length is never negative, and an
+`Annotated` bound is a promise. A branch that can't be reached on purpose isn't reported:
+one that only raises or asserts, `if TYPE_CHECKING:`, and constant tests. When mypy
+already reports the branch as unreachable (`warn_unreachable`), the MYPY finding is kept.
+
+```python
+def grade(score: int) -> str:
+    if score >= 50:
+        return "pass"
+    elif score >= 90:                    # ❌ every 90 already passed: wrong order
+        return "distinction"
+    return "fail"
+
+if score >= 90: return "distinction"     # ✅ each branch gets some scores
+elif score >= 50: return "pass"
+```
+
+### CAS002 — A decision that lists combinations lists all of them
+**Zones:** all · **Level:** S · off by default
+
+Two or more branches that each test two or more of the same bools, enums or optionals
+are listing combinations. Combinations no branch lists fall into the default, which was
+written for none of them. The finding names each one, grouped by the first value. List
+them in a `match` on a tuple, where SUM005 checks every case; an or-pattern keeps the
+list short. Guard clauses, which test one value, aren't reported, nor is a chain where
+only one branch tests a combination.
+
+```python
+def badge(is_member: bool, is_trial: bool) -> str:
+    if is_member and not is_trial:
+        return "Member"
+    if is_trial and not is_member:
+        return "Trial"
+    return "Guest"       # ❌ (True, True) and (False, False) both get "Guest"
+
+match (is_member, is_trial):             # ✅ every pair listed
+    case (True, False): return "Member"
+    case (False, True): return "Trial"
+    case (True, True) | (False, False): return "Guest"
+```
+
+### CAS003 — Ranges leave no gaps
+**Zones:** all · **Level:** S · off by default
+
+A chain of comparisons with constants on one number that leaves out a value, or a range,
+between two of its branches. `x < 50` then `x > 50` does nothing for 50, the off-by-one
+signature. A point is reported unless an explicit default gets that point and nothing
+else, as in `sign()`; a range is reported only when it falls into a default that raises
+or returns `None`.
+
+```python
+if score < 50:
+    status = "fail"
+elif score > 50:
+    status = "pass"                      # ❌ 50 leaves `status` as it was
+
+def sign(x: int) -> int:
+    if x < 0: return -1
+    if x > 0: return 1
+    return 0                             # ✅ the default is the point 0, on purpose
+```
+
+### CAS004 — Every value a field is given has a branch
+**Zones:** all, not in tests · **Level:** T · off by default
+
+A dispatch on a `str` or `int` field, or a parameter, that has no branch for a value the
+project writes into it, at a construction, `replace()` or a call. The value silently gets
+the default. A default that uses the value (`order.status.title()`), or passes on the
+object holding it, handles it. The finding gives the line that writes the value.
+
+```python
+Order(id=i, status="open")
+replace(order, status="paid")
+replace(order, status="refunded")
+
+def label(order: Order) -> str:
+    if order.status == "open":
+        return "Awaiting payment"
+    elif order.status == "paid":
+        return "Paid"
+    return "?"           # ❌ "refunded", set above, shows as "?"
+```
+
+### CAS005 — Every value tested is one the field can hold
+**Zones:** all, not in tests · **Level:** T · off by default
+
+A comparison of a `str` or `int` field with a value the project never writes into it:
+usually a typo, or a state that was removed. Each `==`, `!=`, `in` and `case` is read on
+its own, wherever it is, so the rest of a condition needn't be readable. A field that something outside the project
+writes, or that the project sets from a value purist can't follow, can hold anything and
+isn't reported, nor is a field only its class default sets.
+
+```python
+replace(order, status="cancelled")
+if order.status == "canceled": ...       # ❌ the project writes "cancelled"
+```
+
+### CAS006 — Thresholds on one value agree
+**Zones:** all, not in tests · **Level:** T · off by default
+
+Two comparisons of the same field with constants one apart, such as `>= 400` and `> 400`,
+in different places. One of them is usually off by one: here 400 is an error but never
+retried. Put the thresholds in one function that returns a closed type, and `match` on
+its result.
+
+```python
+if resp.status >= 400: raise ApiError(resp)
+if resp.status > 400: retry(resp)        # ❌ 400 is an error but never retried
+
+if resp.status >= 400: ...               # ✅ 400 and 500 are different states
+if resp.status >= 500: ...
 ```
 
 ---

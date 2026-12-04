@@ -3,6 +3,54 @@
 All notable changes to purist. Versions follow [semantic versioning](https://semver.org/);
 before 1.0, a minor version may add rules or change what a rule reports.
 
+## Unreleased
+
+### New rules
+
+All off by default until more projects confirm them.
+
+- **CAS001 to CAS006**, a new family: every state reaches a branch written for it, and
+  every branch some state. purist reads each decision (a run of `if`s that return or
+  raise, an `if`/`elif` chain, or a `match`) with what the code before it rules out, over
+  the values each location can hold: bools, enums, `Literal`s and optionals, numbers cut
+  at the thresholds the code tests, `len()` and `Annotated` bounds, and the values the
+  project writes into a `str` or `int` field or passes to a parameter.
+  - CAS001: a branch no value reaches, because earlier ones take them all (`score >= 50`
+    before `score >= 90`) or a bound rules it out (`len(x) < 0`).
+  - CAS002: a chain that lists combinations of flags, leaving some to its default, one
+    finding per combination.
+  - CAS003: a value or range between two thresholds that reaches no branch (`x < 50`,
+    `x > 50`).
+  - CAS004: a value the project writes into a field, or passes to a parameter, that a
+    dispatch on it leaves to its default. The finding points at the write.
+  - CAS005: a comparison with a value the project never writes into the field: usually
+    a typo.
+  - CAS006: comparisons of one field with thresholds one apart in different places
+    (`>= 400` and `> 400`).
+- **SUM010**: flags that a check in core rejects in combination are one `Enum`.
+- **SUM012**: core dispatches on a `str` field that is set from outside, unparsed; the
+  finding points at where the value comes in.
+
+### Better checks
+
+- **SUM005 checks a `match` on a tuple** itself, and names each missing case (`(False,
+  False)`). mypy named only the tuple's type, and reported some complete matches.
+- **SUM001 reports `_` in one position of a tuple pattern** over an enum or a `Literal`,
+  and a whole `case _:` on a tuple that holds one. `_` over a `bool` or `None` is fine.
+- **SUM006 lists the values the project only writes** into a field next to those it
+  compares, and reports an `int` field used only as a code, naming the constants that
+  could be its `IntEnum`.
+- **SUM009 reports a class whose constructions show one field deciding** which optional
+  fields are set (`Payment("failed", None, reason)`).
+
+### Output
+
+- A finding can point at a second place, such as the line that writes a value: the text
+  output adds `= note: see path:line`, JSON a `related` list, and SARIF
+  `relatedLocations`. `--diff` keeps a finding when either place changed.
+- Rules that need every file (CAS004, CAS005, CAS006, SUM012) don't run when `purist
+  check` is given paths, and `purist baseline` keeps their entries.
+
 ## 0.7.0
 
 ### New rules

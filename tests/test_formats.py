@@ -1,11 +1,19 @@
 """Text output: the full format with code snippets, the concise format, and SARIF messages."""
 
+import dataclasses
 import json
 from typing import Final
 
 from purist.catalog import RULES_BY_ID
 from purist.model.diagnostics import Autofix, Diagnostic, Span
-from purist.output.formats import Style, render_concise, render_rule, render_sarif, render_text
+from purist.output.formats import (
+    Style,
+    render_concise,
+    render_json,
+    render_rule,
+    render_sarif,
+    render_text,
+)
 
 NO_EDITS: Final = Autofix(edits=())
 
@@ -114,3 +122,23 @@ def test_render_rule_says_what_it_needs_and_shows_the_example() -> None:
     assert "Needs: types from mypy; skipped by --fast\n" in render_rule(RULES_BY_ID["IMM005"])
     assert "Needs: the code only; runs with --fast\n" in render_rule(RULES_BY_ID["EFF001"])
     assert "Example:" not in render_rule(RULES_BY_ID["SUP004"])
+
+
+def test_every_format_points_at_related_places() -> None:
+    write = Span("app/billing.py", 88, 4, 88, 20)
+    found = dataclasses.replace(_diagnostic("CAS004"), related=(write,))
+    text = render_text(((found, "    print(x)"),))
+    assert "  = note: see app/billing.py:88\n" in text
+    document = json.loads(render_sarif((found,), RULES_BY_ID, "test"))
+    (result,) = document["runs"][0]["results"]
+    (related,) = result["relatedLocations"]
+    assert related["physicalLocation"]["artifactLocation"]["uri"] == "app/billing.py"
+    assert related["physicalLocation"]["region"]["startLine"] == 88
+    assert (
+        "relatedLocations"
+        not in json.loads(render_sarif((_diagnostic(),), RULES_BY_ID, "test"))["runs"][0][
+            "results"
+        ][0]
+    )
+    (listed,) = json.loads(render_json((found,)))
+    assert listed["related"] == [{"path": "app/billing.py", "line": 88}]

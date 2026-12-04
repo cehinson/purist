@@ -50,6 +50,10 @@ class RuleMeta:
     opt_in: bool = False
     """Off unless the project lists it in `enable`: rules that are right but report more
     than most projects will act on."""
+    whole_project: bool = False
+    """Needs every file to be right: it reports what the project never does (a value no
+    code sets), so a run on some paths would see too little and report values that are
+    set elsewhere. Such a rule doesn't run on a partial run."""
 
 
 def is_selected(rule_id: str, select: tuple[str, ...], ignore: tuple[str, ...]) -> bool:

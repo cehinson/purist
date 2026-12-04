@@ -225,7 +225,7 @@ def _check(
     facts = _type_facts(files, project, fast=args.fast, notes=first)
     inferred = with_inferred_io(project, sources, fast=facts is None)
     root, config = inferred.root, inferred.config
-    checked = check_project(inferred, sources, facts)
+    checked = check_project(inferred, sources, facts, whole_project=not args.paths)
     coverage = _coverage(facts, sources, config, checked.analysis.untyped_calls())
     if first:
         sys.stderr.write(coverage_note(coverage))
@@ -406,7 +406,13 @@ def _rewrite(
     assert config.baseline is not None
     path, name = root / config.baseline, config.baseline
     existing, unchecked = recorded.fingerprints, recorded.unchecked
-    found = check_sources(sources, config, facts, allowlist=allowlist(config, facts))
+    found = check_sources(
+        sources,
+        config,
+        facts,
+        allowlist=allowlist(config, facts),
+        whole_project=not args.paths,
+    )
     located = with_line_text(found, sources)
     result = update(entries(located), existing, add=add, unchecked=unchecked)
     if not dry_run:
@@ -481,7 +487,8 @@ def _scope(sources: tuple[Source, ...], facts: TypeFacts | None, *, whole_projec
         s.path for s in sources if facts is not None and s.module in facts.modules
     )
     paths = None if whole_project else frozenset(s.path for s in sources)
-    return Scope(typed_rules, typed_paths, paths)
+    project_rules = frozenset(meta.id for meta in RULES_BY_ID.values() if meta.whole_project)
+    return Scope(typed_rules, typed_paths, paths, project_rules)
 
 
 def _serve() -> int:

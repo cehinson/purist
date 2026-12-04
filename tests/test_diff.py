@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import subprocess
 import tempfile
@@ -48,6 +49,16 @@ class ParseDiffTest(unittest.TestCase):
             changed,
         )
         self.assertEqual([(d.span.path, d.span.line) for d in kept], [("src/app/a.py", 4)])
+
+    def test_only_changed_keeps_findings_whose_cause_changed(self) -> None:
+        changed = parse_unified_diff(DIFF, frozenset())
+        caused = dataclasses.replace(
+            diagnostic("b.py", 1), related=(Span("src/app/a.py", 12, 0, 12, 1),)
+        )
+        unrelated = dataclasses.replace(
+            diagnostic("b.py", 2), related=(Span("src/app/a.py", 6, 0, 6, 1),)
+        )
+        self.assertEqual(only_changed((caused, unrelated), changed), (caused,))
 
     def test_new_suppressions_beyond_budget_reported(self) -> None:
         changed = parse_unified_diff(DIFF, frozenset())

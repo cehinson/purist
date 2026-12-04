@@ -75,9 +75,13 @@ class Scope:
     paths: frozenset[str] | None = None
     """The files checked; None for the whole project, where a file that's gone (deleted or
     excluded) has nothing left to record."""
+    project_rules: frozenset[str] = frozenset()
+    """The rules that need the whole project, which a run given paths doesn't run."""
 
     def covers(self, entry: Entry) -> bool:
         """Whether this run would have found the recorded problem again."""
+        if self.paths is not None and entry.rule in self.project_rules:
+            return False
         checked = self.paths is None or entry.path in self.paths
         return checked and (entry.rule not in self.typed_rules or entry.path in self.typed_paths)
 

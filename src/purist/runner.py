@@ -129,11 +129,18 @@ def allowlist(config: Config, facts: TypeFacts | None) -> Allowlist:
 
 
 def check_project(
-    project: Project, sources: tuple[Source, ...], facts: TypeFacts | None
+    project: Project,
+    sources: tuple[Source, ...],
+    facts: TypeFacts | None,
+    *,
+    whole_project: bool = True,
 ) -> Checked:
-    """Analyze `sources` and run every rule on them, after suppressions."""
+    """Analyze `sources` and run every rule on them, after suppressions. `whole_project`
+    False when only some paths are checked."""
     config = project.config
-    analysis = analyze_sources(sources, config, facts, allowlist(config, facts))
+    analysis = analyze_sources(
+        sources, config, facts, allowlist(config, facts), whole_project=whole_project
+    )
     return Checked(analysis, check_analysis(analysis, config, facts))
 
 

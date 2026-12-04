@@ -9,6 +9,7 @@ from typing import Final, final
 from purist.config.model import ALL_ZONES, ProjectKind, Zone
 from purist.model.diagnostics import Diagnostic
 from purist.model.rules import Level, RuleMeta
+from purist.semantic.domains import domain_of_type
 from purist.semantic.facts import (
     AnyT,
     CallableT,
@@ -27,6 +28,7 @@ from purist.semantic.view import SemanticView
 from purist.syntax.classes import class_entries, resolve_base
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on, on_typed
+from purist.syntax.rules.coverage import match_decisions, missing_cases
 
 PICKED_FROM: Final = 2
 """A check is picking variants when at least this many others share its default; with one
@@ -152,6 +154,81 @@ def _check_exhaustive(node: ast.Match, ctx: FileContext, view: SemanticView) -> 
         return ()
     what = f"match on closed type `{judge.describe(subject)}` misses a variant"
     return (ctx.diagnostic(SUM005, node, what),)
+
+
+def _check_tuple_exhaustive(node: ast.Match, ctx: FileContext, _: SemanticView) -> Diagnostics:
+    """A `match` on a tuple of closed values: mypy's report only names the tuple's type,
+    and it reports some complete matches, so purist works out what's missing itself. One
+    finding per combination, so a new one isn't hidden by a baseline."""
+    if not isinstance(node.subject, ast.Tuple):
+        return ()
+    subject = ast.unparse(node.subject)
+    return tuple(
+        ctx.diagnostic(
+            SUM005,
+            node,
+            f"match on `{subject}` has no case for `{pattern}`",
+            fix=f"add `case {pattern}:`; cases that do the same can share one or-pattern.",
+            distinct=pattern,
+        )
+        for decision in match_decisions(node, ctx)
+        for pattern in missing_cases(decision)
+    )
+
+
+def _check_tuple_wildcard(node: ast.Match, ctx: FileContext, view: SemanticView) -> Diagnostics:
+    """`_` in one position of a tuple pattern over an enum or `Literal`: a new member
+    lands there unnoticed. Over a `bool` or `None` it can't absorb anything new."""
+    if not isinstance(node.subject, ast.Tuple):
+        return ()
+    items = node.subject.elts
+    closed = {
+        i: shown
+        for i, item in enumerate(items)
+        if (shown := _absorbing_type(view.type_of(item), view.judge)) is not None
+    }
+    if not closed:
+        return ()
+    found: list[Diagnostic] = []
+    for case in node.cases:
+        if case.guard is not None or _is_assert_never(case.body, ctx):
+            continue
+        if _is_irrefutable(case.pattern):
+            what = f"catch-all case on `{ast.unparse(node.subject)}`, which holds closed types"
+            found.append(ctx.diagnostic(SUM001, case.pattern, what))
+            continue
+        for alternative in _alternatives(case.pattern):
+            if not isinstance(alternative, ast.MatchSequence) or len(alternative.patterns) != len(
+                items
+            ):
+                continue
+            for index, shown in closed.items():
+                position = alternative.patterns[index]
+                if _is_irrefutable(position):
+                    what = f"wildcard on `{ast.unparse(items[index])}` of closed type `{shown}`"
+                    found.append(ctx.diagnostic(SUM001, position, what))
+    return tuple(found)
+
+
+def _alternatives(pattern: ast.pattern) -> tuple[ast.pattern, ...]:
+    match pattern:
+        case ast.MatchOr(patterns=alternatives):
+            return tuple(a for alt in alternatives for a in _alternatives(alt))
+        case ast.MatchAs(pattern=ast.pattern() as inner):
+            return _alternatives(inner)
+        case _:
+            return (pattern,)
+
+
+def _absorbing_type(t: TypeRef | None, judge: TypeJudge) -> str | None:
+    """The type, for messages, if it is closed and could gain members: an enum or a
+    `Literal`, not a `bool` or `None`."""
+    domain = None if t is None else domain_of_type(t, judge)
+    if t is None or domain is None or not domain.is_closed:
+        return None
+    if all(v.kind in {"bool", "NoneType"} for v in domain.values):
+        return None
+    return judge.describe(t)
 
 
 def _variant_subject(test: ast.expr, ctx: FileContext, view: SemanticView) -> ast.expr | None:
@@ -520,4 +597,6 @@ RULES: Final = (
     on_typed(SUM003, ast.Match, _check_open_subject),
     on(SUM004, ast.ClassDef, _check_subclass),
     on_typed(SUM005, ast.Match, _check_exhaustive),
+    on_typed(SUM005, ast.Match, _check_tuple_exhaustive),
+    on_typed(SUM001, ast.Match, _check_tuple_wildcard),
 )

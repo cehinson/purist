@@ -5,6 +5,7 @@ from typing import Final
 from purist.syntax.engine import SyntaxRule
 from purist.syntax.rules import (
     aio,
+    coverage,
     di,
     eff,
     err,
@@ -15,6 +16,7 @@ from purist.syntax.rules import (
     par,
     res,
     shapes,
+    states,
     sumtypes,
     tst,
     use,
@@ -37,4 +39,6 @@ ALL_RULES: Final[tuple[SyntaxRule, ...]] = (
     *tst.RULES,
     *aio.RULES,
     *use.RULES,
+    *coverage.RULES,
+    *states.RULES,
 )

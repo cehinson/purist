@@ -13,6 +13,7 @@ from typing import Final, final
 
 from purist.config.model import ALL_ZONES
 from purist.model.rules import Level, RuleMeta
+from purist.semantic.domains import Construction, Value
 from purist.semantic.facts import (
     AnyT,
     CallableT,
@@ -73,6 +74,8 @@ SUM011: Final = RuleMeta(
     "with a `Literal` tag), one per value, and `match` on that.",
 )
 MIN_BRANCHES: Final = 2
+MIN_CONSTRUCTIONS: Final = 3
+"""A pattern needs at least this many calls building the class: one is no pattern."""
 NAMES_SHOWN: Final = 4
 ISINSTANCE: Final = "builtins.isinstance"
 BOOL: Final = NamedT("builtins.bool")
@@ -481,10 +484,66 @@ def _check_tag_dispatch(
     return tuple(found)
 
 
+# --- SUM009: a field that decides which other fields are set --------------------------
+
+
+def _check_construction_pattern(
+    node: ast.ClassDef, ctx: FileContext, view: SemanticView
+) -> Diagnostics:
+    """Every call that builds the class gives the same optional fields a value for each
+    value of one field: that field is a tag, and each case is a class of its own."""
+    owner = ctx.class_fullname(node)
+    calls = () if owner is None else view.constructions.get(owner, ())
+    facts = None if owner is None else view.class_facts(owner)
+    if facts is None or len(calls) < MIN_CONSTRUCTIONS or not ctx.whole_project:
+        return ()
+    if any(not call.shapes for call in calls) or facts.is_model:
+        return ()  # some calls can't be read: the pattern may not hold
+    optional = tuple(v.name for v in facts.fields if _is_optional(v.type))
+    tags = tuple(
+        v.name for v in facts.fields if v.name not in optional and view.judge.is_closed(v.type)
+    )
+    for tag in tags:
+        cases = _cases(calls, tag, optional)
+        if cases is None or len(cases) < 2 or len(set(cases.values())) < 2:
+            continue
+        shown = "; ".join(
+            f"{value} sets {_set_fields(optional, pattern)}"
+            for value, pattern in sorted(cases.items(), key=lambda item: str(item[0]))
+        )
+        what = f"`{node.name}.{tag}` decides which of {_listed(optional)} are set: {shown}"
+        return (ctx.diagnostic(SUM009, node, what),)
+    return ()
+
+
+def _set_fields(optional: Sequence[str], pattern: tuple[bool, ...]) -> str:
+    named = tuple(name for name, is_set in zip(optional, pattern, strict=True) if is_set)
+    return _listed(named) if named else "none"
+
+
+def _cases(
+    calls: Sequence[Construction], tag: str, optional: Sequence[str]
+) -> MappingProxyType[Value, tuple[bool, ...]] | None:
+    """For each value the tag is given, which optional fields are set; None when one
+    value comes with two patterns, or a call gives the tag something other than a
+    literal."""
+    found: dict[Value, tuple[bool, ...]] = {}
+    for call in calls:
+        shapes = dict(call.shapes)
+        value = shapes.get(tag)
+        if value is None:
+            return None
+        pattern = tuple(shapes.get(name) != Value.of(None) for name in optional)
+        if found.setdefault(value, pattern) != pattern:
+            return None
+    return MappingProxyType(found)
+
+
 RULES: Final = (
     on_typed(SUM008, ast.If, _check_hierarchy_dispatch),
     on_typed(SUM009, ast.If, _check_flag),
     on_typed(SUM009, ast.FunctionDef, _check_flag_tuple),
+    on_typed(SUM009, ast.ClassDef, _check_construction_pattern),
     on_typed(SUM009, ast.AsyncFunctionDef, _check_flag_tuple),
     on_typed(SUM011, ast.If, _check_tag_dispatch),
     on_typed(SUM011, ast.Match, _check_tag_dispatch),
