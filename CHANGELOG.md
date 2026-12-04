@@ -3,7 +3,7 @@
 All notable changes to purist. Versions follow [semantic versioning](https://semver.org/);
 before 1.0, a minor version may add rules or change what a rule reports.
 
-## Unreleased
+## 0.8.0
 
 ### New rules
 
@@ -24,7 +24,8 @@ All off by default until more projects confirm them.
   - CAS004: a value the project writes into a field, or passes to a parameter, that a
     dispatch on it leaves to its default. The finding points at the write.
   - CAS005: a comparison with a value the project never writes into the field: usually
-    a typo.
+    a typo. Each `==`, `!=`, `in` and `case` is read on its own, even in a condition
+    purist can't otherwise read.
   - CAS006: comparisons of one field with thresholds one apart in different places
     (`>= 400` and `> 400`).
 - **SUM010**: flags that a check in core rejects in combination are one `Enum`.
