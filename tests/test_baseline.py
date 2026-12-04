@@ -82,6 +82,13 @@ class FingerprintTest(unittest.TestCase):
         self.assertTrue(typed_a.covers(typed))
         some_paths = Scope(frozenset({"MYPY"}), frozenset({"a.py"}), frozenset({"a.py"}))
         self.assertFalse(some_paths.covers(elsewhere))
+        project = Entry("CAS004", "a.py", "m", "p:0")
+        partial = Scope(
+            frozenset(), frozenset({"a.py"}), frozenset({"a.py"}), frozenset({"CAS004"})
+        )
+        whole = Scope(frozenset(), frozenset({"a.py"}), None, frozenset({"CAS004"}))
+        self.assertEqual([partial.covers(project), whole.covers(project)], [False, True])
+        self.assertTrue(partial.covers(syntax))
         self.assertTrue(typed_a.is_whole(["a.py"]))
         self.assertFalse(fast.is_whole(["a.py"]))
         self.assertFalse(some_paths.is_whole(["a.py"]))

@@ -11,10 +11,12 @@ from types import MappingProxyType
 from typing import Final
 
 from purist.backends.mypy_backend import MypyBackend
-from purist.check import Source, check_sources
+from purist.check import Source, analyze_sources, check_sources
 from purist.config.model import Config, Zone, zone_of
 from purist.io.allowlist_file import allowlist_patterns, load_allowlist
 from purist.model.diagnostics import Diagnostic
+from purist.semantic.facts import TypeFacts
+from purist.semantic.view import SemanticView
 from purist.syntax.context import FileContext, build_context
 from purist.syntax.engine import SyntaxRule, run_syntax_rules
 from purist.syntax.index import EMPTY_INDEX, ProjectIndex
@@ -96,17 +98,10 @@ def expected_marks(source: str) -> tuple[tuple[int, str], ...]:
     return tuple(sorted(marks))
 
 
-def run_typed(
-    source: str,
-    rules: tuple[SyntaxRule, ...],
-    *,
-    zone: Zone = Zone.CORE,
-    module: str | None = None,
-    is_test: bool = False,
-    config: Config = DEFAULT_CONFIG,
-) -> tuple[Diagnostic, ...]:
-    """Run rules with real mypy types: the source is written into a temporary package."""
-    module_name = MODULE_FOR_ZONE[zone] if module is None else module
+def typed_source(
+    source: str, *, module_name: str, is_test: bool, config: Config
+) -> tuple[Source, TypeFacts]:
+    """The source, and mypy's types for it: it is written into a temporary package."""
     text = textwrap.dedent(source)
     parts = module_name.split(".")
     with tempfile.TemporaryDirectory() as directory:
@@ -127,10 +122,38 @@ def run_typed(
         text=text,
         is_test=is_test,
     )
+    return source_file, facts
+
+
+def run_typed(
+    source: str,
+    rules: tuple[SyntaxRule, ...],
+    *,
+    zone: Zone = Zone.CORE,
+    module: str | None = None,
+    is_test: bool = False,
+    config: Config = DEFAULT_CONFIG,
+) -> tuple[Diagnostic, ...]:
+    """Run rules with real mypy types."""
+    module_name = MODULE_FOR_ZONE[zone] if module is None else module
+    source_file, facts = typed_source(
+        source, module_name=module_name, is_test=is_test, config=config
+    )
     ids = frozenset(rule.meta.id for rule in rules)
     allowlist = load_allowlist(config.pure_functions, facts.canonical_names)
     found = check_sources((source_file,), config, facts, rules, allowlist)
     return tuple(d for d in found if d.rule_id in ids)
+
+
+def typed_view(source: str, *, config: Config = DEFAULT_CONFIG) -> SemanticView:
+    """The project facts a core file's rules see, with real mypy types."""
+    source_file, facts = typed_source(
+        source, module_name=MODULE_FOR_ZONE[Zone.CORE], is_test=False, config=config
+    )
+    allowlist = load_allowlist(config.pure_functions, facts.canonical_names)
+    ((_, ctx),) = analyze_sources((source_file,), config, facts, allowlist).files
+    assert ctx.semantic is not None
+    return ctx.semantic
 
 
 class RuleTestCase(unittest.TestCase):

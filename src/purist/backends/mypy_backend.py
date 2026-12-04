@@ -80,7 +80,7 @@ from mypy.types import (
 
 from purist.backends.columns import mypy_spans
 from purist.io.files import is_under, named_from_roots, relative_display
-from purist.model.diagnostics import Diagnostic, Span
+from purist.model.diagnostics import Diagnostic, Span, unreachable_cause
 from purist.model.lines import source_lines
 from purist.model.rules import MYPY_RULE_ID
 from purist.semantic.backend import TypesStopped
@@ -449,6 +449,7 @@ def _errors(lines: list[str], root: Path) -> tuple[Diagnostic, ...]:
                 what=match.group("message") + (f"  [{code}]" if code else ""),
                 why="",
                 fix="",
+                cause=unreachable_cause(span) if code == "unreachable" else None,
             )
         )
     return tuple(found)

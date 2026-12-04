@@ -63,24 +63,28 @@ def render_sarif(
         for rule_id in used
         for meta in (rules.get(rule_id),)
     )
+    places = {
+        span: {
+            "physicalLocation": {
+                "artifactLocation": {"uri": span.path, "uriBaseId": "%SRCROOT%"},
+                "region": {
+                    "startLine": span.line,
+                    "startColumn": span.col + 1,
+                    "endLine": span.end_line,
+                    "endColumn": span.end_col + 1,
+                },
+            }
+        }
+        for d in diagnostics
+        for span in (d.span, *d.related)
+    }
     results = tuple(
         {
             "ruleId": d.rule_id,
             "level": "error",
             "message": {"text": _sentence(d)},
-            "locations": (
-                {
-                    "physicalLocation": {
-                        "artifactLocation": {"uri": d.span.path, "uriBaseId": "%SRCROOT%"},
-                        "region": {
-                            "startLine": d.span.line,
-                            "startColumn": d.span.col + 1,
-                            "endLine": d.span.end_line,
-                            "endColumn": d.span.end_col + 1,
-                        },
-                    }
-                },
-            ),
+            "locations": (places[d.span],),
+            **({"relatedLocations": tuple(places[s] for s in d.related)} if d.related else {}),
         }
         for d in diagnostics
     )
@@ -137,6 +141,9 @@ def _block(diagnostic: Diagnostic, line_text: str, style: Style, *, show_why: bo
                 f"{gutter} {bar} {underline}",
             )
         )
+    lines.extend(
+        f"{gutter} {equals} note: see {span.path}:{span.line}" for span in diagnostic.related
+    )
     if show_why and diagnostic.why:
         lines.append(f"{gutter} {equals} why: {diagnostic.why}")
     if diagnostic.fix:
@@ -182,6 +189,7 @@ def render_json(diagnostics: tuple[Diagnostic, ...]) -> str:
             "why": d.why,
             "fix": d.fix,
             "fixable": d.autofix is not None,
+            "related": tuple({"path": s.path, "line": s.line} for s in d.related),
         }
         for d in diagnostics
     )

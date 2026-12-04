@@ -301,6 +301,14 @@ def parse(text: str) -> tuple[bool, int | None]: # ❌
 
 type Result = Ok | Failed                        # ✅ Ok(value), Failed(error)
 """,
+        "SUM010": """\
+def sync(dry_run: bool, force: bool) -> None:
+    if dry_run and force:                # ❌ 3 valid states in a type that allows 4
+        raise ValueError("pick one")
+
+type Mode = Literal["normal", "dry_run", "force"]
+def sync(mode: Mode) -> None: ...        # ✅
+""",
         "SUM011": """\
 if item["type"] == "keyboard": ...               # ❌
 elif item["type"] == "mouse": ...
@@ -308,6 +316,74 @@ elif item["type"] == "mouse": ...
 match parse_input(item):                         # ✅ KeyboardInput | MouseInput
     case KeyboardInput(key=key): ...
     case MouseInput(x=x, y=y): ...
+""",
+        "SUM012": """\
+# shell
+order = Order(status=payload["status"])  # the value enters here
+# core
+match order.status:                      # ❌ can hold any string
+    case "open": ...
+    case "paid": ...
+
+order = Order(status=parse_status(payload["status"]))   # ✅ a Status from here on
+""",
+        "CAS001": """\
+def grade(score: int) -> str:
+    if score >= 50:
+        return "pass"
+    elif score >= 90:                    # ❌ every 90 already passed: wrong order
+        return "distinction"
+    return "fail"
+
+if score >= 90: return "distinction"     # ✅ each branch gets some scores
+elif score >= 50: return "pass"
+""",
+        "CAS002": """\
+def badge(is_member: bool, is_trial: bool) -> str:
+    if is_member and not is_trial:
+        return "Member"
+    if is_trial and not is_member:
+        return "Trial"
+    return "Guest"       # ❌ (True, True) and (False, False) both get "Guest"
+
+match (is_member, is_trial):             # ✅ every pair listed
+    case (True, False): return "Member"
+    case (False, True): return "Trial"
+    case (True, True) | (False, False): return "Guest"
+""",
+        "CAS003": """\
+if score < 50:
+    status = "fail"
+elif score > 50:
+    status = "pass"                      # ❌ 50 leaves `status` as it was
+
+def sign(x: int) -> int:
+    if x < 0: return -1
+    if x > 0: return 1
+    return 0                             # ✅ the default is the point 0, on purpose
+""",
+        "CAS004": """\
+Order(id=i, status="open")
+replace(order, status="paid")
+replace(order, status="refunded")
+
+def label(order: Order) -> str:
+    if order.status == "open":
+        return "Awaiting payment"
+    elif order.status == "paid":
+        return "Paid"
+    return "?"           # ❌ "refunded", set above, shows as "?"
+""",
+        "CAS005": """\
+replace(order, status="cancelled")
+if order.status == "canceled": ...       # ❌ the project writes "cancelled"
+""",
+        "CAS006": """\
+if resp.status >= 400: raise ApiError(resp)
+if resp.status > 400: retry(resp)        # ❌ 400 is an error but never retried
+
+if resp.status >= 400: ...               # ✅ 400 and 500 are different states
+if resp.status >= 500: ...
 """,
         "INH001": """\
 class Fast(Counter):

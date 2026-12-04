@@ -294,3 +294,86 @@ class CliTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WholeProjectTest(unittest.TestCase):
+    """Rules that compare values written in one file with a dispatch in another."""
+
+    @override
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.project = Path(self.directory.name)
+        (self.project / "pyproject.toml").write_text(
+            PYPROJECT + 'enable = ["CAS001", "CAS004"]\n', encoding="utf-8"
+        )
+        package = self.project / "src" / "app" / "domain"
+        package.mkdir(parents=True)
+        (self.project / "src" / "app" / "__init__.py").write_text("", encoding="utf-8")
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "orders.py").write_text(
+            textwrap.dedent(
+                """
+                from dataclasses import dataclass
+
+                @dataclass(frozen=True)
+                class Order:
+                    status: str
+
+                def label(order: Order) -> str:
+                    if order.status == "open":
+                        return "a"
+                    elif order.status == "paid":
+                        return "b"
+                    return "?"
+
+                def dead(a: bool) -> int:
+                    if a:
+                        return 1
+                    elif a:
+                        return 2
+                    return 0
+                """
+            ),
+            encoding="utf-8",
+        )
+        (package / "billing.py").write_text(
+            textwrap.dedent(
+                """
+                from app.domain.orders import Order
+
+                def orders() -> list[Order]:
+                    return [Order("open"), Order("paid"), Order("refunded")]
+                """
+            ),
+            encoding="utf-8",
+        )
+
+    @override
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def test_partial_run_skips_rules_that_need_the_whole_project(self) -> None:
+        whole = run(self.project, "check", "--format", "json")
+        found = {
+            (item["rule"], item["line"])
+            for item in json.loads(whole.stdout)
+            if item["rule"].startswith("CAS")
+        }
+        self.assertEqual(found, {("CAS004", 9), ("CAS001", 18)})
+        (cas004,) = (i for i in json.loads(whole.stdout) if i["rule"] == "CAS004")
+        self.assertEqual(cas004["related"], [{"path": "src/app/domain/billing.py", "line": 5}])
+        partial = run(self.project, "check", "--format", "json", "src/app/domain/orders.py")
+        rules = {item["rule"] for item in json.loads(partial.stdout)}
+        self.assertEqual({r for r in rules if r.startswith("CAS")}, {"CAS001"})
+
+    def test_cas001_gives_way_to_mypys_unreachable_report(self) -> None:
+        pyproject = self.project / "pyproject.toml"
+        text = pyproject.read_text(encoding="utf-8")
+        pyproject.write_text(
+            text.replace("[tool.mypy]\n", "[tool.mypy]\nwarn_unreachable = true\n"),
+            encoding="utf-8",
+        )
+        result = run(self.project, "check", "--format", "json")
+        found = {(item["rule"], item["line"]) for item in json.loads(result.stdout)}
+        self.assertIn(("MYPY", 19), found)
+        self.assertNotIn(("CAS001", 18), found)

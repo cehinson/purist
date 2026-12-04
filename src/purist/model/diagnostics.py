@@ -56,6 +56,19 @@ class Diagnostic:
     follows: str | None = None
     """The `cause` this finding follows from. When that finding is reported too, this one
     is dropped: fixing the cause fixes both (`root_causes`)."""
+    related: tuple[Span, ...] = ()
+    """Other places the finding is about: where a value is set. `--diff` keeps a finding
+    when any of them changed."""
+    distinct: str | None = None
+    """Tells apart findings of one rule at one place, which are otherwise one: each
+    missing combination of a decision is its own finding, so a baseline entry for one
+    doesn't hide a new one."""
+
+
+def unreachable_cause(span: Span) -> str:
+    """The cause of a finding about code that never runs, starting at `span`'s line:
+    mypy's `warn_unreachable` and CAS001 report the same branch."""
+    return f"unreachable:{span.path}:{span.line}"
 
 
 def root_causes(diagnostics: tuple[Diagnostic, ...]) -> tuple[Diagnostic, ...]:

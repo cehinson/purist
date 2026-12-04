@@ -50,8 +50,11 @@ def parse_unified_diff(text: str, new_files: frozenset[str]) -> ChangedLines:
 def only_changed(
     diagnostics: tuple[Diagnostic, ...], changed: ChangedLines
 ) -> tuple[Diagnostic, ...]:
-    """Diagnostics on lines the change touched."""
-    return tuple(d for d in diagnostics if changed.touches(d.span.path, d.span.line))
+    """Diagnostics on lines the change touched, or about a place it touched: a value set
+    in one file can make a finding in another."""
+    return tuple(
+        d for d in diagnostics if any(changed.touches(s.path, s.line) for s in (d.span, *d.related))
+    )
 
 
 def new_suppressions(

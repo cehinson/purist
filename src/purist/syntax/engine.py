@@ -98,9 +98,10 @@ def active_rules(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> tuple[Synta
 
 
 def unchecked_rule_ids(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> frozenset[str]:
-    """Rules that apply to this file but did not run on it: turned off, or missing the
-    types they need (`--fast`, or a file mypy could not check). Whether one of their
-    suppressions is still needed can't be told."""
+    """Rules that apply to this file but did not run on it: turned off, missing the
+    types they need (`--fast`, or a file mypy could not check), or needing the whole
+    project on a run over some paths. Whether one of their suppressions is still needed
+    can't be told."""
     return frozenset(
         rule.meta.id for rule in rules if _applies(rule, ctx) and not _can_run(rule, ctx)
     )
@@ -115,6 +116,7 @@ def _can_run(rule: SyntaxRule, ctx: FileContext) -> bool:
         rule.meta.id not in ctx.config.disable
         and (not rule.meta.opt_in or rule.meta.id in ctx.config.enable)
         and (ctx.semantic is not None or rule.meta.level is Level.SYNTAX)
+        and (ctx.whole_project or not rule.meta.whole_project)
     )
 
 
@@ -138,5 +140,5 @@ def run_syntax_rules(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> tuple[D
                 for d in rule.check(node, ctx)
                 if Zone.ROOT in rule.meta.zones or d.span.line not in entry_point
             )
-    unique = {(d.rule_id, d.span.line, d.span.col): d for d in found}
+    unique = {(d.rule_id, d.span.line, d.span.col, d.distinct): d for d in found}
     return tuple(sorted(unique.values(), key=sort_key))

@@ -39,6 +39,8 @@ class FileContext:
     """The file is under one of the configured test directories."""
     scopes: MappingProxyType[ast.AST, FunctionScope] = MappingProxyType({})
     """Each function's scope, built once (`with_scopes`) for the files the type tier checks."""
+    whole_project: bool = True
+    """Every file of the project is being checked, not only some paths."""
 
     def scope(self, func: FunctionNode) -> FunctionScope:
         """`func`'s names and the nodes that run with it."""
@@ -158,13 +160,16 @@ class FileContext:
             end_col=col if end_col is None else end_col,
         )
 
-    def diagnostic(
+    def diagnostic(  # noqa: PLR0913
         self,
         meta: RuleMeta,
         node: ast.AST,
         what: str,
         fix: str | None = None,
         autofix: Autofix | None = None,
+        *,
+        distinct: str | None = None,
+        related: tuple[Span, ...] = (),
     ) -> Diagnostic:
         """A diagnostic for `node`, using the rule's default explanation and fix."""
         return Diagnostic(
@@ -174,6 +179,8 @@ class FileContext:
             why=meta.why,
             fix=meta.fix if fix is None else fix,
             autofix=autofix,
+            distinct=distinct,
+            related=related,
         )
 
     def insert_at_end(self, node: ast.AST, text: str) -> Edit:

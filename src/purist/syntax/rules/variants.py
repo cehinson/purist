@@ -11,7 +11,9 @@ from collections.abc import Iterator, Sequence
 from typing import Final
 
 from purist.config.model import ALL_ZONES
+from purist.model.diagnostics import Diagnostic
 from purist.model.rules import Level, RuleMeta
+from purist.semantic.domains import Value
 from purist.semantic.facts import NamedT, as_named
 from purist.semantic.view import SemanticView
 from purist.syntax.context import FileContext
@@ -178,17 +180,73 @@ def _check_string_field(node: ast.ClassDef, ctx: FileContext, view: SemanticView
     for statement in node.body:
         if not isinstance(statement, ast.AnnAssign) or not isinstance(statement.target, ast.Name):
             continue
-        literals = sorted(view.string_tests.get(f"{fullname}.{statement.target.id}", ()))
-        if len(literals) < 2:
+        name = f"{fullname}.{statement.target.id}"
+        if name in view.int_codes and ctx.whole_project:
+            found.append(_int_code(statement, node.name, name, ctx, view))
             continue
+        compared = view.string_tests.get(name, frozenset())
+        if len(compared) < 2:
+            continue
+        written = _written_strings(view, name) if ctx.whole_project else frozenset()
+        literals = sorted(compared | written)
         shown = ", ".join(f'"{s}"' for s in literals[:SHOWN_LITERALS])
         more = ", ..." if len(literals) > SHOWN_LITERALS else ""
-        what = (
-            f"`{node.name}.{statement.target.id}` is a `str` the code compares with {shown}{more}"
+        what = f"`{node.name}.{statement.target.id}` is a `str` the code compares with " + (
+            _shown(sorted(compared))
         )
+        if written - compared:
+            what += f", and sets to {_shown(sorted(written - compared))} as well"
         fix = f"type it as `Literal[{shown}{more}]`, or an `Enum`."
         found.append(ctx.diagnostic(SUM006, statement.annotation, what, fix=fix))
     return tuple(found)
+
+
+def _int_code(
+    statement: ast.AnnAssign, owner: str, field: str, ctx: FileContext, view: SemanticView
+) -> Diagnostic:
+    values = view.field_values[field].domain.values
+    codes = sorted(str(v.raw) for v in values)
+    target = statement.target
+    assert isinstance(target, ast.Name)  # checked by the caller
+    what = (
+        f"`{owner}.{target.id}` is an `int` used only as a code: the project sets it to "
+        f"{', '.join(codes)} and only compares it for equality"
+    )
+    fix = f"make it an `IntEnum`, or `Literal[{', '.join(codes)}]`, naming each code."
+    group = constant_group(view, values)
+    if group is not None:
+        what += f"; the constants {group} name them"
+        fix = f"make {group} the members of one `IntEnum`, and type the field with it."
+    return ctx.diagnostic(SUM006, statement.annotation, what, fix=fix)
+
+
+def constant_group(view: SemanticView, values: frozenset[Value]) -> str | None:
+    """Constants of one module that share a prefix and hold exactly these values: an enum
+    in disguise (`STATE_PENDING`, `STATE_RUNNING`, `STATE_DONE`)."""
+    groups: dict[str, list[tuple[Value, str]]] = {}
+    for name, value in view.constants.items():
+        module, _, short = name.rpartition(".")
+        if "_" in short:
+            groups.setdefault(f"{module}.{short.rsplit('_', 1)[0]}", []).append((value, short))
+    for members in groups.values():
+        held = [value for value, _ in members]
+        if len(held) == len(values) and set(held) == values:
+            named = sorted(members, key=lambda member: str(member[0].raw))
+            return ", ".join(f"`{short}`" for _, short in named)
+    return None
+
+
+def _shown(literals: Sequence[str]) -> str:
+    more = ", ..." if len(literals) > SHOWN_LITERALS else ""
+    return ", ".join(f'"{s}"' for s in literals[:SHOWN_LITERALS]) + more
+
+
+def _written_strings(view: SemanticView, field: str) -> frozenset[str]:
+    """Every string the project sets the field to, when those are all it sets."""
+    values = view.field_values.get(field)
+    if values is None or not values.domain.is_closed:
+        return frozenset()
+    return frozenset(v.raw for v in values.domain.values if isinstance(v.raw, str))
 
 
 def _is_optional(annotation: ast.expr, ctx: FileContext) -> bool:

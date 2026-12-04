@@ -7,7 +7,7 @@ import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import final
+from typing import Final, final
 
 from purist.catalog import KNOWN_IDS
 from purist.config.model import PURE_ZONES, Config, ProjectKind, Zone, zone_of
@@ -15,6 +15,8 @@ from purist.model.diagnostics import Diagnostic, root_causes, sort_key
 from purist.model.lines import source_lines
 from purist.model.rules import MYPY_RULE_ID
 from purist.semantic.allowlist import EMPTY_ALLOWLIST, Allowlist
+from purist.semantic.coverage import Threshold
+from purist.semantic.domains import Construction, Domain, FieldValues, Value
 from purist.semantic.facts import ClassFacts, NoneT, Param, Signature, TypeFacts, UnionT
 from purist.semantic.modules import EFFECT_MODULES, PATH_IO
 from purist.semantic.properties import TypeJudge
@@ -28,7 +30,9 @@ from purist.syntax.context import FileContext, build_context, with_scopes
 from purist.syntax.engine import SyntaxRule, parse_source, run_syntax_rules, unchecked_rule_ids
 from purist.syntax.index import ProjectIndex, build_index
 from purist.syntax.rules import ALL_RULES
+from purist.syntax.rules.coverage import code_tests, numeric_uses, threshold_sites
 from purist.syntax.rules.variants import string_tests
+from purist.syntax.values import WriteReader, callees, collect_field_values, module_constants
 
 
 @final
@@ -45,19 +49,24 @@ class Source:
     is_test: bool = False
 
 
-def check_sources(
+def check_sources(  # noqa: PLR0913
     sources: tuple[Source, ...],
     config: Config,
     facts: TypeFacts | None = None,
     rules: tuple[SyntaxRule, ...] = ALL_RULES,
     allowlist: Allowlist = EMPTY_ALLOWLIST,
+    *,
+    whole_project: bool = True,
 ) -> tuple[Diagnostic, ...]:
     """All diagnostics for the given files, after suppressions.
 
     Without `facts`, only syntax-level rules run. With them, the call graph of all typed
     files is built first, so purity rules see every function being checked.
+    `whole_project` False when only some paths are checked: rules that need every file
+    don't run.
     """
-    return check_analysis(analyze_sources(sources, config, facts, allowlist), config, facts, rules)
+    analysis = analyze_sources(sources, config, facts, allowlist, whole_project=whole_project)
+    return check_analysis(analysis, config, facts, rules)
 
 
 def check_analysis(
@@ -125,13 +134,15 @@ def analyze_sources(
     config: Config,
     facts: TypeFacts | None = None,
     allowlist: Allowlist = EMPTY_ALLOWLIST,
+    *,
+    whole_project: bool = True,
 ) -> Analysis:
     """Parse the files and work out the project's facts: classes, types, the call graph,
-    and which `str` fields are compared with literals."""
+    which `str` fields are compared with literals, and what each field is set to."""
     parsed = tuple((source, parse_source(source.text, source.path)) for source in sources)
     failures = tuple(result for _, result in parsed if isinstance(result, Diagnostic))
     contexts = tuple(
-        (source, _context(source, tree, config))
+        (source, dataclasses.replace(_context(source, tree, config), whole_project=whole_project))
         for source, tree in parsed
         if isinstance(tree, ast.Module)
     )
@@ -165,11 +176,24 @@ def analyze_sources(
     for _, ctx in typed:
         for field, literal in string_tests(ctx):
             compared.setdefault(field, set()).add(literal)
+    typed_contexts = tuple(ctx for _, ctx in typed)
+    constants = MappingProxyType(
+        {name: value for ctx in typed_contexts for name, value in module_constants(ctx)}
+    )
     project = _ProjectFacts(
         purity,
         judge,
         MappingProxyType({k: frozenset(v) for k, v in compared.items()}),
         tuple(picker for _, ctx in typed for picker in _pickers(ctx, judge)),
+        _field_values(typed_contexts, judge, config, constants),
+        constants=MappingProxyType(constants),
+    )
+    # Decisions read field values and constants, so these come once those are known.
+    project = dataclasses.replace(
+        project,
+        thresholds=_thresholds(typed_contexts, project),
+        int_codes=_int_codes(typed_contexts, project),
+        constructions=_constructions(typed_contexts, judge),
     )
     return Analysis(
         files=tuple((source, project.add_to(ctx)) for source, ctx in typed),
@@ -300,6 +324,11 @@ class _ProjectFacts:
     """Knows which classes do I/O."""
     string_tests: MappingProxyType[str, frozenset[str]]
     pickers: tuple[Picker, ...]
+    field_values: MappingProxyType[str, FieldValues]
+    thresholds: MappingProxyType[str, tuple[Threshold, ...]] = MappingProxyType({})
+    int_codes: frozenset[str] = frozenset()
+    constructions: MappingProxyType[str, tuple[Construction, ...]] = MappingProxyType({})
+    constants: MappingProxyType[str, Value] = MappingProxyType({})
 
     def add_to(self, ctx: FileContext) -> FileContext:
         if ctx.semantic is None:
@@ -310,8 +339,109 @@ class _ProjectFacts:
             judge=self.judge,
             string_tests=self.string_tests,
             pickers=self.pickers,
+            field_values=self.field_values,
+            thresholds=self.thresholds,
+            int_codes=self.int_codes,
+            constructions=self.constructions,
+            constants=self.constants,
         )
         return dataclasses.replace(ctx, semantic=semantic)
+
+
+def _field_values(
+    contexts: tuple[FileContext, ...],
+    judge: TypeJudge,
+    config: Config,
+    constants: MappingProxyType[str, Value],
+) -> MappingProxyType[str, FieldValues]:
+    """What the project writes into each field, outside its tests: test code builds
+    objects with values made up for the test. In a library, its users write the fields of
+    its public classes too."""
+    typed = tuple(
+        (ctx, dataclasses.replace(ctx.semantic, judge=judge))
+        for ctx in contexts
+        if ctx.semantic is not None and not ctx.is_test
+    )
+    functions = {
+        callee.name: callee for ctx, view in typed for callee in callees(ctx, view, constants)
+    }
+    writes = (
+        write
+        for ctx, view in typed
+        for write in WriteReader(ctx, view, constants, MappingProxyType(functions)).writes()
+    )
+    found = collect_field_values(writes)
+    if config.kind is not ProjectKind.LIBRARY:
+        return found
+    return MappingProxyType(
+        {
+            name: dataclasses.replace(values, domain=values.domain.join(OPENED_BY_USERS))
+            if _is_public(name)
+            else values
+            for name, values in found.items()
+        }
+    )
+
+
+def _production(
+    contexts: tuple[FileContext, ...], project: _ProjectFacts
+) -> tuple[tuple[FileContext, SemanticView], ...]:
+    """The files with types that aren't tests, with the project's facts, and their types:
+    tests set and compare values to check them, not to decide anything."""
+    found: list[tuple[FileContext, SemanticView]] = []
+    for ctx in contexts:
+        added = project.add_to(ctx)
+        if added.semantic is not None and not ctx.is_test:
+            found.append((added, added.semantic))
+    return tuple(found)
+
+
+def _thresholds(
+    contexts: tuple[FileContext, ...], project: _ProjectFacts
+) -> MappingProxyType[str, tuple[Threshold, ...]]:
+    """Every comparison of each `int` field with a constant (CAS006)."""
+    found: dict[str, list[Threshold]] = {}
+    for ctx, view in _production(contexts, project):
+        for field, threshold in threshold_sites(ctx, view):
+            found.setdefault(field, []).append(threshold)
+    return MappingProxyType({field: tuple(sites) for field, sites in found.items()})
+
+
+def _constructions(
+    contexts: tuple[FileContext, ...], judge: TypeJudge
+) -> MappingProxyType[str, tuple[Construction, ...]]:
+    found: dict[str, list[Construction]] = {}
+    for ctx in contexts:
+        if ctx.semantic is None or ctx.is_test:
+            continue
+        view = dataclasses.replace(ctx.semantic, judge=judge)
+        for owner, construction in WriteReader(ctx, view, MappingProxyType({})).constructions():
+            found.setdefault(owner, []).append(construction)
+    return MappingProxyType({owner: tuple(calls) for owner, calls in found.items()})
+
+
+def _int_codes(contexts: tuple[FileContext, ...], project: _ProjectFacts) -> frozenset[str]:
+    """`int` fields that decisions compare with two or more integers, that the project
+    sets only to integers it lists, and that nothing uses as a number."""
+    typed = _production(contexts, project)
+    compared = {field for ctx, _ in typed for field, _ in code_tests(ctx)}
+    used = {field for ctx, view in typed for field in numeric_uses(ctx, view)}
+    return frozenset(
+        field
+        for field in compared - used - project.thresholds.keys()
+        if (values := project.field_values.get(field)) is not None
+        and values.domain.is_closed
+        and values.set_by_code
+    )
+
+
+OPENED_BY_USERS: Final = Domain(opened_by=("the library's users",))
+
+
+def _is_public(location: str) -> bool:
+    """A field of a public class, or a parameter of a public function."""
+    name = location.split("(", 1)[0]
+    return not any(part.startswith("_") for part in name.split("."))
 
 
 def _pickers(ctx: FileContext, judge: TypeJudge) -> tuple[Picker, ...]:
