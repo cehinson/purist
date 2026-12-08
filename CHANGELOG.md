@@ -3,6 +3,13 @@
 All notable changes to purist. Versions follow [semantic versioning](https://semver.org/);
 before 1.0, a minor version may add rules or change what a rule reports.
 
+## Unreleased
+
+### Packaging
+
+- Published on PyPI: `uv add --dev "purist[types]"` or `pip install "purist[types]"`.
+  Releases are built and uploaded by GitHub Actions when a version tag is pushed.
+
 ## 0.8.0
 
 ### New rules

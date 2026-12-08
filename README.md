@@ -16,13 +16,17 @@ More detail:
 
 ## Install
 
-Add purist to the project as a development dependency, from GitHub:
+Add purist to the project as a development dependency, from PyPI:
 
 ```sh
-uv add --dev "purist[types] @ git+https://github.com/cehinson/purist"
+uv add --dev "purist[types]"
 ```
 
-To pin a release, add its tag: `git+https://github.com/cehinson/purist@v0.8.0`.
+Or with pip, in the project's virtual environment:
+
+```sh
+pip install "purist[types]"
+```
 
 - The `types` extra installs mypy.
 - The `lsp` extra installs pygls, for the language server that editors use (see [Editors](https://github.com/cehinson/purist#editors)).
@@ -184,7 +188,7 @@ pre-commit installs hooks in a separate environment where mypy can't see your pa
 show its findings as you work, and offer its fixes as quick fixes. Install the extra:
 
 ```sh
-uv add --dev "purist[types,lsp] @ git+https://github.com/cehinson/purist"
+uv add --dev "purist[types,lsp]"
 ```
 
 Run the server from **the project's own environment** (`.venv/bin/purist`), so mypy can
