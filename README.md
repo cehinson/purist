@@ -164,7 +164,7 @@ The shipped hook runs the rules that don't need types:
 ```yaml
 repos:
   - repo: https://github.com/cehinson/purist
-    rev: v0.8.0
+    rev: v0.8.1
     hooks:
       - id: purist-fast
 ```
