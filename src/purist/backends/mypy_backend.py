@@ -9,6 +9,7 @@ come from `get_subexpressions`, and definitions from a small walk over statement
 
 import configparser
 import dataclasses
+import importlib.util
 import re
 import sys
 import tomllib
@@ -18,7 +19,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final, final
 
-from mypy import build, errorcodes
+from mypy import build, defaults, errorcodes
 from mypy.errors import CompileError
 from mypy.lookup import lookup_fully_qualified
 from mypy.main import process_options
@@ -81,6 +82,7 @@ from mypy.types import (
 from purist.backends.columns import mypy_spans
 from purist.io.files import is_under, named_from_roots, relative_display
 from purist.model.diagnostics import Diagnostic, Span, unreachable_cause
+from purist.model.environment import PythonEnvironment
 from purist.model.lines import source_lines
 from purist.model.rules import MYPY_RULE_ID
 from purist.semantic.backend import TypesStopped
@@ -131,6 +133,7 @@ class MypyBackend:
         *,
         search_paths: tuple[Path, ...] = (),
         names: tuple[str, ...] = (),
+        python: PythonEnvironment | None = None,
     ) -> TypeFacts:
         """Type-check `files` and lower mypy's results into facts. mypy's own errors are
         the project's only if it configures mypy: otherwise mypy is only where purist
@@ -138,6 +141,9 @@ class MypyBackend:
         config = _config_file(root)
         args = ["--show-column-numbers", "--no-error-summary", *_config_args(root, config)]
         found, options = process_options([*args, *(str(f) for f in files)])
+        if python is not None:
+            _use_environment(options, python, _configured_keys(config))
+        options.plugins, unavailable = _importable_plugins(options.plugins)
         named = [_named_from_roots(source, search_paths) for source in found]
         sources, shadowed = _unique_modules(named, root)
         # SUM005 needs mypy's exhaustiveness check. Unless the project turned it on itself,
@@ -186,7 +192,11 @@ class MypyBackend:
             canonical_names=MappingProxyType(_canonical_names(names, result.files)),
             unresolved=_unresolved(result, frozenset(texts)),
             returns=MappingProxyType(dict(lowering.returns)),
-            notes=(*_shadowed_note(shadowed), *_blocked_note(blocked)),
+            notes=(
+                *_plugins_note(unavailable),
+                *_shadowed_note(shadowed),
+                *_blocked_note(blocked),
+            ),
         )
 
 
@@ -408,6 +418,62 @@ def _config_file(root: Path) -> Path | None:
         if parser.has_section("mypy"):
             return setup
     return None
+
+
+def _configured_keys(config: Path | None) -> frozenset[str]:
+    """The settings the project's mypy configuration sets, with `_` for `-`."""
+    if config is None:
+        return frozenset()
+    if config.suffix == ".toml":
+        with config.open("rb") as file:
+            table = tomllib.load(file).get("tool", {}).get("mypy", {})
+        keys = frozenset(table) if isinstance(table, dict) else frozenset()
+    else:
+        parser = configparser.ConfigParser()
+        parser.read(config, encoding="utf-8")
+        keys = frozenset(parser["mypy"]) if parser.has_section("mypy") else frozenset()
+    return frozenset(key.replace("-", "_") for key in keys)
+
+
+def _use_environment(
+    options: Options, python: PythonEnvironment, configured: frozenset[str]
+) -> None:
+    """Point mypy at the project's interpreter: mypy asks it where its packages are, and
+    checks for its version of Python. What the project's own mypy configuration says
+    comes first, `no_site_packages` included."""
+    if "python_executable" not in configured and not options.no_site_packages:
+        options.python_executable = str(python.executable)
+    if "python_version" not in configured and python.version >= defaults.PYTHON3_VERSION_MIN:
+        options.python_version = python.version
+
+
+def _importable_plugins(plugins: Sequence[str]) -> tuple[list[str], tuple[str, ...]]:
+    """The configured mypy plugins purist can import, and those it can't. mypy imports
+    plugins into the process it runs in, which is purist's: installed as a tool, purist
+    doesn't have the project's packages, and a plugin mypy can't import stops it. Without
+    the plugin, mypy still has every other type. Plugins named by file are mypy's to find."""
+    usable: list[str] = []
+    unavailable: list[str] = []
+    for plugin in plugins:
+        module = plugin.rsplit(":", 1)[0] if ":" in Path(plugin).name else plugin
+        top = module.split(".", maxsplit=1)[0]
+        by_file = module.endswith(".py") or "/" in module or "\\" in module
+        if by_file or importlib.util.find_spec(top) is not None:
+            usable.append(plugin)
+        else:
+            unavailable.append(plugin)
+    return usable, tuple(unavailable)
+
+
+def _plugins_note(unavailable: tuple[str, ...]) -> tuple[str, ...]:
+    if not unavailable:
+        return ()
+    packages = " ".join(f"--with {name.split('.', maxsplit=1)[0]}" for name in unavailable)
+    return (
+        f"mypy plugin(s) {', '.join(unavailable)} not installed where purist runs; checking "
+        "without them, so the types they add are missing. Install them next to purist, "
+        f"e.g. `uv tool install 'purist[types]' {packages}`.",
+    )
 
 
 def _in_mypy_scope(path: str, options: Options, root: Path) -> bool:

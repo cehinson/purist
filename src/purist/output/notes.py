@@ -197,7 +197,10 @@ def coverage_note(coverage: Coverage) -> str:
             f"{_count(without_types, 'package')} installed without type information: "
             f"{_names(without_types)} (add their stubs, `types-...`)."
         )
-    parts.append("Install the project's dependencies where purist runs to check the rest.")
+    parts.append(
+        "Install the project's dependencies in its environment (or point `--python` at "
+        "one that has them) to check the rest."
+    )
     return "purist: " + " ".join(parts) + "\n"
 
 
@@ -215,7 +218,7 @@ def incomplete_note(coverage: Coverage) -> str:
         parts.append(f"{_count(coverage.without_types, 'package')} without types")
     return (
         f"Results may be incomplete ({', '.join(parts)}). Install the project's "
-        "dependencies where purist runs to check everything.\n"
+        "dependencies in its environment to check everything.\n"
     )
 
 

@@ -1,6 +1,6 @@
 """Inferring library I/O modules from their imports: the core rule, and reading them."""
 
-import importlib
+import importlib.machinery
 import sys
 from pathlib import Path
 
@@ -8,6 +8,7 @@ import pytest
 
 from purist.check import Source, imported_tops
 from purist.io import packages
+from purist.io.environment import running_environment
 from purist.io.packages import read_library_imports
 from purist.semantic.io_inference import infer_io_modules
 
@@ -55,10 +56,8 @@ def test_read_library_imports_from_installed_source(
             "myapp/__init__.py": "import socket\n",
         },
     )
-    monkeypatch.syspath_prepend(str(tmp_path))
-    importlib.invalidate_caches()
     tops = ("fakenet", "fakeone", "myapp", "missing_lib_q", "os")
-    imports = read_library_imports(tops, frozenset({"myapp"}))
+    imports = read_library_imports(tops, frozenset({"myapp"}), (tmp_path,))
     assert dict(imports) == {
         "fakenet": (),
         "fakenet.client": ("socket",),
@@ -75,9 +74,7 @@ def test_read_library_imports_caches_until_a_file_changes(
     libraries, project = tmp_path / "site", tmp_path / "project"
     project.mkdir()
     _write(libraries, {"cachednet/__init__.py": "import socket\n", "cachednet/x.py": ""})
-    monkeypatch.syspath_prepend(str(libraries))
-    importlib.invalidate_caches()
-    first = read_library_imports(("cachednet",), frozenset(), cache=project)
+    first = read_library_imports(("cachednet",), frozenset(), (libraries,), cache=project)
     assert dict(first) == {"cachednet": ("socket",), "cachednet.x": ()}
     cache = project / ".purist_cache"
     assert (cache / ".gitignore").read_text(encoding="utf-8").endswith("*\n")
@@ -92,13 +89,13 @@ def test_read_library_imports_caches_until_a_file_changes(
         return original(path, top, roots)
 
     monkeypatch.setattr(packages, "_module", counted)
-    assert read_library_imports(("cachednet",), frozenset(), cache=project) == first
+    assert read_library_imports(("cachednet",), frozenset(), (libraries,), cache=project) == first
     assert parsed == []
     assert (cache / "library-imports.json").stat().st_mtime_ns == written
 
     # A changed file: read again.
     (libraries / "cachednet" / "x.py").write_text("import subprocess  # now longer\n")
-    again = read_library_imports(("cachednet",), frozenset(), cache=project)
+    again = read_library_imports(("cachednet",), frozenset(), (libraries,), cache=project)
     assert again["cachednet.x"] == ("subprocess",)
 
 
@@ -120,9 +117,7 @@ def test_read_library_imports_ignores_a_bad_cache(
     _write(libraries, {"cachednet.py": "import ssl\n"})
     (project / ".purist_cache").mkdir(parents=True)
     (project / ".purist_cache" / "library-imports.json").write_text(content)
-    monkeypatch.syspath_prepend(str(libraries))
-    importlib.invalidate_caches()
-    imports = read_library_imports(("cachednet",), frozenset(), cache=project)
+    imports = read_library_imports(("cachednet",), frozenset(), (libraries,), cache=project)
     assert dict(imports) == {"cachednet": ("ssl",)}
 
 
@@ -133,9 +128,7 @@ def test_read_library_imports_survives_an_unwritable_cache(
     _write(libraries, {"cachednet.py": "import ssl\n"})
     project = tmp_path / "project"
     project.write_text("a file, not a directory")
-    monkeypatch.syspath_prepend(str(libraries))
-    importlib.invalidate_caches()
-    imports = read_library_imports(("cachednet",), frozenset(), cache=project)
+    imports = read_library_imports(("cachednet",), frozenset(), (libraries,), cache=project)
     assert dict(imports) == {"cachednet": ("ssl",)}
 
 
@@ -152,13 +145,25 @@ def test_read_library_imports_compiled_and_odd_specs_give_nothing(
 ) -> None:
     # A top-level name whose spec has no Python source, like a compiled extension.
     monkeypatch.setattr(sys, "stdlib_module_names", frozenset())
-    assert read_library_imports(("_socket", "itertools"), frozenset()) == {}
+    search_path = running_environment().search_path
+    assert read_library_imports(("_socket", "itertools"), frozenset(), search_path) == {}
 
-    def fails(name: str) -> None:
+    def fails(name: str, path: list[str]) -> None:
         raise ValueError(name)
 
-    monkeypatch.setattr(importlib.util, "find_spec", fails)
-    assert read_library_imports(("anything",), frozenset()) == {}
+    monkeypatch.setattr(importlib.machinery.PathFinder, "find_spec", fails)
+    assert read_library_imports(("anything",), frozenset(), search_path) == {}
+
+
+def test_read_library_imports_looks_only_on_the_search_path(tmp_path: Path) -> None:
+    # purist's own environment has mypy; a project's environment without it doesn't.
+    elsewhere, here = tmp_path / "elsewhere", tmp_path / "here"
+    _write(elsewhere, {"onlythere.py": "import socket\n"})
+    here.mkdir()
+    assert read_library_imports(("onlythere", "mypy"), frozenset(), (here,)) == {}
+    assert dict(read_library_imports(("onlythere",), frozenset(), (elsewhere,))) == {
+        "onlythere": ("socket",)
+    }
 
 
 def test_imported_tops_absolute_imports_of_parsable_files() -> None:
