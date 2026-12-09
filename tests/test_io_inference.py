@@ -140,12 +140,14 @@ def test_fingerprint_skips_files_that_vanish(tmp_path: Path) -> None:
 
 
 def test_read_library_imports_compiled_and_odd_specs_give_nothing(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A top-level name whose spec has no Python source, like a compiled extension.
+    # A compiled extension has no source; a built-in module isn't on the search path.
+    # Both made here: whether `_socket` is either depends on how Python was built.
+    (tmp_path / f"fakeext{importlib.machinery.EXTENSION_SUFFIXES[0]}").write_bytes(b"")
     monkeypatch.setattr(sys, "stdlib_module_names", frozenset())
-    search_path = running_environment().search_path
-    assert read_library_imports(("_socket", "itertools"), frozenset(), search_path) == {}
+    search_path = (tmp_path, *running_environment().search_path)
+    assert read_library_imports(("fakeext", "itertools"), frozenset(), search_path) == {}
 
     def fails(name: str, path: list[str]) -> None:
         raise ValueError(name)
