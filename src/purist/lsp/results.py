@@ -1,8 +1,7 @@
 """Which findings the editor shows for each file. Core.
 
-The type tier runs on save, over the files on disk. While a file has unsaved changes, the
-syntax rules run on its text as typed. What only the type tier found is kept from the
-last save until the next one. Its positions may be a little off in the meantime.
+The type tier runs on save. While a file has unsaved changes, syntax rules run on its
+text, and type-only findings are kept from the last save, possibly a little off.
 """
 
 from collections import Counter

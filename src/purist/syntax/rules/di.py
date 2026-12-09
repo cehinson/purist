@@ -75,10 +75,8 @@ def _first_party(facts: ClassFacts, judge: TypeJudge) -> bool:
 
 
 def _service(t: TypeRef, judge: TypeJudge, *, concrete: bool) -> ClassFacts | None:
-    """The first-party service class `t` refers to, looking inside unions.
-
-    With `concrete`, interfaces (abstract classes) don't count.
-    """
+    """The first-party service class `t` refers to, inside unions; with `concrete`,
+    abstract classes don't count."""
     match t:
         case NamedT(fullname=name):
             facts = judge.classes.get(name)
@@ -131,12 +129,8 @@ def _shell_protocol(t: TypeRef, judge: TypeJudge, ctx: FileContext) -> ClassFact
 
 
 def _built_from_scoped_resource(node: ast.Call, ctx: FileContext) -> bool:
-    """`Repo(connection)` inside `with engine.begin() as connection:`.
-
-    A service bound to a resource the function opens (a transaction, a request) can't be
-    built in the composition root, because the resource doesn't exist yet. This is the
-    unit-of-work pattern.
-    """
+    """`Repo(connection)` inside `with engine.begin() as connection:`, a unit of work. It
+    can't be built in the composition root, since the resource doesn't exist yet."""
     function = ctx.enclosing_function(node)
     if function is None:
         return False

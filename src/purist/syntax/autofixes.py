@@ -23,12 +23,9 @@ TYPING_MODULES: Final = ("typing", "typing_extensions")
 def importable_name(
     name: str, modules: tuple[str, ...], ctx: FileContext
 ) -> tuple[str, frozenset[str]] | None:
-    """How to write `<module>.<name>` in this file, and what must be imported for it.
-
-    An existing import of the name, or of one of `modules`, is used as written. Otherwise
-    the name is imported from the first of `modules`. None if the plain name already means
-    something else here.
-    """
+    """How to write `<module>.<name>` here, and what to import for it: an existing import
+    of the name or of one of `modules` as written, else an import from the first of
+    `modules`. None if the plain name already means something else here."""
     wanted = {f"{module}.{name}" for module in modules}
     for local, target in sorted(ctx.imports.items()):
         if target in wanted:

@@ -1,8 +1,7 @@
-"""Find the project's Python environment. Shell: looks at the file system and runs the
-interpreter it finds.
+"""Find the project's Python environment. Shell: runs the interpreter it finds.
 
-purist may run in an environment of its own (`uv tool install purist`), so the project's
-libraries are not on its `sys.path`. The project's interpreter is asked for its own.
+purist may run in its own environment (`uv tool install purist`), without the project's
+libraries on its `sys.path`, so it asks the project's interpreter for its own.
 """
 
 import json

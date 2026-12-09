@@ -1,9 +1,8 @@
 """Baseline: known violations recorded by fingerprint, so only new ones fail. Core.
 
-A fingerprint is the rule, the file, and the whitespace-normalized source line, plus an
-occurrence count for identical lines. It does not use line numbers, so it survives
-unrelated edits above the violation. Each entry also records the rule, the file and the
-message, for people reading the file or a change to it; matching uses only the fingerprint.
+A fingerprint is the rule, file and whitespace-normalized line, plus a count for identical
+lines: no line numbers, so it survives edits above. Rule, file and message are recorded
+too, for readers; matching uses only the fingerprint.
 """
 
 import hashlib
@@ -112,10 +111,8 @@ def update(
     add: bool,
     unchecked: tuple[Entry, ...] = (),
 ) -> Update:
-    """The next baseline. A new baseline takes every problem. An existing one drops the
-    fixed ones, and takes new ones only with `add`: new problems are for fixing, so
-    accepting one is a choice. `unchecked` are recorded problems the run didn't look for:
-    they aren't fixed, so they stay."""
+    """The next baseline: every problem if new; otherwise fixed ones drop, and new ones are
+    taken only with `add`. `unchecked` problems weren't looked for, so they stay."""
     if existing is None:
         return Update(current, 0, ())
     found = frozenset(entry.fingerprint for entry in current)

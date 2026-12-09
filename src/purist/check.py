@@ -88,10 +88,8 @@ def check_sources(  # noqa: PLR0913
 ) -> tuple[Diagnostic, ...]:
     """All diagnostics for the given files, after suppressions.
 
-    Without `facts`, only syntax-level rules run. With them, the call graph of all typed
-    files is built first, so purity rules see every function being checked.
-    `whole_project` False when only some paths are checked: rules that need every file
-    don't run.
+    Without `facts`, only syntax rules run. `whole_project` is False when only some paths
+    are checked, so rules that need every file don't run.
     """
     analysis = analyze_sources(sources, config, facts, allowlist, whole_project=whole_project)
     return check_analysis(analysis, config, facts, rules)
@@ -281,11 +279,8 @@ def type_judge(sources: tuple[Source, ...], config: Config, facts: TypeFacts | N
 
 
 def resolve_models(facts: TypeFacts, configs: Mapping[str, bool]) -> TypeFacts:
-    """Settle whether each pydantic model is frozen, using the project's config constants.
-
-    A model's own config wins, then its nearest model base's. With no config anywhere a
-    model is mutable, as in pydantic. A config purist can't resolve stays unknown.
-    """
+    """Settle whether each pydantic model is frozen: its own config, else its nearest model
+    base's, else mutable as in pydantic. A config purist can't resolve stays unknown."""
     classes = facts.classes
     settled = {
         name: dataclasses.replace(info, frozen_record=_model_frozen(info, classes, configs))

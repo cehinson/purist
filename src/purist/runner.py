@@ -1,9 +1,7 @@
-"""Running a check: the steps the command line and the language server share. Composition
-root, with them.
+"""Running a check: the steps the command line and language server share. Composition root.
 
-Finding the project and its Python environment, running the type tier, and checking a
-set of sources. What goes wrong comes back as values for the caller to show: the command
-line writes to stderr, the language server sends a message to the editor.
+What goes wrong comes back as values for the caller to show: on stderr, or as a message
+in the editor.
 """
 
 import dataclasses
@@ -137,10 +135,8 @@ def type_facts(
 def with_inferred_io(
     project: Project, sources: tuple[Source, ...], python: PythonEnvironment | None
 ) -> Project:
-    """Add the library modules of the `python` environment found to do I/O by their
-    imports to `io_modules`. Reading the libraries takes a moment, so only the full (typed)
-    check does it, passing the environment its types came from, and what it read is cached
-    in the project."""
+    """Add the `python` environment's library modules that do I/O, found by their imports,
+    to `io_modules`. It takes a moment, so only the typed check does it, with a cache."""
     if python is None:
         return project
     config = project.config

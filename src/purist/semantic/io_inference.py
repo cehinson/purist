@@ -1,15 +1,9 @@
 """Infer which library modules do I/O from their imports. Core.
 
-A library that talks to a network, a database or another process has a module that
-imports one of a few stdlib primitives (`socket`, `ssl`, `subprocess`, `sqlite3`, ...).
-So besides the libraries `EFFECT_MODULES` lists, purist reads the installed libraries'
-imports (the shell does that, without importing them) and marks the modules that import
-a primitive themselves: `redis.connection` imports `socket`.
-
-Only direct imports count. Following imports further marks nearly everything: measured
-on pydantic, 64 of its 106 modules reach `subprocess` through the one that runs `git`,
-and through `typing_extensions` (which imports `_socket`) almost all of them do. Directly,
-it is that one module. Compiled libraries have no imports to read; the list covers them.
+A module that itself imports a stdlib I/O primitive (`socket`, `ssl`, `subprocess`, ...)
+does I/O: `redis.connection` imports `socket`. Only direct imports count; following them
+marks nearly everything (64 of pydantic's 106 modules reach `subprocess`). Compiled
+libraries have nothing to read, so `EFFECT_MODULES` lists them.
 """
 
 from collections.abc import Mapping

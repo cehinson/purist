@@ -1,9 +1,7 @@
 """SUM010 and SUM012: states the code decides between that should be one closed type. Core.
 
-Both are read off decisions (`syntax.decisions`). SUM010: a branch that rejects a
-combination of flags says the flags aren't independent, so they are one value with fewer
-states. SUM012: a dispatch in core on a value that arrives as an open `str` means the
-parsing into a closed type that belongs in the shell never happened.
+SUM010: rejecting a combination of flags means they aren't independent. SUM012: core
+dispatching on an open `str` means the parsing into a closed type never happened.
 """
 
 import ast

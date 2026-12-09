@@ -71,11 +71,8 @@ def record_decorator(cls: ast.ClassDef, ctx: FileContext) -> tuple[ast.expr, boo
 
 
 def is_pydantic_frozen(cls: ast.ClassDef, ctx: FileContext) -> bool | None:
-    """Whether a pydantic model is frozen; None if its config can't be resolved.
-
-    Handles `frozen=True` class keywords, an inline `model_config = ConfigDict(...)`, and
-    `model_config = NAME` where NAME is a project config constant in the index.
-    """
+    """Whether a pydantic model is frozen, from `frozen=True`, an inline `ConfigDict(...)`,
+    or a project config constant; None if its config can't be resolved."""
     if any(_is_true_keyword(keyword, "frozen") for keyword in cls.keywords):
         return True
     for stmt in cls.body:

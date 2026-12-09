@@ -96,10 +96,8 @@ def active_rules(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> tuple[Synta
 
 
 def unchecked_rule_ids(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> frozenset[str]:
-    """Rules that apply to this file but did not run on it: turned off, missing the
-    types they need (`--fast`, or a file mypy could not check), or needing the whole
-    project on a run over some paths. Whether one of their suppressions is still needed
-    can't be told."""
+    """Rules that apply to this file but didn't run on it (turned off, without types, or
+    needing the whole project), so their suppressions can't be judged."""
     return frozenset(
         rule.meta.id for rule in rules if _applies(rule, ctx) and not _can_run(rule, ctx)
     )
@@ -120,9 +118,7 @@ def _can_run(rule: SyntaxRule, ctx: FileContext) -> bool:
 
 def run_syntax_rules(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> tuple[Diagnostic, ...]:
     """Walk the tree once, giving each node only to the rules registered for its type.
-
-    Inside a `__main__` block only rules that also apply to the composition root report.
-    """
+    Inside a `__main__` block, only rules that apply to the composition root report."""
     active = active_rules(ctx, rules)
     node_types = frozenset(node_type for rule in active for node_type in rule.node_types)
     by_type = {

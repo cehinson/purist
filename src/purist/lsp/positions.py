@@ -1,7 +1,6 @@
 """Positions as purist counts them, in the editor's units. Core.
 
-purist's spans have 1-based lines and columns in UTF-8 bytes, as `ast` gives them. LSP
-positions have 0-based lines and columns in the units the client and server agreed on:
+purist's spans: 1-based lines, UTF-8 byte columns (as `ast`). LSP's: 0-based lines, in
 UTF-16 code units unless the client offered UTF-8 or UTF-32.
 """
 

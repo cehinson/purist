@@ -1,10 +1,8 @@
 """The mypy versions the backend is tested with. Core: imports nothing from mypy.
 
-The backend uses mypy's internals (its build, nodes and lookup), which can change in any
-release. The `types` extra in `pyproject.toml` asks only for the lowest tested mypy, so a
-project that pins a newer mypy can still install purist: with an untested version, purist
-warns and tries it, and falls back to the syntax tier if it fails. The development group
-pins the whole tested range. A test keeps both equal to the values here.
+The backend uses mypy internals, which change between releases. The `types` extra asks
+only for the lowest tested mypy, so projects can pin newer ones: purist warns, tries it,
+and falls back to the syntax tier if it fails. A test keeps pyproject.toml in step.
 """
 
 import re

@@ -115,11 +115,9 @@ def _may_have_effects(call: ast.Call) -> bool:
 
 
 def _inputs_may_change(call: ast.Call, view: SemanticView) -> bool:
-    """A mutable value goes in, as an argument or the receiver: the call may change it,
-    which purity doesn't count (a method changing `self`, `insert(tree, x)`). Only with
-    immutable inputs (`money.add(other)`) can a pure call do nothing but return. A module
-    or a class (`Money.zero()`) has no type here, or an immutable one. An argument typed
-    `Any` may be anything, an iterator `deque(it, maxlen=0)` drains included."""
+    """A mutable value goes in, as an argument or receiver, which the call may change
+    without being impure. Only with immutable inputs (`money.add(other)`) can a pure call
+    do nothing but return. `Any` may be anything, iterators included."""
     receiver = (call.func.value,) if isinstance(call.func, ast.Attribute) else ()
     receiver_types = tuple(view.type_of(r) for r in receiver)
     argument_types = tuple(view.type_of(a) for a in (*call.args, *(k.value for k in call.keywords)))

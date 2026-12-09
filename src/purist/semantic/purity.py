@@ -1,16 +1,9 @@
 """Purity inference over the project's call graph. Core.
 
-Every analyzed function gets a verdict:
-
-- `Pure`: no direct effects, and every callee is pure.
-- `Impure`: a direct effect, or a call to something impure. `via` links to the callee
-  that made it impure, so the full reason chain can be shown.
-- `Unknown`: some callee can't be judged (no type information, or a first-party function
-  outside the files being checked). Rules never report Unknown, so missing information
-  can only hide a problem, never invent one.
-
-Verdicts spread from callees to callers until nothing changes. This handles recursion
-without a separate strongly-connected-components pass.
+Each function is `Pure` (no effects, pure callees), `Impure` (an effect or an impure
+callee, linked by `via`), or `Unknown` (a callee can't be judged). Rules never report
+Unknown, so missing information hides problems, never invents them. Verdicts spread from
+callees to callers until nothing changes, which handles recursion.
 """
 
 from __future__ import annotations
@@ -162,11 +155,9 @@ def spread_to_callers[T](
 ) -> MappingProxyType[str, T]:
     """The seeds, and every function that reaches one through calls `follows` accepts.
 
-    Each caller's value is `extend(caller, call, callee, callee's value)`, for its first
-    call (in source order) on a shortest chain to a seed, so reason chains are as short as
-    they can be. Breadth first over a reverse call index: one pass over the graph, however
-    deep the chains. Every property that spreads from callees to callers (purity, I/O,
-    blocking, raising, changing `self`) goes through here.
+    Each caller's value is `extend(caller, call, callee, callee's value)` along a shortest
+    chain, so reasons stay short: one breadth-first pass over a reverse call index. Every
+    property that spreads from callees to callers goes through here.
     """
     nodes = tuple(functions)
     callers: dict[str, list[FunctionNode]] = {}
@@ -229,10 +220,9 @@ def raising_functions(functions: Iterable[FunctionNode]) -> frozenset[str]:
 def with_receiver_effects(
     functions: Iterable[FunctionNode], changing: frozenset[str]
 ) -> tuple[FunctionNode, ...]:
-    """The functions, with an effect for each call to a `changing` method on an object
-    the caller doesn't own: `tree.relabel()` on a parameter, `REGISTRY.add(x)` on a
-    module global. On `self` it makes the caller a changing method instead; on an object
-    the function made itself it is no effect."""
+    """The functions, with an effect for each `changing` call on an object the caller
+    doesn't own (`tree.relabel()` on a parameter). On `self` it makes the caller a
+    changing method instead; on the caller's own objects it is no effect."""
     return tuple(_with_changes(node, changing) for node in functions)
 
 
@@ -307,11 +297,8 @@ def is_pure(verdict: Verdict | None) -> bool:
 def infer_purity(
     functions: Iterable[FunctionNode], allowlist: Allowlist, first_party: frozenset[str]
 ) -> MappingProxyType[str, Verdict]:
-    """A verdict for every function in the graph.
-
-    Impure spreads first, to every caller. Unknown then spreads to the callers that are
-    still not impure: Impure beats Unknown beats Pure.
-    """
+    """A verdict for every function: Impure spreads first, then Unknown to callers that
+    aren't impure. Impure beats Unknown beats Pure."""
     nodes = {node.fullname: node for node in functions}
     local = {
         name: _local_verdict(node, nodes, allowlist, first_party) for name, node in nodes.items()
@@ -355,15 +342,9 @@ def io_functions(
     first_party: frozenset[str],
     io_modules: frozenset[str],
 ) -> MappingProxyType[str, IoPath]:
-    """The functions that do I/O, directly or through a callee in the graph, each with the
-    shortest call chain that shows it.
-
-    Narrower than `Impure`, which also covers calls nothing is known about. A function does
-    I/O if it has an I/O effect (`open()`, ...) or calls into a library module that exists
-    for I/O (`io_modules`, except logging). Unknown library calls don't count, and neither
-    do calls within the project: when checking httpx itself, `httpx` is just the project.
-    Nor do locks, events and queues: they coordinate threads and tasks, without I/O.
-    """
+    """The functions that do I/O, directly or through a callee, each with the shortest
+    chain that shows it: an I/O effect (`open()`), or a call into `io_modules` other than
+    logging and the project itself. Unknown library calls and thread primitives don't."""
     modules = io_modules - AMBIENT_MODULES
 
     def into_io(callee: str) -> bool:
@@ -396,10 +377,7 @@ def blocking_functions(
 
 def sharing_functions(functions: Iterable[FunctionNode]) -> MappingProxyType[str, IoPath]:
     """The functions that change shared state (`Effect.shares`), directly or through a
-    callee in the graph, each with the shortest call chain that shows it.
-
-    Narrower than `Impure`: I/O is not a change to shared state, and library calls don't
-    count, since nothing is known about what they change."""
+    callee, each with the shortest chain that shows it. I/O and library calls don't count."""
     return _effect_paths(
         tuple(functions),
         lambda node: next((effect.what for effect in node.effects if effect.shares), None),
@@ -549,12 +527,9 @@ def build_purity_table(
     io_modules: frozenset[str],
     pure_zone_functions: frozenset[str],
 ) -> PurityTable:
-    """Everything the graph rules need, worked out together from the project's functions.
-
-    What each function returns is worked out first, so changes to values that project
-    calls returned can be judged. Then calls that change a parameter's or shared object
-    (`tree.relabel()`) become effects, so every property after that sees them.
-    """
+    """Everything the graph rules need, from the project's functions. What calls return is
+    worked out first, so `tree.relabel()` on a returned value can be judged an effect that
+    every later property sees."""
     given = resolve_wrappers(functions)
     returns = MappingProxyType(resolve_returns({node.fullname: node.returns for node in given}))
     raw = tuple(_with_results(node, returns) for node in given)
@@ -587,12 +562,9 @@ def build_purity_table(
 
 
 def unwrap(callee: str, known: Container[str]) -> str | None:
-    """What a decorator's call edge (`app.retry.<wrapper>`) stands for, given the functions
-    `known` in the graph: the wrapper's node if the decorator returns functions of its own;
-    None if the decorator is known and returns none (it registers what it is given, or
-    returns it as it is), so the decorator adds nothing to the call; and the decorator
-    itself if it is outside the graph, so a library decorator is judged like any library
-    call. Other callees stay as they are."""
+    """What a decorator's call edge (`app.retry.<wrapper>`) stands for: the wrapper's node
+    if the decorator returns functions of its own, None if it returns none, or the
+    decorator itself if it is outside the graph. Other callees stay as they are."""
     if WRAPPER not in callee or callee in known:
         return callee
     decorator = callee.split(f".{WRAPPER}", maxsplit=1)[0]

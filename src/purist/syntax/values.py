@@ -1,11 +1,8 @@
 """Writes: the values the project puts into its classes' fields. Core.
 
-A field's domain is the join of every value written into it: constructor arguments,
-`dataclasses.replace`, attribute assignment and defaults. The closed-world assumption is
-only as good as the writes purist can see, so anything that builds an instance where
-purist can't look opens the field: a library that builds the class (pydantic, an ORM),
-the class object passed around as a value, `**kwargs`, `setattr` by a name purist can't
-read.
+A field's domain joins every write purist sees: constructor arguments, `replace`,
+assignments and defaults. Anything that builds instances out of sight (pydantic, an ORM,
+`**kwargs`, `setattr` by name) opens the field.
 """
 
 import ast

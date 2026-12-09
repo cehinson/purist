@@ -117,10 +117,8 @@ class FileContext:
         return self.enclosing_scope(node) is None
 
     def qualified_name(self, expr: ast.expr) -> str | None:
-        """Resolve `name` or `a.b.c` to a fully qualified name using the import table.
-
-        Unbound names resolve to `builtins.<name>`. Locally bound names resolve to None.
-        """
+        """Resolve `name` or `a.b.c` to a full name with the import table: unbound names
+        to `builtins.<name>`, locally bound ones to None."""
         match expr:
             case ast.Name(id=name):
                 if name in self.imports:
@@ -206,12 +204,8 @@ def is_main_guard(test: ast.expr) -> bool:
 
 
 def main_guard_lines(tree: ast.Module) -> frozenset[int]:
-    """Lines of the module's top-level `if __name__ == "__main__":` blocks.
-
-    Such a block is the script's own entry point: it runs only when the file is executed,
-    never on import, so it is composition-root code whatever the file's zone. Its `else`
-    branch runs on import, so it is not included.
-    """
+    """Lines of the module's top-level `if __name__ == "__main__":` blocks, not their
+    `else`: they run only as a script, so they are composition-root code in any zone."""
     return frozenset(
         line
         for stmt in tree.body

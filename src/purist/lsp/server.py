@@ -1,14 +1,9 @@
 """The language server. Composition root: wires pygls to the checks in `runner`.
 
-- The type tier runs over the whole project when the server starts and on each save, in
-  a worker thread. Saves during a run queue one more run, never more.
-- While a file has unsaved changes, the syntax rules run on its text as typed (whole
-  project, so cross-file facts hold), shortly after typing stops.
-- Quick fixes come from the findings made on the editor's current text only.
-
-Reading files and running mypy would stall the editor on the event loop, so it runs in
-worker threads with `asyncio.to_thread` (AIO001). That work does I/O, but it shares
-nothing mutable with the loop: it gets frozen values and returns new ones (PAR002).
+The type tier runs over the whole project at start and on each save, in a worker thread
+(saves during a run queue one more). Syntax rules run on unsaved text shortly after
+typing stops, and quick fixes come from those findings. Worker threads get frozen values
+and return new ones, so they share nothing mutable with the event loop.
 """
 
 import asyncio
