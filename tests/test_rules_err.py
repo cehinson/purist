@@ -2,7 +2,7 @@ import dataclasses
 import unittest
 from typing import Final
 
-from purist.config.model import Config, ProjectKind, RaisePolicy, Zone
+from purist.config import Config, ProjectKind, RaisePolicy, Zone
 from purist.syntax.rules import err
 from tests.support import DEFAULT_CONFIG, RuleTestCase
 

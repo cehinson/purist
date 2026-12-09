@@ -2,7 +2,7 @@
 
 import unittest
 
-from purist.config.model import Zone
+from purist.config import Zone
 from purist.syntax.rules import par
 from tests.support import RuleTestCase
 

@@ -7,10 +7,9 @@ from pathlib import Path
 import pytest
 
 from purist.check import Source, imported_tops
-from purist.io import packages
+from purist.io import packages, read_library_imports
 from purist.io.environment import running_environment
-from purist.io.packages import read_library_imports
-from purist.semantic.io_inference import infer_io_modules
+from purist.semantic import infer_io_modules
 
 
 def test_infer_io_only_modules_importing_a_primitive_themselves() -> None:

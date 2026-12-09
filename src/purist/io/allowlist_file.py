@@ -6,8 +6,8 @@ from collections.abc import Mapping
 from importlib import resources
 from types import MappingProxyType
 
-from purist.config.model import Config
-from purist.semantic.allowlist import Allowlist, build_allowlist
+from purist.config import Config
+from purist.semantic import Allowlist, build_allowlist
 
 
 def allowlist_patterns(project_patterns: tuple[str, ...]) -> tuple[str, ...]:

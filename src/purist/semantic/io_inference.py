@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
-from purist.config.model import is_within
+from purist.config import is_within
 
 PRIMITIVE_IO_MODULES: Final = frozenset(
     {

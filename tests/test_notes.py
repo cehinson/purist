@@ -4,8 +4,8 @@ import unittest
 from typing import Final
 
 from purist.catalog import RULES_BY_ID
-from purist.model.diagnostics import Autofix, Diagnostic, Edit, Span
-from purist.output.notes import Coverage, coverage_note, incomplete_note, root_note, summary
+from purist.model import Autofix, Diagnostic, Edit, Span
+from purist.output import Coverage, coverage_note, incomplete_note, root_note, summary
 
 FIX: Final = Autofix((Edit(Span("a.py", 1, 0, 1, 0), "x"),), frozenset())
 

@@ -8,7 +8,7 @@ from typing import Final
 
 from purist.backends.mypy_backend import MypyBackend
 from purist.check import Source, check_sources
-from purist.config.model import Config, Zone
+from purist.config import Config, Zone
 from purist.syntax.rules import variants
 from tests.support import RuleTestCase, run_typed
 

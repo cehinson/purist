@@ -17,7 +17,7 @@ from itertools import pairwise
 from types import MappingProxyType
 from typing import Final, Literal, final, override
 
-from purist.model.diagnostics import Span
+from purist.model import Span
 from purist.semantic.domains import Domain, EnumMember, Interval, Value
 
 MAX_ROWS: Final = 256

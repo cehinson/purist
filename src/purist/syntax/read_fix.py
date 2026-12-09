@@ -18,9 +18,8 @@ import ast
 from pathlib import PurePosixPath
 from typing import Final
 
-from purist.model.diagnostics import Autofix, Edit, Span
-from purist.semantic.facts import NamedT
-from purist.semantic.view import SemanticView
+from purist.model import Autofix, Edit, Span
+from purist.semantic import NamedT, SemanticView
 from purist.syntax.autofixes import importable_name
 from purist.syntax.context import FileContext
 

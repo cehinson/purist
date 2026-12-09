@@ -2,19 +2,19 @@ import unittest
 from types import MappingProxyType
 from typing import Final
 
-from purist.semantic.facts import (
+from purist.semantic import (
     AnyT,
     ClassFacts,
     LiteralT,
     NamedT,
     NoneT,
     TupleT,
+    TypeJudge,
     TypeRef,
     TypeVarT,
     UnionT,
     Variable,
 )
-from purist.semantic.properties import TypeJudge
 
 INT: Final = NamedT("builtins.int")
 STR: Final = NamedT("builtins.str")

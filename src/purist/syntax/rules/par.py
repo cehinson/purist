@@ -7,15 +7,17 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Final, final
 
-from purist.config.model import ALL_ZONES, Zone
-from purist.model.diagnostics import Diagnostic
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import (
+from purist.config import ALL_ZONES, Zone
+from purist.model import Diagnostic, Level, RuleMeta
+from purist.semantic import (
     AnyT,
     CallableT,
+    CallSite,
     LiteralT,
     NamedT,
     NoneT,
+    PurityTable,
+    SemanticView,
     TupleT,
     TypeObjT,
     TypeRef,
@@ -24,10 +26,9 @@ from purist.semantic.facts import (
     UnknownT,
     as_class_object,
     as_named,
+    is_impure,
+    with_reason,
 )
-from purist.semantic.properties import with_reason
-from purist.semantic.purity import CallSite, PurityTable, is_impure
-from purist.semantic.view import SemanticView
 from purist.syntax.context import FileContext, FunctionNode
 from purist.syntax.engine import Diagnostics, on_graph, on_typed
 

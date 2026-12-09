@@ -5,12 +5,9 @@ import ast
 import itertools
 from typing import Final
 
-from purist.config.model import ALL_ZONES, Zone
-from purist.model.diagnostics import Autofix, Diagnostic
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import as_named
-from purist.semantic.purity import PurityTable
-from purist.semantic.view import SemanticView
+from purist.config import ALL_ZONES, Zone
+from purist.model import Autofix, Diagnostic, Level, RuleMeta
+from purist.semantic import PurityTable, SemanticView, as_named
 from purist.syntax.context import FileContext, FunctionNode
 from purist.syntax.engine import Diagnostics, on, on_graph, on_typed
 from purist.syntax.read_fix import read_fix

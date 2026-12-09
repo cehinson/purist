@@ -15,10 +15,10 @@ import pytest
 
 from purist import cli
 from purist.backends.mypy_backend import MypyBackend
-from purist.io import environment
-from purist.io.environment import find_environment, running_environment
+from purist.io import environment, find_environment
+from purist.io.environment import running_environment
 from purist.lsp.server import saved_check
-from purist.model.environment import PythonEnvironment, PythonNotFound
+from purist.model import PythonEnvironment, PythonNotFound
 from purist.runner import Project, load_project
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="fake interpreters are shell scripts")

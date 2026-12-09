@@ -17,31 +17,33 @@ import dataclasses
 from collections.abc import Iterator
 from typing import Final
 
-from purist.semantic.facts import (
+from purist.semantic import (
+    WRAPPER,
     AnyT,
     CallableT,
+    CallSite,
+    Effect,
+    FunctionNode,
+    Held,
     LiteralT,
     NamedT,
     NoneT,
+    Owner,
+    Parameter,
+    Receiver,
+    Result,
+    ResultChange,
+    SemanticView,
     TupleT,
     TypeObjT,
     TypeVarT,
     UnionT,
     UnknownT,
     as_class_object,
-)
-from purist.semantic.ownership import Held, Owner, Parameter, Result, is_call_result
-from purist.semantic.purity import (
-    WRAPPER,
-    CallSite,
-    Effect,
-    FunctionNode,
-    Receiver,
-    ResultChange,
     changes_parameter,
+    is_call_result,
     receiver_for,
 )
-from purist.semantic.view import SemanticView
 from purist.syntax.context import FileContext
 from purist.syntax.effects import (
     BLOCKING_CALLS,

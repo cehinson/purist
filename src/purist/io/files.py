@@ -4,8 +4,8 @@ from pathlib import Path, PurePosixPath
 from typing import Final
 
 from purist.check import Source
-from purist.config.model import Config, is_test_path
-from purist.model.diagnostics import Diagnostic, Span
+from purist.config import Config, is_test_path
+from purist.model import Diagnostic, Span
 
 SKIPPED_DIRECTORIES: Final = frozenset(
     {"__pycache__", "build", "dist", "node_modules", "site-packages", "venv"}

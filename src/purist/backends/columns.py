@@ -19,8 +19,8 @@ from collections.abc import Iterable, Sequence
 from types import MappingProxyType
 from typing import Final
 
-from purist.model.lines import source_lines
-from purist.semantic.facts import SpanKey
+from purist.model import source_lines
+from purist.semantic import SpanKey
 
 NO_SPANS: Final[MappingProxyType[SpanKey, SpanKey]] = MappingProxyType({})
 

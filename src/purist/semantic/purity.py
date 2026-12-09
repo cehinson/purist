@@ -22,8 +22,8 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Final, final
 
-from purist.config.model import is_within
-from purist.model.diagnostics import Span
+from purist.config import is_within
+from purist.model import Span
 from purist.semantic.allowlist import Allowlist
 from purist.semantic.modules import (
     AMBIENT_MODULES,

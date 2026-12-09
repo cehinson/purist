@@ -3,9 +3,9 @@
 import ast
 from typing import Final
 
-from purist.config.model import NOT_ROOT, PURE_ZONES, Zone, is_within, zone_of
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.modules import EFFECT_MODULES
+from purist.config import NOT_ROOT, PURE_ZONES, Zone, is_within, zone_of
+from purist.model import Level, RuleMeta
+from purist.semantic import EFFECT_MODULES
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on
 

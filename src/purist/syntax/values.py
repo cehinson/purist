@@ -15,17 +15,20 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, final
 
-from purist.model.diagnostics import Span
-from purist.semantic.domains import (
+from purist.model import Span
+from purist.semantic import (
+    ClassFacts,
     Construction,
     Domain,
     EnumMember,
     FieldValues,
+    NamedT,
+    SemanticView,
     Value,
+    as_class_object,
+    as_named,
     domain_of_type,
 )
-from purist.semantic.facts import ClassFacts, NamedT, as_class_object, as_named
-from purist.semantic.view import SemanticView
 from purist.syntax.context import FileContext
 
 REPLACERS: Final = frozenset({"dataclasses.replace", "copy.replace", "attr.evolve", "attrs.evolve"})

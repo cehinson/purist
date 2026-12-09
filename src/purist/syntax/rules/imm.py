@@ -5,12 +5,9 @@ import dataclasses
 from collections.abc import Mapping
 from typing import Final
 
-from purist.config.model import ALL_ZONES, Zone
-from purist.model.diagnostics import Autofix, Diagnostic
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import ClassFacts, TypeRef, as_named, is_callable
-from purist.semantic.properties import with_reason
-from purist.semantic.view import SemanticView
+from purist.config import ALL_ZONES, Zone
+from purist.model import Autofix, Diagnostic, Level, RuleMeta
+from purist.semantic import ClassFacts, SemanticView, TypeRef, as_named, is_callable, with_reason
 from purist.syntax.autofixes import add_final, bound_by, scope_nodes
 from purist.syntax.classes import (
     classify,

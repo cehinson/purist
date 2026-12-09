@@ -54,7 +54,7 @@ core = [
     "purist.backends.support",
     "purist.catalog",
     "purist.check",
-    "purist.config.model",
+    "purist.config",
     "purist.fixes",
     "purist.model",
     "purist.output",

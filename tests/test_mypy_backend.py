@@ -6,24 +6,28 @@ from pathlib import Path
 from typing import Final, override
 
 from purist.backends.mypy_backend import MypyBackend, _stop_reason
-from purist.config.model import Config
+from purist.config import Config
 from purist.io.environment import running_environment
 from purist.runner import Project, type_facts
-from purist.semantic.backend import TypesStopped
-from purist.semantic.facts import (
+from purist.semantic import (
+    Binds,
     CallableT,
     LiteralT,
     NamedT,
     NoneT,
+    Owner,
     Param,
+    Parameter,
+    Returns,
     Signature,
     TupleT,
     TypeFacts,
     TypeObjT,
+    TypesStopped,
     UnionT,
     UnknownT,
 )
-from purist.semantic.ownership import Binds, Layers, Owner, Parameter, Returns
+from purist.semantic.ownership import Layers
 
 SOURCE: Final = textwrap.dedent(
     """

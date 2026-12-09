@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final, final
 
-from purist.model.diagnostics import Diagnostic
+from purist.model import Diagnostic
 
 FORMAT_VERSION: Final = 2
 """Version 2 lists each problem; version 1 listed only fingerprints, and is still read."""

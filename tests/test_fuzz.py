@@ -8,11 +8,9 @@ from hypothesis import HealthCheck, given, settings
 
 from purist.backends.mypy_backend import MypyBackend
 from purist.check import Source, check_sources, with_line_text
-from purist.config.model import Config
-from purist.output.formats import render_json, render_text
-from purist.semantic.allowlist import Allowlist
-from purist.semantic.backend import TypesStopped
-from purist.semantic.facts import TypeFacts
+from purist.config import Config
+from purist.output import render_json, render_text
+from purist.semantic import Allowlist, TypeFacts, TypesStopped
 from tests.strategies import programs
 
 CONFIGS: Final = (

@@ -9,22 +9,22 @@ from typing import Final
 
 from purist.backends.mypy_backend import MypyBackend
 from purist.check import Source, check_sources
-from purist.config.model import Config, Zone
-from purist.io.allowlist_file import load_allowlist
-from purist.model.diagnostics import Span
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.allowlist import build_allowlist
-from purist.semantic.facts import (
+from purist.config import Config, Zone
+from purist.io import load_allowlist
+from purist.model import Level, RuleMeta, Span
+from purist.semantic import (
     CallableT,
+    CallSite,
     ModuleTypes,
     NamedT,
+    PurityTable,
+    SemanticView,
+    TypeJudge,
     TypeObjT,
     TypeVarT,
     UnknownT,
+    build_allowlist,
 )
-from purist.semantic.properties import TypeJudge
-from purist.semantic.purity import CallSite, PurityTable
-from purist.semantic.view import SemanticView
 from purist.syntax.engine import on_graph, on_typed
 from purist.syntax.rules import eff, lay, par, sumtypes
 from tests.support import RuleTestCase, make_context

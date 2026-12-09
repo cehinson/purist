@@ -5,9 +5,8 @@ import sys
 import unittest
 from typing import Final
 
-from purist.model.diagnostics import Diagnostic
-from purist.syntax.engine import PARSE_ERROR_ID, parse_source
-from purist.syntax.rules import ALL_RULES
+from purist.model import Diagnostic
+from purist.syntax import ALL_RULES, PARSE_ERROR_ID, parse_source
 from tests.support import RuleTestCase
 
 ON_313: Final[bool] = sys.version_info >= (3, 13)

@@ -10,10 +10,10 @@ from typing import Final
 from hypothesis import HealthCheck, assume, given, settings
 
 from purist.check import Source, check_sources
-from purist.config.model import Config, Zone
+from purist.config import Config, Zone
 from purist.fixes import apply_edits, fix_source, import_edits
-from purist.io.files import write_source
-from purist.model.diagnostics import Autofix, Diagnostic, Edit, Span
+from purist.io import write_source
+from purist.model import Autofix, Diagnostic, Edit, Span
 from purist.syntax.rules import imm, res
 from tests.strategies import programs
 from tests.support import run_typed

@@ -8,9 +8,8 @@ from typing import Final
 
 from purist import cli
 from purist.catalog import RULES_BY_ID
-from purist.config.load import KNOWN_KEYS
-from purist.model.diagnostics import Diagnostic, Span
-from purist.model.examples import EXAMPLES
+from purist.io.config_file import KNOWN_KEYS
+from purist.model import EXAMPLES, Diagnostic, Span
 from purist.suppress.baseline import fingerprints
 
 

@@ -1,7 +1,7 @@
 import unittest
 from typing import Final
 
-from purist.config.model import Config, Zone
+from purist.config import Config, Zone
 from purist.syntax.rules import eff, mod, par
 from tests.support import DEFAULT_CONFIG, RuleTestCase, run_typed
 

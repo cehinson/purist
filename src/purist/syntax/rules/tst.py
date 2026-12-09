@@ -3,8 +3,8 @@
 import ast
 from typing import Final
 
-from purist.config.model import ALL_ZONES, is_within
-from purist.model.rules import Level, RuleMeta
+from purist.config import ALL_ZONES, is_within
+from purist.model import Level, RuleMeta
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on
 from purist.syntax.rules.lay import ImportNode, import_targets

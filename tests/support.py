@@ -12,14 +12,12 @@ from typing import Final
 
 from purist.backends.mypy_backend import MypyBackend
 from purist.check import Source, analyze_sources, check_sources
-from purist.config.model import Config, Zone, zone_of
-from purist.io.allowlist_file import allowlist_patterns, load_allowlist
-from purist.model.diagnostics import Diagnostic
-from purist.semantic.facts import TypeFacts
-from purist.semantic.view import SemanticView
-from purist.syntax.context import FileContext, build_context
-from purist.syntax.engine import SyntaxRule, run_syntax_rules
-from purist.syntax.index import EMPTY_INDEX, ProjectIndex
+from purist.config import Config, Zone, zone_of
+from purist.io import allowlist_patterns, load_allowlist
+from purist.model import Diagnostic
+from purist.semantic import SemanticView, TypeFacts
+from purist.syntax import FileContext, ProjectIndex, SyntaxRule, build_context, run_syntax_rules
+from purist.syntax.index import EMPTY_INDEX
 
 MARK: Final = re.compile(r"#\s*E:\s*([A-Z0-9, ]+)")
 

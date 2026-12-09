@@ -4,40 +4,34 @@ import ast
 import unittest
 from typing import Final
 
-from purist.model.diagnostics import Span
-from purist.semantic.allowlist import EMPTY_ALLOWLIST
-from purist.semantic.ownership import (
+from purist.model import Span
+from purist.semantic import (
+    EMPTY_ALLOWLIST,
     IMMUTABLE,
     LIMIT,
     OWN,
     SHARED,
     Binds,
+    CallSite,
+    FunctionNode,
     Held,
-    Layers,
     Operands,
     Owner,
     Parameter,
-    Result,
-    Returns,
-    apply,
-    apply_any,
-    is_call_result,
-    join,
-    resolve,
-    resolve_returns,
-    returned,
-)
-from purist.semantic.purity import (
-    PURE,
-    CallSite,
-    FunctionNode,
-    Impure,
     Receiver,
+    Result,
     ResultChange,
+    Returns,
+    apply_any,
     build_purity_table,
     changes_parameter,
+    is_call_result,
+    join,
     receiver_for,
+    returned,
 )
+from purist.semantic.ownership import Layers, apply, resolve, resolve_returns
+from purist.semantic.purity import PURE, Impure
 from purist.syntax.ownership import Ownership
 from tests.support import make_context
 

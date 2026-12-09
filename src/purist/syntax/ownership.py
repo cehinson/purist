@@ -12,8 +12,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final, final
 
-from purist.semantic.facts import TypeObjT, as_named
-from purist.semantic.ownership import (
+from purist.semantic import (
     IMMUTABLE,
     OWN,
     SHARED,
@@ -24,11 +23,13 @@ from purist.semantic.ownership import (
     Parameter,
     Result,
     Returns,
+    SemanticView,
+    TypeObjT,
     apply_any,
+    as_named,
     join,
     returned,
 )
-from purist.semantic.view import SemanticView
 
 type Function = ast.FunctionDef | ast.AsyncFunctionDef
 type Shape = Owner | tuple[Owner, ...]

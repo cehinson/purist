@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Final, final
 
-from purist.semantic.view import SemanticView
+from purist.semantic import SemanticView
 from purist.syntax.ownership import Ownership, ownership
 
 type Function = ast.FunctionDef | ast.AsyncFunctionDef

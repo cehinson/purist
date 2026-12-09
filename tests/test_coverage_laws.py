@@ -11,43 +11,43 @@ from typing import Final
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from purist.semantic.coverage import (
+from purist.semantic import (
+    BOOLS,
+    FLOATS,
+    NONE,
     TRUE,
     All,
     AnyOf,
+    AnyT,
+    ClassFacts,
     Columns,
     Compare,
     Condition,
+    Domain,
+    EnumMember,
     Eq,
     Formula,
+    Interval,
+    LiteralT,
+    NamedT,
+    NoneT,
     Not,
     NumberRange,
     Other,
     Partition,
     Point,
     Row,
-    Test,
     Truthy,
+    TypeJudge,
+    UnionT,
+    Value,
+    Variable,
     build_table,
     cut_of,
-    holds,
-    merged,
-    partitions,
-    rows_of,
+    domain_of_type,
     witnesses,
 )
-from purist.semantic.domains import (
-    BOOLS,
-    FLOATS,
-    NONE,
-    Domain,
-    EnumMember,
-    Interval,
-    Value,
-    domain_of_type,
-)
-from purist.semantic.facts import AnyT, ClassFacts, LiteralT, NamedT, NoneT, UnionT, Variable
-from purist.semantic.properties import TypeJudge
+from purist.semantic.coverage import Test, holds, merged, partitions, rows_of
 
 STRINGS: Final = ("a", "b", "c", "")
 ENUM: Final = tuple(Value.of(EnumMember("app.S", name)) for name in ("A", "B", "C"))

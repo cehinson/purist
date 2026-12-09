@@ -1,7 +1,7 @@
 import unittest
 
-from purist.io.allowlist_file import load_allowlist
-from purist.semantic.allowlist import build_allowlist
+from purist.io import load_allowlist
+from purist.semantic import build_allowlist
 
 
 class AllowlistTest(unittest.TestCase):

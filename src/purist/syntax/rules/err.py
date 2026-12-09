@@ -3,14 +3,15 @@
 import ast
 from typing import Final
 
-from purist.config.model import NOT_ROOT, PURE_ZONES, ProjectKind, RaisePolicy, Zone
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import (
+from purist.config import NOT_ROOT, PURE_ZONES, ProjectKind, RaisePolicy, Zone
+from purist.model import Level, RuleMeta
+from purist.semantic import (
     AnyT,
     CallableT,
     LiteralT,
     NamedT,
     NoneT,
+    SemanticView,
     TupleT,
     TypeObjT,
     TypeRef,
@@ -19,7 +20,6 @@ from purist.semantic.facts import (
     UnknownT,
     as_named,
 )
-from purist.semantic.view import SemanticView
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on, on_typed
 

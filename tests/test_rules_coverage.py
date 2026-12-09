@@ -5,9 +5,9 @@ import dataclasses
 import unittest
 from typing import Final, override
 
-from purist.config.model import Config, ProjectKind, Zone
-from purist.semantic.domains import Value
-from purist.syntax.engine import SyntaxRule
+from purist.config import Config, ProjectKind, Zone
+from purist.semantic import Value
+from purist.syntax import SyntaxRule
 from purist.syntax.rules import coverage, shapes, states, sumtypes, variants
 from purist.syntax.values import declaring_field
 from tests.support import DEFAULT_CONFIG, RuleTestCase, run, run_typed, typed_view

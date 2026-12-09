@@ -4,7 +4,7 @@ from types import MappingProxyType
 from typing import Final
 
 from purist.check import Source, check_sources, resolve_models
-from purist.semantic.facts import ClassFacts, TypeFacts
+from purist.semantic import ClassFacts, TypeFacts
 from tests.support import DEFAULT_CONFIG
 
 MODELS: Final = """

@@ -3,9 +3,9 @@
 from types import MappingProxyType
 from typing import Final
 
-from purist.model.rules import RuleMeta
-from purist.suppress.comments import SUPPRESSION_RULES
-from purist.syntax.rules import ALL_RULES
+from purist.model import RuleMeta
+from purist.suppress import SUPPRESSION_RULES
+from purist.syntax import ALL_RULES
 
 RULES_BY_ID: Final = MappingProxyType(
     {

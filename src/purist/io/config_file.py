@@ -10,7 +10,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
-from purist.config.model import Config, ConfigError, ConfigResult, ProjectKind, RaisePolicy
+from purist.config import Config, ConfigError, ConfigResult, ProjectKind, RaisePolicy
 
 _LIST_KEYS: Final = frozenset(
     {

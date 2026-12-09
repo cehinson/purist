@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, final
 
-from purist.config.model import is_within
+from purist.config import is_within
 from purist.semantic.facts import (
     AnyT,
     CallableT,

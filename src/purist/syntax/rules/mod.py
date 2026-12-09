@@ -5,13 +5,9 @@ import dataclasses
 from collections import Counter
 from typing import Final
 
-from purist.config.model import ALL_ZONES, NOT_ROOT, PURE_ZONES
-from purist.model.diagnostics import Diagnostic
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import TypeRef, as_named
-from purist.semantic.properties import with_reason
-from purist.semantic.purity import PurityTable, is_impure
-from purist.semantic.view import SemanticView
+from purist.config import ALL_ZONES, NOT_ROOT, PURE_ZONES
+from purist.model import Diagnostic, Level, RuleMeta
+from purist.semantic import PurityTable, SemanticView, TypeRef, as_named, is_impure, with_reason
 from purist.syntax.autofixes import add_final, bound_by, scope_nodes
 from purist.syntax.callgraph import call_site
 from purist.syntax.context import FileContext, is_main_guard
