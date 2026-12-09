@@ -1,16 +1,8 @@
 import unittest
 from typing import Final
 
-from purist.config.load import parse_config
-from purist.config.model import (
-    Config,
-    ConfigError,
-    ProjectKind,
-    RaisePolicy,
-    Zone,
-    is_test_path,
-    zone_of,
-)
+from purist.config import Config, ConfigError, ProjectKind, RaisePolicy, Zone, is_test_path, zone_of
+from purist.io.config_file import parse_config
 
 
 class ZoneOfTest(unittest.TestCase):

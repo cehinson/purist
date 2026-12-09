@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import final
 
-from purist.model.diagnostics import Diagnostic
+from purist.model import Diagnostic
 from purist.semantic.ownership import Returns
 
 

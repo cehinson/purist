@@ -5,8 +5,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import final
 
-from purist.model.diagnostics import Diagnostic, Edit, Span, sort_key
-from purist.model.lines import split_lines
+from purist.model import Diagnostic, Edit, Span, sort_key, split_lines
 
 
 @final

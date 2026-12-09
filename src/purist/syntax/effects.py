@@ -6,7 +6,7 @@ from enum import Enum
 from types import MappingProxyType
 from typing import Final
 
-from purist.semantic.view import SemanticView
+from purist.semantic import SemanticView
 
 
 class Effect(Enum):

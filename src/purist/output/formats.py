@@ -7,10 +7,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Final, assert_never, final
 
-from purist.model.diagnostics import Diagnostic, Span
-from purist.model.examples import EXAMPLES
-from purist.model.rules import MYPY_RULE_ID, MYPY_TITLE, Level, RuleMeta
-from purist.suppress.baseline import Located
+from purist.model import EXAMPLES, MYPY_RULE_ID, MYPY_TITLE, Diagnostic, Level, RuleMeta, Span
+from purist.suppress import Located
 
 SARIF_SCHEMA: Final = "https://json.schemastore.org/sarif-2.1.0.json"
 

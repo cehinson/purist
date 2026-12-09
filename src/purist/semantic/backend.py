@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Protocol
 
-from purist.model.environment import PythonEnvironment
+from purist.model import PythonEnvironment
 from purist.semantic.facts import TypeFacts
 
 

@@ -2,7 +2,7 @@ import dataclasses
 import unittest
 from typing import Final
 
-from purist.config.model import ProjectKind, Zone
+from purist.config import ProjectKind, Zone
 from purist.syntax.rules import inheritance
 from purist.syntax.rules.inheritance import is_near_miss
 from tests.support import DEFAULT_CONFIG, RuleTestCase, run, run_typed

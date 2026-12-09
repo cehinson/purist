@@ -1,18 +1,9 @@
 import unittest
 from typing import Final
 
-from purist.model.diagnostics import Span
-from purist.semantic.allowlist import build_allowlist
-from purist.semantic.purity import (
-    CallSite,
-    Effect,
-    FunctionNode,
-    Impure,
-    Pure,
-    Unknown,
-    infer_purity,
-    reason_chain,
-)
+from purist.model import Span
+from purist.semantic import CallSite, Effect, FunctionNode, build_allowlist
+from purist.semantic.purity import Impure, Pure, Unknown, infer_purity, reason_chain
 
 SPAN: Final = Span("f.py", 1, 0, 1, 1)
 ALLOW: Final = build_allowlist(("builtins.len", "math.*"))

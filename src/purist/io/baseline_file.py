@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import final
 
-from purist.suppress.baseline import FORMAT_VERSION, Entry, render
+from purist.suppress import FORMAT_VERSION, Entry, render
 
 
 @final

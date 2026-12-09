@@ -6,8 +6,8 @@ from typing import Final
 
 import pytest
 
-from purist.io.allowlist_file import load_allowlist
-from purist.semantic.allowlist import Allowlist
+from purist.io import load_allowlist
+from purist.semantic import Allowlist
 
 # mypy keeps its cache in one SQLite file. Parallel workers sharing it wait on each other's
 # locks (a 0.2s test took over a minute under `-n auto`), so each worker gets its own.

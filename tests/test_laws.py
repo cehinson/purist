@@ -12,43 +12,34 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from purist.check import Source, with_line_text
-from purist.config.load import KNOWN_KEYS, parse_config
-from purist.config.model import Config, ConfigError
+from purist.config import Config, ConfigError
 from purist.fixes import apply_edits
-from purist.io.baseline_file import Listed, read_recorded, write_baseline
-from purist.model.diagnostics import Diagnostic, Edit, Span
-from purist.model.lines import source_lines, split_lines
-from purist.model.rules import is_selected
-from purist.semantic.allowlist import build_allowlist
-from purist.semantic.facts import (
+from purist.io import Listed, read_recorded, write_baseline
+from purist.io.config_file import KNOWN_KEYS, parse_config
+from purist.model import Diagnostic, Edit, Span, is_selected, source_lines, split_lines
+from purist.semantic import (
     AnyT,
     CallableT,
+    CallSite,
     ClassFacts,
+    Effect,
+    FunctionNode,
     LiteralT,
     NamedT,
     NoneT,
     TupleT,
+    TypeJudge,
     TypeObjT,
     TypeRef,
     TypeVarT,
     UnionT,
     UnknownT,
     Variable,
+    build_allowlist,
 )
-from purist.semantic.properties import TypeJudge
-from purist.semantic.purity import (
-    CallSite,
-    Effect,
-    FunctionNode,
-    Impure,
-    Pure,
-    Unknown,
-    infer_purity,
-    reason_chain,
-)
-from purist.suppress.baseline import Entry, fingerprints, render, update
-from purist.suppress.comments import parse_suppressions
-from purist.suppress.diff import parse_unified_diff
+from purist.semantic.purity import Impure, Pure, Unknown, infer_purity, reason_chain
+from purist.suppress import Entry, parse_suppressions, parse_unified_diff, render, update
+from purist.suppress.baseline import fingerprints
 
 SPAN: Final = Span("f.py", 1, 0, 1, 1)
 

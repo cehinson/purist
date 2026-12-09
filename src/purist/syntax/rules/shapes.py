@@ -11,28 +11,29 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, final
 
-from purist.config.model import ALL_ZONES
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.domains import Construction, Value
-from purist.semantic.facts import (
+from purist.config import ALL_ZONES
+from purist.model import Level, RuleMeta
+from purist.semantic import (
     AnyT,
     CallableT,
     ClassFacts,
+    Construction,
     LiteralT,
     NamedT,
     NoneT,
+    SemanticView,
     TupleT,
+    TypeJudge,
     TypeObjT,
     TypeRef,
     TypeVarT,
     UnionT,
     UnknownT,
+    Value,
     as_class_object,
     as_named,
     as_union,
 )
-from purist.semantic.properties import TypeJudge
-from purist.semantic.view import SemanticView
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on_typed
 

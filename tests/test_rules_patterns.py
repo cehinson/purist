@@ -4,8 +4,8 @@ generators, locks across `await`, one-pass iterators, and collections changed un
 import dataclasses
 import unittest
 
-from purist.config.model import Zone
-from purist.syntax.engine import SyntaxRule
+from purist.config import Zone
+from purist.syntax import SyntaxRule
 from purist.syntax.rules import aio, eff, res, use
 from tests.support import DEFAULT_CONFIG, RuleTestCase
 

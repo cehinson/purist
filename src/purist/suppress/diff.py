@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, final
 
-from purist.model.diagnostics import Diagnostic
+from purist.model import Diagnostic
 from purist.suppress.comments import SUP004, Suppression
 
 FILE_HEADER: Final = re.compile(r"^\+\+\+ (?:b/)?(?P<path>.+)$")

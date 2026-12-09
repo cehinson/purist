@@ -11,19 +11,9 @@ from collections.abc import Sequence
 from math import prod
 from typing import Final
 
-from purist.config.model import PURE_ZONES
-from purist.model.diagnostics import Diagnostic
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.coverage import (
-    Columns,
-    Eq,
-    Point,
-    Row,
-    conditions,
-    locations,
-    witnesses,
-)
-from purist.semantic.view import SemanticView
+from purist.config import PURE_ZONES
+from purist.model import Diagnostic, Level, RuleMeta
+from purist.semantic import Columns, Eq, Point, Row, SemanticView, conditions, locations, witnesses
 from purist.syntax.context import FileContext
 from purist.syntax.decisions import Decision, location_key
 from purist.syntax.engine import Diagnostics

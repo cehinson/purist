@@ -11,14 +11,24 @@ from typing import Final
 import pytest
 
 from purist import cli, runner
-from purist.config.load import find_pyproject, load_config, parse_config
-from purist.config.model import Config, ConfigError
-from purist.io import git
-from purist.io.baseline_file import BaselineError, read_baseline, write_baseline
+from purist.config import Config, ConfigError
+from purist.io import (
+    BaselineError,
+    GitError,
+    changed_lines,
+    discover,
+    find_pyproject,
+    git,
+    load_config,
+    load_sources,
+    module_name,
+    read_baseline,
+    relative_display,
+    write_baseline,
+)
+from purist.io.config_file import parse_config
 from purist.io.environment import running_environment
-from purist.io.files import discover, load_sources, module_name, relative_display
-from purist.io.git import GitError, changed_lines
-from purist.model.rules import is_selected
+from purist.model import is_selected
 
 CORE_CODE: Final = "def total(xs: tuple[int, ...]) -> int:\n    print(xs)\n    return sum(xs)\n"
 

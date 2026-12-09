@@ -80,33 +80,42 @@ from mypy.types import (
 )
 
 from purist.backends.columns import mypy_spans
-from purist.io.files import is_under, named_from_roots, relative_display
-from purist.model.diagnostics import Diagnostic, Span, unreachable_cause
-from purist.model.environment import PythonEnvironment
-from purist.model.lines import source_lines
-from purist.model.rules import MYPY_RULE_ID
-from purist.semantic.backend import TypesStopped
-from purist.semantic.facts import (
+from purist.io import is_under, named_from_roots, relative_display
+from purist.model import (
+    MYPY_RULE_ID,
+    Diagnostic,
+    PythonEnvironment,
+    Span,
+    source_lines,
+    unreachable_cause,
+)
+from purist.semantic import (
+    LIMIT,
+    SAME,
     AnyT,
+    Binds,
     CallableT,
     ClassFacts,
     LiteralT,
     ModuleTypes,
     NamedT,
     NoneT,
+    Owner,
     Param,
+    Parameter,
+    Returns,
     Signature,
     SpanKey,
     TupleT,
     TypeFacts,
     TypeObjT,
     TypeRef,
+    TypesStopped,
     TypeVarT,
     UnionT,
     UnknownT,
     Variable,
 )
-from purist.semantic.ownership import LIMIT, SAME, Binds, Owner, Parameter, Returns
 
 EXHAUSTIVE: Final = "exhaustive-match"
 MISSING_IMPORTS: Final = frozenset({"import", "import-not-found", "import-untyped"})

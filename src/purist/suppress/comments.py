@@ -5,10 +5,8 @@ import tokenize
 from dataclasses import dataclass
 from typing import Final, final
 
-from purist.config.model import ALL_ZONES
-from purist.model.diagnostics import Autofix, Diagnostic, Edit, Span, sort_key
-from purist.model.lines import split_lines
-from purist.model.rules import Level, RuleMeta
+from purist.config import ALL_ZONES
+from purist.model import Autofix, Diagnostic, Edit, Level, RuleMeta, Span, sort_key, split_lines
 
 MARKER: Final = re.compile(r"purist\s*:")
 SUPPRESSION: Final = re.compile(

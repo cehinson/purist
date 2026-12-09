@@ -16,10 +16,10 @@ import pytest
 from purist.backends.mypy_backend import MypyBackend
 from purist.catalog import RULES_BY_ID
 from purist.check import Source, check_sources, with_line_text
-from purist.config.model import Config
-from purist.model.diagnostics import Diagnostic
-from purist.output.formats import Style, render_concise, render_json, render_sarif, render_text
-from purist.semantic.allowlist import Allowlist
+from purist.config import Config
+from purist.model import Diagnostic
+from purist.output import Style, render_concise, render_json, render_sarif, render_text
+from purist.semantic import Allowlist
 
 CORPUS: Final = Path(__file__).parent / "corpus"
 # Listed, not globbed, so collecting the tests reads no files.

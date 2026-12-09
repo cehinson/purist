@@ -3,11 +3,9 @@
 import ast
 from typing import Final
 
-from purist.config.model import Zone
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import NamedT
-from purist.semantic.purity import PurityTable, is_blocking_call
-from purist.semantic.view import SemanticView
+from purist.config import Zone
+from purist.model import Level, RuleMeta
+from purist.semantic import NamedT, PurityTable, SemanticView, is_blocking_call
 from purist.syntax.callgraph import call_site
 from purist.syntax.context import FileContext
 from purist.syntax.effects import BLOCKING_CALLS

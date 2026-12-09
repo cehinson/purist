@@ -5,11 +5,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final, final
 
-from purist.config.model import Zone
-from purist.model.diagnostics import Diagnostic, Span, sort_key
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.purity import PurityTable
-from purist.semantic.view import SemanticView
+from purist.config import Zone
+from purist.model import Diagnostic, Level, RuleMeta, Span, sort_key
+from purist.semantic import PurityTable, SemanticView
 from purist.syntax.context import FileContext, main_guard_lines
 
 type Check = Callable[[ast.AST, FileContext], tuple[Diagnostic, ...]]

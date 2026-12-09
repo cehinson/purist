@@ -10,12 +10,9 @@ import ast
 from collections.abc import Iterator, Sequence
 from typing import Final
 
-from purist.config.model import ALL_ZONES
-from purist.model.diagnostics import Diagnostic
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.domains import Value
-from purist.semantic.facts import NamedT, as_named
-from purist.semantic.view import SemanticView
+from purist.config import ALL_ZONES
+from purist.model import Diagnostic, Level, RuleMeta
+from purist.semantic import NamedT, SemanticView, Value, as_named
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on, on_typed
 

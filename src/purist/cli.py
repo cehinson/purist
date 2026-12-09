@@ -21,32 +21,47 @@ from purist.check import (
     source_zone,
     with_line_text,
 )
-from purist.config.model import Config, ConfigError, ProjectKind, unmatched_zones
+from purist.config import Config, ConfigError, ProjectKind, unmatched_zones
 from purist.fixes import Fixed, fix_source
-from purist.io.baseline_file import BaselineError, Hashed, Listed, read_recorded, write_baseline
-from purist.io.files import discover, load_sources, module_name, write_source
-from purist.io.git import GitError, changed_lines
-from purist.io.packages import is_installed
-from purist.model.diagnostics import Diagnostic, sort_key
-from purist.model.environment import PythonEnvironment, PythonNotFound
-from purist.model.lines import split_lines
-from purist.model.rules import MYPY_EXPLAINED, MYPY_RULE_ID, Level, is_selected
-from purist.output.formats import (
+from purist.io import (
+    BaselineError,
+    GitError,
+    Hashed,
+    Listed,
+    changed_lines,
+    discover,
+    is_installed,
+    load_sources,
+    module_name,
+    read_recorded,
+    write_baseline,
+    write_source,
+)
+from purist.model import (
+    MYPY_EXPLAINED,
+    MYPY_RULE_ID,
+    Diagnostic,
+    Level,
+    PythonEnvironment,
+    PythonNotFound,
+    is_selected,
+    sort_key,
+    split_lines,
+)
+from purist.output import (
     PLAIN,
+    Coverage,
     Format,
     Style,
+    coverage_note,
+    fixed_note,
+    incomplete_note,
     render_concise,
     render_json,
     render_rule,
     render_rule_list,
     render_sarif,
     render_text,
-)
-from purist.output.notes import (
-    Coverage,
-    coverage_note,
-    fixed_note,
-    incomplete_note,
     root_note,
     summary,
 )
@@ -63,10 +78,17 @@ from purist.runner import (
     with_inferred_io,
     without_baseline,
 )
-from purist.semantic.facts import TypeFacts
-from purist.suppress.baseline import Entry, Scope, entries, update
-from purist.suppress.comments import parse_suppressions
-from purist.suppress.diff import ChangedLines, new_suppressions, only_changed
+from purist.semantic import TypeFacts
+from purist.suppress import (
+    ChangedLines,
+    Entry,
+    Scope,
+    entries,
+    new_suppressions,
+    only_changed,
+    parse_suppressions,
+    update,
+)
 
 EXIT_CLEAN: Final = 0
 EXIT_VIOLATIONS: Final = 1

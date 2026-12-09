@@ -10,7 +10,8 @@ from pathlib import Path
 from unittest import mock
 
 from purist import cli
-from purist.backends.support import is_supported, mypy_minimum, mypy_requirement
+from purist.backends import is_supported, mypy_requirement
+from purist.backends.support import mypy_minimum
 
 
 class SupportedRangeTest(unittest.TestCase):

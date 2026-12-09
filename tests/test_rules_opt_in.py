@@ -2,9 +2,9 @@ import dataclasses
 import unittest
 from typing import Final
 
-from purist.config.load import parse_config
-from purist.config.model import Config
-from purist.output.formats import render_rule
+from purist.config import Config
+from purist.io.config_file import parse_config
+from purist.output import render_rule
 from purist.syntax.rules import eff, err
 from tests.support import DEFAULT_CONFIG, RuleTestCase
 

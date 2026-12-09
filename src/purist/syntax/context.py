@@ -6,10 +6,9 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import final
 
-from purist.config.model import Config, Zone
-from purist.model.diagnostics import Autofix, Diagnostic, Edit, Span
-from purist.model.rules import RuleMeta
-from purist.semantic.view import SemanticView
+from purist.config import Config, Zone
+from purist.model import Autofix, Diagnostic, Edit, RuleMeta, Span
+from purist.semantic import SemanticView
 from purist.syntax.index import EMPTY_INDEX, ProjectIndex
 from purist.syntax.scopes import FunctionScope, function_scope
 

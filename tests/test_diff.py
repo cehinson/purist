@@ -7,9 +7,9 @@ import unittest
 from pathlib import Path
 from typing import Final, override
 
-from purist.model.diagnostics import Diagnostic, Span
+from purist.model import Diagnostic, Span
+from purist.suppress import new_suppressions, only_changed, parse_unified_diff
 from purist.suppress.comments import Suppression
-from purist.suppress.diff import new_suppressions, only_changed, parse_unified_diff
 from tests.test_cli import run
 
 DIFF: Final = """\

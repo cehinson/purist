@@ -3,7 +3,7 @@
 import unittest
 from typing import Final
 
-from purist.config.model import Zone
+from purist.config import Zone
 from purist.syntax.rules import eff, par
 from tests.support import RuleTestCase, run_typed
 

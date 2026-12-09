@@ -29,10 +29,9 @@ from pygls.lsp.server import LanguageServer
 
 from purist.catalog import rule_meta
 from purist.check import Source
-from purist.config.model import ConfigError
+from purist.config import ConfigError
 from purist.fixes import fix_edits
-from purist.io.baseline_file import BaselineError
-from purist.io.files import discover, load_sources
+from purist.io import BaselineError, discover, load_sources
 from purist.lsp.positions import ENCODINGS, Encoding, Range, to_range
 from purist.lsp.results import (
     FileFindings,
@@ -42,10 +41,14 @@ from purist.lsp.results import (
     typed_only,
     while_editing,
 )
-from purist.model.diagnostics import Diagnostic, Edit
-from purist.model.environment import PythonEnvironment, PythonNotFound
-from purist.model.lines import source_lines
-from purist.model.rules import MYPY_RULE_ID
+from purist.model import (
+    MYPY_RULE_ID,
+    Diagnostic,
+    Edit,
+    PythonEnvironment,
+    PythonNotFound,
+    source_lines,
+)
 from purist.runner import (
     Baseline,
     Project,
@@ -58,7 +61,7 @@ from purist.runner import (
     with_inferred_io,
     without_baseline,
 )
-from purist.syntax.engine import PARSE_ERROR_ID
+from purist.syntax import PARSE_ERROR_ID
 
 DEBOUNCE: Final = 0.3
 """Seconds without typing before the syntax rules run on the text as typed."""

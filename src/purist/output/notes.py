@@ -7,9 +7,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Final, final
 
-from purist.config.model import is_test_path
-from purist.model.diagnostics import Diagnostic
-from purist.model.rules import MYPY_RULE_ID, MYPY_TITLE, RuleMeta
+from purist.config import is_test_path
+from purist.model import MYPY_RULE_ID, MYPY_TITLE, Diagnostic, RuleMeta
 
 TABLE_FROM: Final = 20
 """Above this many findings, the run ends with a table by rule."""

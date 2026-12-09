@@ -4,17 +4,19 @@ import ast
 from collections.abc import Sequence
 from typing import Final
 
-from purist.config.model import ALL_ZONES, NOT_ROOT, PURE_ZONES, ProjectKind, Zone, zone_of
-from purist.model.diagnostics import Diagnostic
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import (
+from purist.config import ALL_ZONES, NOT_ROOT, PURE_ZONES, ProjectKind, Zone, zone_of
+from purist.model import Diagnostic, Level, RuleMeta
+from purist.semantic import (
     AnyT,
     CallableT,
     ClassFacts,
     LiteralT,
     NamedT,
     NoneT,
+    PurityTable,
+    SemanticView,
     TupleT,
+    TypeJudge,
     TypeObjT,
     TypeRef,
     TypeVarT,
@@ -22,9 +24,6 @@ from purist.semantic.facts import (
     UnknownT,
     as_class_object,
 )
-from purist.semantic.properties import TypeJudge
-from purist.semantic.purity import PurityTable
-from purist.semantic.view import SemanticView
 from purist.syntax.callgraph import function_fullname
 from purist.syntax.classes import ancestry, extends_base, methods
 from purist.syntax.context import FileContext

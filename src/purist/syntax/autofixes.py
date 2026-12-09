@@ -4,7 +4,7 @@ names a scope binds. Core."""
 import ast
 from typing import Final
 
-from purist.model.diagnostics import Autofix
+from purist.model import Autofix
 from purist.syntax.context import FileContext
 
 NESTED_SCOPES: Final = (

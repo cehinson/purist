@@ -1,7 +1,7 @@
 import unittest
 
-from purist.config.model import Config, Zone
-from purist.syntax.engine import run_syntax_rules
+from purist.config import Config, Zone
+from purist.syntax import run_syntax_rules
 from purist.syntax.rules import lay
 from tests.support import RuleTestCase, make_context, run
 

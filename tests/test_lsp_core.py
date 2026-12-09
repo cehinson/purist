@@ -9,7 +9,7 @@ from typing import Final
 from purist.catalog import RULES_BY_ID
 from purist.lsp.positions import Position, Range, to_position, to_range, units
 from purist.lsp.results import FileFindings, by_path, changed, typed_only, while_editing
-from purist.model.diagnostics import Diagnostic, Span
+from purist.model import Diagnostic, Span
 
 RULES_DOC: Final = Path(__file__).parent.parent / "docs" / "RULES.md"
 

@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Final
 
-from purist.model.environment import PythonEnvironment, PythonNotFound
+from purist.model import PythonEnvironment, PythonNotFound
 
 PROBE: Final = (
     "import json, sys; print(json.dumps({'version': list(sys.version_info[:2]), 'path': sys.path}))"

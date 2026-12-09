@@ -6,25 +6,24 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, final
 
-from purist.config.model import ALL_ZONES, ProjectKind, Zone
-from purist.model.diagnostics import Diagnostic
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.domains import domain_of_type
-from purist.semantic.facts import (
+from purist.config import ALL_ZONES, ProjectKind, Zone
+from purist.model import Diagnostic, Level, RuleMeta
+from purist.semantic import (
     AnyT,
     CallableT,
     LiteralT,
     NamedT,
     NoneT,
+    SemanticView,
     TupleT,
+    TypeJudge,
     TypeObjT,
     TypeRef,
     TypeVarT,
     UnionT,
     UnknownT,
+    domain_of_type,
 )
-from purist.semantic.properties import TypeJudge
-from purist.semantic.view import SemanticView
 from purist.syntax.classes import class_entries, resolve_base
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on, on_typed

@@ -5,8 +5,8 @@ import unittest
 from typing import Final
 
 from purist.backends.columns import mypy_spans
-from purist.model.lines import source_lines
-from purist.semantic.facts import SpanKey
+from purist.model import source_lines
+from purist.semantic import SpanKey
 
 
 def _span(source: str, text: str, kind: type[ast.expr] = ast.expr) -> SpanKey:

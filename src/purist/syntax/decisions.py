@@ -16,35 +16,34 @@ from itertools import pairwise
 from types import MappingProxyType
 from typing import Final, final
 
-from purist.semantic.coverage import (
+from purist.semantic import (
+    BOOLS,
     FALSE,
     FLIPPED,
+    FLOATS,
+    INTS,
+    NONE,
     TRUE,
     All,
     AnyOf,
     Compare,
     Condition,
-    Eq,
-    Formula,
-    Not,
-    Op,
-    Table,
-    Truthy,
-    build_table,
-    locations,
-)
-from purist.semantic.domains import (
-    BOOLS,
-    FLOATS,
-    INTS,
-    NONE,
     Domain,
     EnumMember,
+    Eq,
+    Formula,
     Interval,
+    Not,
+    Op,
+    Param,
+    Table,
+    Truthy,
     Value,
+    as_class_object,
+    build_table,
     domain_of_type,
+    locations,
 )
-from purist.semantic.facts import Param, as_class_object
 from purist.syntax.context import FileContext, FunctionNode
 from purist.syntax.values import FIELD_TYPES, field_of, parameter
 

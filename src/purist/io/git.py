@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import final
 
-from purist.suppress.diff import ChangedLines, parse_unified_diff
+from purist.suppress import ChangedLines, parse_unified_diff
 
 
 @final

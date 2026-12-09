@@ -10,9 +10,9 @@ import ast
 from collections.abc import Sequence
 from typing import Final
 
-from purist.config.model import ALL_ZONES, ProjectKind
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.view import SemanticView
+from purist.config import ALL_ZONES, ProjectKind
+from purist.model import Level, RuleMeta
+from purist.semantic import SemanticView
 from purist.syntax.classes import (
     PROTOCOL_BASES,
     abstract_methods,

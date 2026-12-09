@@ -8,7 +8,7 @@ UTF-16 code units unless the client offered UTF-8 or UTF-32.
 from dataclasses import dataclass
 from typing import Final, Literal, final
 
-from purist.model.diagnostics import Span
+from purist.model import Span
 
 type Encoding = Literal["utf-8", "utf-16", "utf-32"]
 ENCODINGS: Final[frozenset[Encoding]] = frozenset({"utf-8", "utf-16", "utf-32"})

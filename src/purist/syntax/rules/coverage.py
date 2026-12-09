@@ -10,10 +10,9 @@ import dataclasses
 from collections.abc import Callable, Iterator, Sequence
 from typing import Final
 
-from purist.config.model import ALL_ZONES
-from purist.model.diagnostics import Diagnostic, unreachable_cause
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.coverage import (
+from purist.config import ALL_ZONES
+from purist.model import Diagnostic, Level, RuleMeta, unreachable_cause
+from purist.semantic import (
     All,
     AnyOf,
     Columns,
@@ -27,14 +26,14 @@ from purist.semantic.coverage import (
     Partition,
     Point,
     Row,
+    SemanticView,
     Table,
     Threshold,
+    Value,
     conditions,
     cut_of,
     locations,
 )
-from purist.semantic.domains import Value
-from purist.semantic.view import SemanticView
 from purist.syntax.context import FileContext, FunctionNode
 from purist.syntax.decisions import COMPARISONS, Decision, Default, DefaultKind, decisions
 from purist.syntax.engine import Diagnostics, SyntaxRule

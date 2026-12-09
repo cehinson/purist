@@ -7,9 +7,9 @@ from typing import Final, override
 
 from purist.backends.mypy_backend import MypyBackend
 from purist.check import Source, semantic_view, type_judge
-from purist.config.model import Zone
-from purist.semantic.purity import FunctionNode
-from purist.syntax.callgraph import function_nodes
+from purist.config import Zone
+from purist.semantic import FunctionNode
+from purist.syntax import function_nodes
 from tests.support import DEFAULT_CONFIG, make_context
 
 SOURCE: Final = """

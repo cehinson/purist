@@ -2,7 +2,7 @@ import dataclasses
 import unittest
 from typing import Final
 
-from purist.config.model import Zone
+from purist.config import Zone
 from purist.syntax.rules import shapes
 from tests.support import DEFAULT_CONFIG, RuleTestCase, run_typed
 

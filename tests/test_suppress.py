@@ -2,8 +2,8 @@ import textwrap
 import unittest
 from typing import Final
 
-from purist.model.diagnostics import Diagnostic, Span
-from purist.suppress.comments import apply_suppressions, parse_suppressions
+from purist.model import Diagnostic, Span
+from purist.suppress import apply_suppressions, parse_suppressions
 
 KNOWN: Final = frozenset({"EFF001", "MOD002"})
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import final
 
-from purist.model.diagnostics import Diagnostic
+from purist.model import Diagnostic
 
 
 @final

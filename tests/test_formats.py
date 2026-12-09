@@ -5,15 +5,8 @@ import json
 from typing import Final
 
 from purist.catalog import RULES_BY_ID
-from purist.model.diagnostics import Autofix, Diagnostic, Span
-from purist.output.formats import (
-    Style,
-    render_concise,
-    render_json,
-    render_rule,
-    render_sarif,
-    render_text,
-)
+from purist.model import Autofix, Diagnostic, Span
+from purist.output import Style, render_concise, render_json, render_rule, render_sarif, render_text
 
 NO_EDITS: Final = Autofix(edits=())
 

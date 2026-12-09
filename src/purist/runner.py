@@ -15,7 +15,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final, final
 
-from purist.backends.support import is_supported, mypy_requirement
+from purist.backends import is_supported, mypy_requirement
 from purist.catalog import KNOWN_IDS
 from purist.check import (
     Analysis,
@@ -25,21 +25,22 @@ from purist.check import (
     imported_tops,
     with_line_text,
 )
-from purist.config.load import find_pyproject, load_config
-from purist.config.model import Config, ConfigError, unknown_rules
-from purist.io.allowlist_file import allowlist_patterns, load_allowlist, with_library_defaults
-from purist.io.baseline_file import BaselineError, read_baseline
-from purist.io.environment import find_environment
-from purist.io.files import source_root_dirs
-from purist.io.packages import read_library_imports
-from purist.model.diagnostics import Diagnostic
-from purist.model.environment import PythonEnvironment, PythonNotFound
-from purist.model.rules import MYPY_RULE_ID
-from purist.semantic.allowlist import Allowlist
-from purist.semantic.backend import TypeBackend, TypesStopped
-from purist.semantic.facts import TypeFacts
-from purist.semantic.io_inference import infer_io_modules
-from purist.suppress.baseline import new_violations
+from purist.config import Config, ConfigError, unknown_rules
+from purist.io import (
+    BaselineError,
+    allowlist_patterns,
+    find_environment,
+    find_pyproject,
+    load_allowlist,
+    load_config,
+    read_baseline,
+    read_library_imports,
+    source_root_dirs,
+    with_library_defaults,
+)
+from purist.model import MYPY_RULE_ID, Diagnostic, PythonEnvironment, PythonNotFound
+from purist.semantic import Allowlist, TypeBackend, TypeFacts, TypesStopped, infer_io_modules
+from purist.suppress import new_violations
 
 MYPY_MISSING: Final = (
     "mypy is not installed; running syntax rules only. Install purist with its `types` "

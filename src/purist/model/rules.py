@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Final, final
 
-from purist.config.model import Zone
+from purist.config import Zone
 
 MYPY_RULE_ID: Final = "MYPY"
 """The ID mypy's own type errors are reported under."""

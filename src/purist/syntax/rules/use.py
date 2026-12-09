@@ -6,16 +6,19 @@ import itertools
 from collections.abc import Iterator
 from typing import Final
 
-from purist.config.model import ALL_ZONES
-from purist.model.diagnostics import Diagnostic
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import (
+from purist.config import ALL_ZONES
+from purist.model import Diagnostic, Level, RuleMeta
+from purist.semantic import (
     AnyT,
     CallableT,
+    CallSite,
     LiteralT,
     NamedT,
     NoneT,
+    PurityTable,
+    SemanticView,
     TupleT,
+    TypeJudge,
     TypeObjT,
     TypeRef,
     TypeVarT,
@@ -25,10 +28,8 @@ from purist.semantic.facts import (
     as_named,
     as_union,
     is_callable,
+    is_pure,
 )
-from purist.semantic.properties import TypeJudge
-from purist.semantic.purity import CallSite, PurityTable, is_pure
-from purist.semantic.view import SemanticView
 from purist.syntax.callgraph import call_site
 from purist.syntax.context import FileContext
 from purist.syntax.effects import MUTATING_METHODS

@@ -4,15 +4,18 @@ import ast
 from collections.abc import Callable, Sequence
 from typing import Final, assert_never
 
-from purist.config.model import ALL_ZONES, PURE_ZONES, Zone
-from purist.model.diagnostics import Diagnostic
-from purist.model.rules import Level, RuleMeta
-from purist.semantic.facts import (
+from purist.config import ALL_ZONES, PURE_ZONES, Zone
+from purist.model import Diagnostic, Level, RuleMeta
+from purist.semantic import (
     AnyT,
     CallableT,
     LiteralT,
     NamedT,
     NoneT,
+    PurityTable,
+    Receiver,
+    Result,
+    SemanticView,
     TupleT,
     TypeObjT,
     TypeRef,
@@ -20,19 +23,13 @@ from purist.semantic.facts import (
     UnionT,
     UnknownT,
     as_named,
-    is_callable,
-)
-from purist.semantic.ownership import Result
-from purist.semantic.purity import (
-    PurityTable,
-    Receiver,
     changes_parameter,
+    is_callable,
     is_impure,
     is_pure,
     receiver_for,
     unwrap,
 )
-from purist.semantic.view import SemanticView
 from purist.syntax.callgraph import call_site, decorator_site, function_fullname, receiver_of
 from purist.syntax.context import FileContext
 from purist.syntax.effects import CALL_EFFECTS, EFFECTFUL_CALLS, Effect, parameter_mutation

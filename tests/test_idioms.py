@@ -7,8 +7,8 @@ import unittest
 from typing import Final
 
 from purist.check import Source, check_sources, source_zone
-from purist.config.model import Config, Zone
-from purist.io.allowlist_file import with_library_defaults
+from purist.config import Config, Zone
+from purist.io import with_library_defaults
 from purist.syntax.rules import di, imm, mod, par, sumtypes
 from tests.support import RuleTestCase, run, run_typed
 
