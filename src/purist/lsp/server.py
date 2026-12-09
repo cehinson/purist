@@ -43,6 +43,7 @@ from purist.lsp.results import (
     while_editing,
 )
 from purist.model.diagnostics import Diagnostic, Edit
+from purist.model.environment import PythonEnvironment, PythonNotFound
 from purist.model.lines import source_lines
 from purist.model.rules import MYPY_RULE_ID
 from purist.runner import (
@@ -50,6 +51,7 @@ from purist.runner import (
     Project,
     check_project,
     load_project,
+    python_environment,
     read_project_baseline,
     type_facts,
     version,
@@ -329,8 +331,14 @@ def saved_check(project: Project) -> SavedCheck | str:
         return baseline.message
     files = discover((root,), root, config)
     sources, read_errors = load_sources(files, root, config)
-    types = type_facts(files, project, fast=False)
-    checked = with_inferred_io(project, sources, fast=types.facts is None)
+    python = python_environment(project, None)
+    match python:
+        case PythonNotFound(message=message):
+            return message
+        case PythonEnvironment():
+            pass
+    types = type_facts(files, project, python)
+    checked = with_inferred_io(project, sources, types.python)
     typed = (*read_errors, *check_project(checked, sources, types.facts).diagnostics)
     syntax = typed if types.facts is None else check_project(checked, sources, None).diagnostics
     shown = without_baseline(typed, sources, baseline)

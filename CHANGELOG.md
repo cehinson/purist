@@ -3,6 +3,17 @@
 All notable changes to purist. Versions follow [semantic versioning](https://semver.org/);
 before 1.0, a minor version may add rules or change what a rule reports.
 
+## Unreleased
+
+### Changes
+
+- Runs as a tool (`uv tool install "purist[types]"`) against any project: the type tier
+  and library I/O inference use the project's environment, not purist's own. It is
+  `--python PATH`, else `$VIRTUAL_ENV`, else the project's `.venv`. mypy checks for that
+  environment's Python version unless the project's mypy configuration sets one.
+- A mypy plugin purist can't import no longer stops the type tier: purist checks without
+  it and says how to install it next to purist.
+
 ## 0.8.1
 
 ### Packaging

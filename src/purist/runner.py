@@ -1,18 +1,19 @@
 """Running a check: the steps the command line and the language server share. Composition
 root, with them.
 
-Finding the project, running the type tier, and checking a set of sources. What goes
-wrong comes back as values for the caller to show: the command line writes to stderr,
-the language server sends a message to the editor.
+Finding the project and its Python environment, running the type tier, and checking a
+set of sources. What goes wrong comes back as values for the caller to show: the command
+line writes to stderr, the language server sends a message to the editor.
 """
 
 import dataclasses
 import importlib.metadata
 import importlib.util
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import final
+from typing import Final, final
 
 from purist.backends.support import is_supported, mypy_requirement
 from purist.catalog import KNOWN_IDS
@@ -28,15 +29,22 @@ from purist.config.load import find_pyproject, load_config
 from purist.config.model import Config, ConfigError, unknown_rules
 from purist.io.allowlist_file import allowlist_patterns, load_allowlist, with_library_defaults
 from purist.io.baseline_file import BaselineError, read_baseline
+from purist.io.environment import find_environment
 from purist.io.files import source_root_dirs
 from purist.io.packages import read_library_imports
 from purist.model.diagnostics import Diagnostic
+from purist.model.environment import PythonEnvironment, PythonNotFound
 from purist.model.rules import MYPY_RULE_ID
 from purist.semantic.allowlist import Allowlist
 from purist.semantic.backend import TypeBackend, TypesStopped
 from purist.semantic.facts import TypeFacts
 from purist.semantic.io_inference import infer_io_modules
 from purist.suppress.baseline import new_violations
+
+MYPY_MISSING: Final = (
+    "mypy is not installed; running syntax rules only. Install purist with its `types` "
+    "extra: `uv tool install 'purist[types]'`, or `pip install 'purist[types]'`"
+)
 
 
 @final
@@ -53,10 +61,12 @@ class Project:
 @dataclass(frozen=True, slots=True)
 class Types:
     """The type tier's facts, None when it didn't run, and what to tell the user about it:
-    mypy missing, untested, or failed."""
+    mypy missing, untested, or failed. `python` is the environment the facts come from,
+    None without facts."""
 
     facts: TypeFacts | None
     notes: tuple[str, ...] = ()
+    python: PythonEnvironment | None = None
 
 
 @final
@@ -84,21 +94,35 @@ def load_project(start: Path) -> Project | ConfigError:
             return Project(pyproject.parent, with_library_defaults(config))
 
 
-def type_facts(files: tuple[Path, ...], project: Project, *, fast: bool) -> Types:
-    """Run the type backend, unless asked not to or mypy is not installed."""
-    if fast or not files:
+def python_environment(
+    project: Project, requested: Path | None
+) -> PythonEnvironment | PythonNotFound:
+    """The environment to check the project against: `requested` (`--python`), else the
+    active virtual environment, else the project's `.venv`, else purist's own."""
+    active = os.environ.get("VIRTUAL_ENV")
+    return find_environment(
+        project.root, requested=requested, active=Path(active) if active else None
+    )
+
+
+def type_facts(
+    files: tuple[Path, ...], project: Project, python: PythonEnvironment | None
+) -> Types:
+    """Run the type backend against the project's `python` environment, unless there is
+    none (asked for syntax rules only) or mypy is not installed."""
+    if python is None or not files:
         return Types(None)
     if importlib.util.find_spec("mypy") is None:
-        return Types(None, ("mypy is not installed; running syntax rules only",))
+        return Types(None, (MYPY_MISSING,))
     version = importlib.metadata.version("mypy")
     if is_supported(version):
-        return _checked(files, project)
+        return _checked(files, project, python)
     untested = (
         f"mypy {version} is untested; purist supports mypy{mypy_requirement()}. Trying it anyway."
     )
     try:
-        checked = _checked(files, project)
-        return Types(checked.facts, (untested, *checked.notes))
+        checked = _checked(files, project, python)
+        return dataclasses.replace(checked, notes=(untested, *checked.notes))
     # A crash handler for the callers' entry points: a mypy whose internals changed must
     # not stop the syntax tier.
     except Exception as error:  # noqa: BLE001
@@ -109,15 +133,20 @@ def type_facts(files: tuple[Path, ...], project: Project, *, fast: bool) -> Type
         return Types(None, (untested, failed))
 
 
-def with_inferred_io(project: Project, sources: tuple[Source, ...], *, fast: bool) -> Project:
-    """Add the library modules found to do I/O by their imports to `io_modules`. Reading
-    the libraries takes a moment, so only the full (typed) check does it, and what it read
-    is cached in the project."""
-    if fast:
+def with_inferred_io(
+    project: Project, sources: tuple[Source, ...], python: PythonEnvironment | None
+) -> Project:
+    """Add the library modules of the `python` environment found to do I/O by their
+    imports to `io_modules`. Reading the libraries takes a moment, so only the full (typed)
+    check does it, passing the environment its types came from, and what it read is cached
+    in the project."""
+    if python is None:
         return project
     config = project.config
     names = config.first_party | frozenset(s.module.split(".", maxsplit=1)[0] for s in sources)
-    graph = read_library_imports(imported_tops(sources), names, cache=project.root)
+    graph = read_library_imports(
+        imported_tops(sources), names, python.search_path, cache=project.root
+    )
     inferred = config.io_modules | infer_io_modules(graph).keys()
     return Project(project.root, dataclasses.replace(config, io_modules=inferred))
 
@@ -172,21 +201,21 @@ def version() -> str:
         return "unknown"
 
 
-def _checked(files: tuple[Path, ...], project: Project) -> Types:
+def _checked(files: tuple[Path, ...], project: Project, python: PythonEnvironment) -> Types:
     """The type tier's facts, or why it stopped. A stop is the project's to fix (two files
     with one module name, a syntax error), so it is said, not hidden."""
     try:
-        facts = _analyze(files, project)
+        facts = _analyze(files, project, python)
     except TypesStopped as stopped:
         return Types(None, (f"the type tier stopped: {stopped}; running syntax rules only",))
-    return Types(facts, facts.notes)
+    return Types(facts, facts.notes, python)
 
 
-def _analyze(files: tuple[Path, ...], project: Project) -> TypeFacts:
+def _analyze(files: tuple[Path, ...], project: Project, python: PythonEnvironment) -> TypeFacts:
     from purist.backends.mypy_backend import MypyBackend  # noqa: PLC0415 (mypy is optional)
 
     backend: TypeBackend = MypyBackend()
     config, root = project.config, project.root
     roots = source_root_dirs(root, config)
     names = allowlist_patterns(config.pure_functions)
-    return backend.analyze(files, root, search_paths=roots, names=names)
+    return backend.analyze(files, root, search_paths=roots, names=names, python=python)

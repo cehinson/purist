@@ -26,7 +26,9 @@ from purist.fixes import Fixed, fix_source
 from purist.io.baseline_file import BaselineError, Hashed, Listed, read_recorded, write_baseline
 from purist.io.files import discover, load_sources, module_name, write_source
 from purist.io.git import GitError, changed_lines
+from purist.io.packages import is_installed
 from purist.model.diagnostics import Diagnostic, sort_key
+from purist.model.environment import PythonEnvironment, PythonNotFound
 from purist.model.lines import split_lines
 from purist.model.rules import MYPY_EXPLAINED, MYPY_RULE_ID, Level, is_selected
 from purist.output.formats import (
@@ -50,9 +52,11 @@ from purist.output.notes import (
 )
 from purist.runner import (
     Project,
+    Types,
     allowlist,
     check_project,
     load_project,
+    python_environment,
     read_project_baseline,
     type_facts,
     version,
@@ -138,13 +142,32 @@ def _run_in(project: Project, args: argparse.Namespace) -> int:
                     'purist: set `baseline = "purist-baseline.json"` in [tool.purist] first\n'
                 )
                 return EXIT_ERROR
-            sources, _ = load_sources(files, root, config)
-            facts = _type_facts(files, project, fast=args.fast)
-            sys.stderr.write(coverage_note(_coverage(facts, sources, config)))
-            project = with_inferred_io(project, sources, fast=facts is None)
-            return _baseline(project, sources, facts, args)
+            match _python(project, args):
+                case PythonNotFound(message=message):
+                    sys.stderr.write(f"purist: {message}\n")
+                    return EXIT_ERROR
+                case PythonEnvironment() | None as python:
+                    sources, _ = load_sources(files, root, config)
+                    types = _type_facts(files, project, python)
+                    sys.stderr.write(coverage_note(_coverage(types, sources, config)))
+                    project = with_inferred_io(project, sources, types.python)
+                    return _baseline(project, sources, types.facts, args)
         case _:
-            return _check(project, files, args)
+            match _python(project, args):
+                case PythonNotFound(message=message):
+                    sys.stderr.write(f"purist: {message}\n")
+                    return EXIT_ERROR
+                case PythonEnvironment() | None as python:
+                    return _check(project, files, python, args)
+
+
+def _python(
+    project: Project, args: argparse.Namespace
+) -> PythonEnvironment | PythonNotFound | None:
+    """The environment to check against; None with `--fast`, which needs none."""
+    if args.fast:
+        return None
+    return python_environment(project, args.python)
 
 
 def _in_diff(
@@ -181,17 +204,21 @@ def _warn_about_files(
 
 
 def _type_facts(
-    files: tuple[Path, ...], project: Project, *, fast: bool, notes: bool = True
-) -> TypeFacts | None:
+    files: tuple[Path, ...],
+    project: Project,
+    python: PythonEnvironment | None,
+    *,
+    notes: bool = True,
+) -> Types:
     """Run the type tier, telling the user on stderr what kept it from running."""
-    types = type_facts(files, project, fast=fast)
+    types = type_facts(files, project, python)
     if notes:
         sys.stderr.writelines(f"purist: {note}\n" for note in types.notes)
-    return types.facts
+    return types
 
 
 def _coverage(
-    facts: TypeFacts | None,
+    types: Types,
     sources: tuple[Source, ...],
     config: Config,
     calls: UntypedCalls | None = None,
@@ -200,11 +227,12 @@ def _coverage(
     the share of calls it has types for, and the imported packages mypy can't find, split
     by why. Names that are the project's own modules (test fixtures put on the path by the
     tests) are no package anyone can install. Without the type tier, nothing to say."""
-    if facts is None:
+    facts, python = types.facts, types.python
+    if facts is None or python is None:
         return Coverage(None)
     own = config.first_party | frozenset(part for s in sources for part in s.module.split("."))
     unresolved = sorted(facts.unresolved - own)
-    installed = tuple(name for name in unresolved if importlib.util.find_spec(name) is not None)
+    installed = tuple(name for name in unresolved if is_installed(name, python.search_path))
     return Coverage(
         untyped_share=None if calls is None else calls.share,
         missing=tuple(name for name in unresolved if name not in installed),
@@ -215,6 +243,7 @@ def _coverage(
 def _check(
     project: Project,
     files: tuple[Path, ...],
+    python: PythonEnvironment | None,
     args: argparse.Namespace,
     fixed: tuple[Diagnostic, ...] | None = None,
 ) -> int:
@@ -222,11 +251,11 @@ def _check(
     fixed files again: the notes on what couldn't be checked were already given."""
     first = fixed is None
     sources, read_errors = load_sources(files, project.root, project.config)
-    facts = _type_facts(files, project, fast=args.fast, notes=first)
-    inferred = with_inferred_io(project, sources, fast=facts is None)
+    types = _type_facts(files, project, python, notes=first)
+    inferred = with_inferred_io(project, sources, types.python)
     root, config = inferred.root, inferred.config
-    checked = check_project(inferred, sources, facts, whole_project=not args.paths)
-    coverage = _coverage(facts, sources, config, checked.analysis.untyped_calls())
+    checked = check_project(inferred, sources, types.facts, whole_project=not args.paths)
+    coverage = _coverage(types, sources, config, checked.analysis.untyped_calls())
     if first:
         sys.stderr.write(coverage_note(coverage))
     diagnostics = (*read_errors, *checked.diagnostics)
@@ -249,7 +278,7 @@ def _check(
         if args.dry_run:
             return _show_fixes(fixes)
         if fixes:
-            return _write_fixes(project, files, fixes, args)
+            return _write_fixes(project, files, python, fixes, args)
         fixed = ()
     told = summary(
         shown,
@@ -296,6 +325,16 @@ def _report(
             sys.stderr.write(aside)
             return EXIT_CLEAN
     return EXIT_VIOLATIONS if shown else EXIT_CLEAN
+
+
+def _add_python_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--python",
+        metavar="PATH",
+        type=Path,
+        help="the project's Python interpreter or virtual environment, where its packages "
+        "are installed (default: the active virtual environment, else .venv in the project)",
+    )
 
 
 def _rule_codes(text: str) -> tuple[str, ...]:
@@ -354,6 +393,7 @@ def _show_fixes(fixes: tuple[tuple[Source, Fixed], ...]) -> int:
 def _write_fixes(
     project: Project,
     files: tuple[Path, ...],
+    python: PythonEnvironment | None,
     fixes: tuple[tuple[Source, Fixed], ...],
     args: argparse.Namespace,
 ) -> int:
@@ -365,7 +405,7 @@ def _write_fixes(
             sys.stderr.write(f"purist: {error}\n")
             return EXIT_ERROR
     fixed = tuple(diagnostic for _, result in fixes for diagnostic in result.fixed)
-    return _check(project, files, args, fixed)
+    return _check(project, files, python, args, fixed)
 
 
 def _plural(count: int, noun: str) -> str:
@@ -546,6 +586,7 @@ examples:
   purist check --diff origin/main    only lines this branch changed; no new suppressions
   purist check --fix                 apply safe fixes (`Final`, unused suppressions, ...)
   purist check --fix --dry-run       show the fixes as a diff; change nothing
+  purist check --python ../env       types from another environment's packages
 """
 BASELINE_EXAMPLES: Final = """\
 examples:
@@ -586,6 +627,7 @@ def _parser() -> argparse.ArgumentParser:
         help="output format (default: text)",
     )
     check.add_argument("--fast", action="store_true", help="syntax rules only; skip mypy")
+    _add_python_argument(check)
     check.add_argument(
         "--no-baseline", action="store_true", help="also report problems in the baseline"
     )
@@ -632,6 +674,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     baseline.add_argument("paths", nargs="*", metavar="PATH", help="files or directories")
     baseline.add_argument("--fast", action="store_true", help="syntax rules only; skip mypy")
+    _add_python_argument(baseline)
     baseline.add_argument("--dry-run", action="store_true", help="show the result; write nothing")
     baseline.add_argument(
         "--add", action="store_true", help="add new problems to an existing baseline"
@@ -648,8 +691,8 @@ def _parser() -> argparse.ArgumentParser:
         "server",
         help="run the language server, for editors",
         description="Speak the Language Server Protocol on stdin and stdout, so an editor "
-        "shows purist's findings and fixes as you work. Run it from the project's "
-        "environment, so mypy sees the project's packages. Needs `purist[lsp]`.",
+        "shows purist's findings and fixes as you work. Each project is checked against "
+        "the active virtual environment, else its `.venv`. Needs `purist[lsp]`.",
     )
     server.add_argument(
         "--stdio", action="store_true", help="use stdin and stdout (the default and only way)"

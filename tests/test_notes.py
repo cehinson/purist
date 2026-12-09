@@ -104,8 +104,8 @@ class CoverageNoteTest(unittest.TestCase):
             note,
             "purist: types for 75% of calls. mypy can't find 10 imported packages: p0, p1, "
             "p2, p3, p4, p5, p6, p7, …. 1 package installed without type information: lib "
-            "(add their stubs, `types-...`). Install the project's dependencies where "
-            "purist runs to check the rest.\n",
+            "(add their stubs, `types-...`). Install the project's dependencies in its "
+            "environment (or point `--python` at one that has them) to check the rest.\n",
         )
 
     def test_incomplete_note_closes_the_run(self) -> None:
@@ -113,15 +113,15 @@ class CoverageNoteTest(unittest.TestCase):
         self.assertEqual(
             incomplete_note(Coverage(0.18, ("fastapi", "httpx"), ("yaml",))),
             "Results may be incomplete (types for 82% of calls, mypy can't find 2 "
-            "packages, 1 package without types). Install the project's dependencies where "
-            "purist runs to check everything.\n",
+            "packages, 1 package without types). Install the project's dependencies in "
+            "its environment to check everything.\n",
         )
 
     def test_incomplete_note_with_only_a_low_share(self) -> None:
         self.assertEqual(
             incomplete_note(Coverage(0.3)),
             "Results may be incomplete (types for 70% of calls). Install the project's "
-            "dependencies where purist runs to check everything.\n",
+            "dependencies in its environment to check everything.\n",
         )
 
     def test_low_share_still_names_packages(self) -> None:
@@ -132,8 +132,8 @@ class CoverageNoteTest(unittest.TestCase):
         self.assertEqual(
             stubs,
             "purist: 2 packages installed without type information: b, c (add their stubs, "
-            "`types-...`). Install the project's dependencies where purist runs to check "
-            "the rest.\n",
+            "`types-...`). Install the project's dependencies in its environment (or point "
+            "`--python` at one that has them) to check the rest.\n",
         )
 
 

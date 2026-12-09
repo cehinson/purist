@@ -7,6 +7,7 @@ from typing import Final, override
 
 from purist.backends.mypy_backend import MypyBackend, _stop_reason
 from purist.config.model import Config
+from purist.io.environment import running_environment
 from purist.runner import Project, type_facts
 from purist.semantic.backend import TypesStopped
 from purist.semantic.facts import (
@@ -219,7 +220,8 @@ class MypyBackendTest(unittest.TestCase):
             root = Path(directory)
             (root / "broken.py").write_text("def f(:\n", encoding="utf-8")
             (root / "good.py").write_text("import broken\n", encoding="utf-8")
-            types = type_facts((root / "good.py",), Project(root, Config()), fast=False)
+            python = running_environment()
+            types = type_facts((root / "good.py",), Project(root, Config()), python)
         self.assertIsNone(types.facts)
         (note,) = types.notes
         self.assertTrue(note.startswith("the type tier stopped: broken.py: "), note)

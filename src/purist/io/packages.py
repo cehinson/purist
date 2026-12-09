@@ -1,7 +1,8 @@
 """Read the imports of installed libraries, for I/O inference. Shell.
 
-Libraries are found with `importlib.util.find_spec` on top-level names only, which looks
-on `sys.path` without importing anything, and their files are parsed, never run.
+Libraries are found by top-level name on the project's search path (the `sys.path` of its
+interpreter, which may not be purist's), without importing anything, and their files are
+parsed, never run.
 
 Parsing a large library takes a while, so what was read is kept in a cache file in the
 project (`.purist_cache/`). A library is read again when any of its files changes size
@@ -10,7 +11,7 @@ or modification time, which covers upgrades and editable installs.
 
 import ast
 import hashlib
-import importlib.util
+import importlib.machinery
 import json
 import sys
 from collections.abc import Iterable, Mapping
@@ -29,15 +30,18 @@ type Entry = tuple[str, Modules]
 
 
 def read_library_imports(
-    tops: Iterable[str], first_party: frozenset[str], cache: Path | None = None
+    tops: Iterable[str],
+    first_party: frozenset[str],
+    search_path: tuple[Path, ...],
+    cache: Path | None = None,
 ) -> MappingProxyType[str, tuple[str, ...]]:
-    """What each module of the given top-level libraries imports by absolute name
-    (`from a import b` gives `a.b`). The standard library and the project are skipped.
-    With `cache`, the project directory, libraries read before and unchanged since are
-    taken from its cache file."""
+    """What each module of the given top-level libraries, found on `search_path`, imports
+    by absolute name (`from a import b` gives `a.b`). The standard library and the project
+    are skipped. With `cache`, the project directory, libraries read before and unchanged
+    since are taken from its cache file."""
     skip = first_party | frozenset(sys.stdlib_module_names)
     known = {} if cache is None else _read_cache(cache)
-    entries = {top: _entry(top, known.get(top)) for top in sorted(set(tops) - skip)}
+    entries = {top: _entry(top, search_path, known.get(top)) for top in sorted(set(tops) - skip)}
     if cache is not None and any(known.get(top) != entry for top, entry in entries.items()):
         _write_cache(cache, {**known, **entries})
     return MappingProxyType(
@@ -45,20 +49,31 @@ def read_library_imports(
     )
 
 
-def _entry(top: str, cached: Entry | None) -> Entry:
-    sources = _sources(top)
+def is_installed(top: str, search_path: tuple[Path, ...]) -> bool:
+    """Whether the top-level module `top` is on `search_path`."""
+    return _find(top, search_path) is not None
+
+
+def _entry(top: str, search_path: tuple[Path, ...], cached: Entry | None) -> Entry:
+    sources = _sources(top, search_path)
     key = _fingerprint(path for path, _ in sources)
     if cached is not None and cached[0] == key:
         return cached
     return key, tuple(m for path, roots in sources for m in _module(path, top, roots))
 
 
-def _sources(top: str) -> tuple[tuple[Path, tuple[Path, ...]], ...]:
-    """The library's source files, each with the package directories it may be under."""
+def _find(top: str, search_path: tuple[Path, ...]) -> importlib.machinery.ModuleSpec | None:
+    """Where `top` would be imported from, on `search_path` rather than purist's own
+    `sys.path`."""
     try:
-        spec = importlib.util.find_spec(top)
+        return importlib.machinery.PathFinder.find_spec(top, [str(p) for p in search_path])
     except (ImportError, ValueError):
-        return ()
+        return None
+
+
+def _sources(top: str, search_path: tuple[Path, ...]) -> tuple[tuple[Path, tuple[Path, ...]], ...]:
+    """The library's source files, each with the package directories it may be under."""
+    spec = _find(top, search_path)
     if spec is None:
         return ()
     roots = tuple(Path(p) for p in spec.submodule_search_locations or ())

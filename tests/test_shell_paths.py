@@ -15,6 +15,7 @@ from purist.config.load import find_pyproject, load_config, parse_config
 from purist.config.model import Config, ConfigError
 from purist.io import git
 from purist.io.baseline_file import BaselineError, read_baseline, write_baseline
+from purist.io.environment import running_environment
 from purist.io.files import discover, load_sources, module_name, relative_display
 from purist.io.git import GitError, changed_lines
 from purist.model.rules import is_selected
@@ -424,6 +425,6 @@ def test_untyped_calls_counted_by_module(tmp_path: Path) -> None:
     assert isinstance(project, runner.Project)
     files = discover((root,), root, project.config)
     sources, _ = load_sources(files, root, project.config)
-    facts = runner.type_facts(files, project, fast=False).facts
+    facts = runner.type_facts(files, project, running_environment()).facts
     calls = runner.check_project(project, sources, facts).analysis.untyped_calls()
     assert ("app.store", 1) in calls.by_module, calls

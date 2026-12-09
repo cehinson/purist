@@ -30,9 +30,23 @@ pip install "purist[types]"
 
 - The `types` extra installs mypy.
 - The `lsp` extra installs pygls, for the language server that editors use (see [Editors](https://github.com/cehinson/purist#editors)).
-- Install purist in the project's own environment, not as a global tool. mypy can only see packages installed next to it.
 - Without mypy, only the rules that don't need types run.
 - Needs Python 3.12 or newer. Code that uses newer syntax needs purist run on that newer Python.
+
+### As a tool, for any project
+
+To check projects without adding purist to them, install it once as a tool:
+
+```sh
+uv tool install "purist[types,lsp]"
+```
+
+purist checks each project against the project's own environment: `--python PATH` (an
+interpreter or a virtual environment), else the active virtual environment
+(`$VIRTUAL_ENV`), else `.venv` in the project, else purist's own. mypy plugins are the
+exception: mypy loads them into purist's process, so install the ones the project uses
+next to purist, e.g. `uv tool install "purist[types]" --with pydantic`. purist says which
+plugin is missing; without it, the rest of the types still work.
 
 ## Getting started
 
@@ -191,8 +205,9 @@ show its findings as you work, and offer its fixes as quick fixes. Install the e
 uv add --dev "purist[types,lsp]"
 ```
 
-Run the server from **the project's own environment** (`.venv/bin/purist`), so mypy can
-see the project's packages.
+Run the server from the project's environment (`.venv/bin/purist`), or install purist as
+a tool and run `purist` from `PATH`: either way, each project is checked against its
+active virtual environment, else its `.venv`.
 
 - The rules that need types run when the server starts and each time you save, over the
   whole project, so a change in one file updates the findings in the files that use it.
