@@ -1,9 +1,7 @@
 """What a function's names refer to, worked out once per function. Core.
 
-Rules and the call graph ask the same questions about a function many times (who owns the
-values its names refer to, whose object a call runs on, which of its nodes run when it
-runs). Each answer needs a walk over the function's body, so `FunctionScope` holds them
-all, built once.
+Rules and the call graph ask the same questions many times, and each needs a walk over
+the body, so `FunctionScope` holds the answers.
 """
 
 import ast
@@ -121,13 +119,9 @@ def _local_names(func: Function, nodes: tuple[ast.AST, ...]) -> frozenset[str]:
 
 
 def _executed_nodes(func: Function, nodes: tuple[ast.AST, ...]) -> tuple[ast.AST, ...]:
-    """The nodes of `func` whose effects count as its own.
-
-    A nested function that `func` only defines and returns, or never refers to (a factory,
-    a decorator's wrapper, a handler registered by a decorator), doesn't run when `func`
-    runs, so its body is left out; its decorators and defaults still run. A nested function
-    that is called, passed on, or stored might run, so its body counts.
-    """
+    """The nodes of `func` whose effects count as its own. A nested function it only
+    defines and returns, or never uses, doesn't run with it (its decorators and defaults
+    do); one that is called, passed on or stored might, so it counts."""
     deferred = _deferred_functions(func, nodes)
     if not deferred:
         return nodes

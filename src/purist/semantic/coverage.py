@@ -1,11 +1,8 @@
 """Decision tables: which states reach which branch. Core.
 
-A decision's branches are formulas of conditions on locations. Each location's domain is
-cut into partitions (equivalence classes) that every condition in the decision treats
-alike, so the table is exact. The table is never listed out: Maranget's usefulness check
-("Warnings for pattern matching", JFP 2007), which OCaml and Rust use for `match`, splits
-one column at a time, only along partitions some row tells apart, and returns witnesses:
-compact descriptions of the states that reach a row.
+Each location's domain is cut into partitions every condition treats alike, so the table
+is exact without being listed: Maranget's usefulness check ("Warnings for pattern
+matching", JFP 2007) splits one column at a time and returns witnesses.
 """
 
 from __future__ import annotations
@@ -490,10 +487,8 @@ class Table:
         return not any(witnesses(self.excluded, row) for row in self.branches[index])
 
     def allows(self, index: int) -> bool:
-        """The domains alone allow branch `index`: some value of each location makes its
-        test true. When they don't, the types rule it out, which is the type checker's
-        business (mypy's `warn_unreachable`), and often a check meant for untyped
-        callers."""
+        """The domains alone allow branch `index`. When they don't, the types rule it out,
+        which is mypy's business (`warn_unreachable`)."""
         return bool(self.branches[index])
 
     def to_default(self) -> tuple[Row, ...]:

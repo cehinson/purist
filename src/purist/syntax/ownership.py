@@ -1,9 +1,7 @@
 """Who owns the values a function works with (`semantic.ownership`), from its syntax. Core.
 
-Each name gets one owner for the whole function, from all the places that bind it,
-without regard to order: their common base with the freshest layers, or the function's
-own when the bases differ. Bindings may refer to each other (`node = node.next`), so they
-are worked out together until nothing changes.
+Each name gets one owner from all its bindings, order aside: their common base with the
+freshest layers, or the function's own if bases differ, worked out to a fixpoint.
 """
 
 import ast

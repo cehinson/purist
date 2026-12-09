@@ -1,9 +1,7 @@
 """Flow-sensitive tracking of "tainted" local names through one function body. Core.
 
-A `Tracker` says which assignments taint a name and which returned, yielded, or stored
-values are a problem. The walk follows statements in order, merges branches, and runs loop
-bodies twice so that taint created late in a loop reaches its start. Nested functions and
-classes are separate scopes and are not entered.
+A `Tracker` says which assignments taint a name and which uses are a problem. Branches
+merge, loop bodies run twice, and nested scopes aren't entered.
 """
 
 import ast

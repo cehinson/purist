@@ -273,10 +273,8 @@ def _is_type_expression(value: ast.expr, ctx: FileContext) -> bool:
 
 
 def _rebound_names(tree: ast.Module) -> frozenset[str]:
-    """Module-level names bound more than once, or declared `global` anywhere.
-
-    `Final` on these would be a type error, so MOD002 offers no autofix for them.
-    """
+    """Module-level names bound more than once, or declared `global`: `Final` on them
+    would be a type error, so MOD002 has no autofix there."""
     counts = Counter(name for node in scope_nodes(tree) for name in bound_by(node))
     declared = {
         name for node in ast.walk(tree) if isinstance(node, ast.Global) for name in node.names
@@ -285,11 +283,8 @@ def _rebound_names(tree: ast.Module) -> frozenset[str]:
 
 
 def _declared_for_type_checking(tree: ast.Module) -> frozenset[str]:
-    """Names bound in a top-level `if TYPE_CHECKING:` body.
-
-    `if TYPE_CHECKING: import x` / `else: x = load()` gives the checker a type for a value
-    built at runtime; `Final` on the runtime binding would clash with the import.
-    """
+    """Names bound in a top-level `if TYPE_CHECKING:` body, where `Final` on the runtime
+    binding in `else` would clash with the import."""
     return frozenset(
         name
         for stmt in tree.body

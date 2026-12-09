@@ -1,9 +1,8 @@
 """SUM006 and SUM007: fields that hold one of a few cases. Core.
 
-A `str` field compared with a fixed set of strings, and two optional fields of which only
-one may be set, are both a closed set of cases written in a way the type checker can't
-see. As a `Literal`, an `Enum`, or a union of classes, a typo becomes a type error and every
-`match` on it is checked for exhaustiveness.
+A `str` field compared with fixed strings, or two optional fields of which one is set,
+is a closed set the type checker can't see. As a `Literal`, `Enum` or union, typos are
+type errors and every `match` is checked for exhaustiveness.
 """
 
 import ast
@@ -45,14 +44,9 @@ SHOWN_LITERALS: Final = 6
 
 
 def string_tests(ctx: FileContext) -> Iterator[tuple[str, str]]:
-    """(field, literal) for each dispatch in the file on a project class's `str` field:
-    an `if`/`elif` chain whose branches compare it with strings, or a `match` with string
-    cases, with two or more strings in all, each a word. Picking out values is not
-    dispatch: a filter (`rule.id in {"A", "B"}`) or a test (`assert rule.id == "A"`) looks
-    at a few values of a field that may hold many. Neither is a dispatch whose fallback
-    uses the value itself
-    (`if token.value == "true": ... else: Name(token.value)`): the strings are special
-    cases of a field that is open."""
+    """(field, literal) for each dispatch on a project class's `str` field: an `if`/`elif`
+    chain or `match` on two or more word strings. Filters (`in {...}`), tests (`assert`)
+    and fallbacks that use the value itself are not dispatch."""
     view = ctx.semantic
     if view is None or ctx.is_test:
         return

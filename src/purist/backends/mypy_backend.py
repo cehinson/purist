@@ -1,10 +1,8 @@
 """The mypy backend. Shell: runs the project's own mypy and lowers its results to facts.
 
-mypy is not a dependency of purist. This module is only imported by the composition
-root after it has checked that mypy is installed in the environment purist runs in.
-
-mypy is compiled with mypyc, so its visitor classes can't be subclassed here. Expressions
-come from `get_subexpressions`, and definitions from a small walk over statements.
+mypy is optional: only the composition root imports this, once mypy is installed. mypy is
+compiled with mypyc, so its visitors can't be subclassed; expressions come from
+`get_subexpressions` instead.
 """
 
 import configparser
@@ -155,9 +153,8 @@ class MypyBackend:
         options.plugins, unavailable = _importable_plugins(options.plugins)
         named = [_named_from_roots(source, search_paths) for source in found]
         sources, shadowed = _unique_modules(named, root)
-        # SUM005 needs mypy's exhaustiveness check. Unless the project turned it on itself,
-        # its errors are purist's to report, not the project's type errors.
-        # The config's codes are still names here; mypy resolves them when the build starts.
+        # SUM005 needs mypy's exhaustiveness check; unless the project enabled it, its
+        # errors are purist's to report, not the project's.
         ours = EXHAUSTIVE not in options.enable_error_code
         options.enabled_error_codes.add(errorcodes.EXHAUSTIVE_MATCH)
         options.disabled_error_codes.discard(errorcodes.EXHAUSTIVE_MATCH)
@@ -210,12 +207,9 @@ class MypyBackend:
 
 
 def _named_from_roots(source: BuildSource, roots: tuple[Path, ...]) -> BuildSource:
-    """The file named the way purist names it (`module_name`): from the deepest source root
-    that holds it. mypy's own way climbs through `__init__.py` files, which in a
-    namespace package (`src/poetry/core/...` without `src/poetry/__init__.py`) gives
-    `core...` for a file the project imports as `poetry.core...`: mypy then stops, as it
-    finds one file under two names, and the types it has are under names purist doesn't
-    look up."""
+    """The file named the way purist names it: from the deepest source root holding it.
+    mypy's own naming climbs `__init__.py` files, which in a namespace package gives
+    `core.x` for `poetry.core.x`, and mypy stops on finding one file under two names."""
     named = None if source.path is None else named_from_roots(Path(source.path).resolve(), roots)
     if named is None:
         return source
@@ -226,10 +220,8 @@ def _named_from_roots(source: BuildSource, roots: tuple[Path, ...]) -> BuildSour
 def _unique_modules(
     sources: list[BuildSource], root: Path
 ) -> tuple[list[BuildSource], tuple[tuple[str, str, str], ...]]:
-    """One file per module name, and (module, left out, kept) for the rest. mypy stops at
-    the first two files with one name (`examples/a/handlers.py` and `examples/b/handlers.py`,
-    each run as a script), so the whole project would go without types. The shallowest
-    file keeps the name."""
+    """One file per module name (the shallowest), and (module, left out, kept) for the
+    rest: mypy stops at the first two files with one name, leaving the project untyped."""
     by_module: dict[str, list[BuildSource]] = {}
     for source in sources:
         by_module.setdefault(source.module, []).append(source)
@@ -261,11 +253,9 @@ def _shadowed_note(shadowed: tuple[tuple[str, str, str], ...]) -> tuple[str, ...
 def _build(
     sources: list[BuildSource], options: Options, root: Path
 ) -> tuple[build.BuildResult, list[BuildSource], tuple[tuple[str, str], ...]]:
-    """mypy's build, leaving out each file it stops on, with (file, why) for each. One
-    file mypy can't take (found under two module names, a syntax error it can't skip)
-    stops the whole build: without it, the rest of the project still gets types. The
-    blocking error is the last one mypy reports. Raises `TypesStopped` when the error
-    names no file being checked, or too many files block."""
+    """mypy's build, leaving out each file that stops it, with (file, why) for each, so
+    one bad file doesn't cost the whole project its types. Raises `TypesStopped` when the
+    error names no checked file, or too many files block."""
     blocked: list[tuple[str, str]] = []
     while True:
         try:
@@ -458,9 +448,8 @@ def _use_environment(
 
 def _importable_plugins(plugins: Sequence[str]) -> tuple[list[str], tuple[str, ...]]:
     """The configured mypy plugins purist can import, and those it can't. mypy imports
-    plugins into the process it runs in, which is purist's: installed as a tool, purist
-    doesn't have the project's packages, and a plugin mypy can't import stops it. Without
-    the plugin, mypy still has every other type. Plugins named by file are mypy's to find."""
+    plugins into purist's process, which as a tool lacks the project's packages; without
+    a plugin mypy still has every other type. Plugins named by file are left to mypy."""
     usable: list[str] = []
     unavailable: list[str] = []
     for plugin in plugins:
@@ -902,11 +891,8 @@ def _callables(t: Type) -> tuple[CallableType, ...]:
 
 
 def _model_config_ref(info: TypeInfo) -> str | None:
-    """For `model_config = STRICT` in a pydantic model's body, the full name of `STRICT`.
-
-    mypy's pydantic plugin only understands an inline `ConfigDict(...)`, so purist
-    resolves named configs itself from the project's own module-level constants.
-    """
+    """The full name of `STRICT` in `model_config = STRICT`: mypy's pydantic plugin only
+    understands an inline `ConfigDict(...)`."""
     for stmt in info.defn.defs.body:
         match stmt:
             case AssignmentStmt(lvalues=[NameExpr(name="model_config")], rvalue=rvalue) if (

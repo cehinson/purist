@@ -231,11 +231,8 @@ def _absorbing_type(t: TypeRef | None, judge: TypeJudge) -> str | None:
 
 
 def _variant_subject(test: ast.expr, ctx: FileContext, view: SemanticView) -> ast.expr | None:
-    """`x` in `isinstance(x, C)`, `x is C.A`, or `x == "a"`.
-
-    A comparison only tests a variant if the other side is one: a literal, `None`, or an
-    enum member. `node == self.head` compares two objects.
-    """
+    """`x` in `isinstance(x, C)`, `x is C.A`, or `x == "a"`, if the other side is a variant:
+    a literal, `None`, or an enum member (`node == self.head` compares objects)."""
     match test:
         case ast.Call(func=func, args=[subject, _]) if (
             ctx.qualified_name(func) == "builtins.isinstance"
@@ -307,12 +304,9 @@ def _is_elif_test(node: ast.expr, ctx: FileContext) -> bool:
 
 
 def _check_isinstance(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
-    """`isinstance(x, C)` deciding a branch, where `x` is a closed union. A guard (`if
-    isinstance(r, Error): return r`) leaves the other variants to code that may handle
-    only one of them, and nothing checks it does: a `match` names each variant, and SUM005
-    checks it. A check that picks one variant and gives the rest a default (`if not
-    isinstance(t, NamedT): return False`) is a choice made once for every caller: a
-    function written as a full `match` makes it, and the call sites use it."""
+    """`isinstance(x, C)` deciding a branch on a closed union. A guard leaves the other
+    variants unchecked, and a default for the rest is a choice made per call site; a
+    `match` names each variant, and SUM005 checks it."""
     match node:
         case ast.Call(func=func, args=[subject, classes]) if (
             ctx.qualified_name(func) == "builtins.isinstance"

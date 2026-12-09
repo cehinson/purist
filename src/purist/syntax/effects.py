@@ -83,10 +83,8 @@ IO_CALLS: Final = frozenset(
         "uuid.uuid4",
     }
 )
-"""The `EFFECTFUL_CALLS` that reach outside the program: files, the console's input, the
-clock, randomness, the process. A class that makes them is a service. `print()`,
-`setattr()`, `warnings.warn()` and the like are effects, but debug output and dynamic
-attributes don't make a tree or a record something to inject."""
+"""The `EFFECTFUL_CALLS` that reach outside the program (files, input, clock, randomness,
+the process): a class that makes them is a service. `print()` and the like aren't."""
 
 
 BLOCKING_CALLS: Final = frozenset(

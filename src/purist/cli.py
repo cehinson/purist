@@ -246,9 +246,8 @@ def _coverage(
     calls: UntypedCalls | None = None,
 ) -> Coverage:
     """What the type tier couldn't see, so a quiet result isn't taken for a checked one:
-    the share of calls it has types for, and the imported packages mypy can't find, split
-    by why. Names that are the project's own modules (test fixtures put on the path by the
-    tests) are no package anyone can install. Without the type tier, nothing to say."""
+    the share of calls with types, and the imported packages mypy can't find, by why.
+    The project's own module names are left out. Nothing without the type tier."""
     facts, python = types.facts, types.python
     if facts is None or python is None:
         return Coverage(None)
@@ -441,9 +440,8 @@ def _baseline(
     args: argparse.Namespace,
 ) -> int:
     """`purist baseline`: record the problems found now. An existing baseline only drops
-    fixed problems, unless `--add` accepts the new ones; without it, they are listed and
-    the exit status is 1, as for `check`. Problems the run didn't look for (`--fast`, files
-    mypy skipped, paths not given) stay as they were."""
+    fixed problems unless `--add`; otherwise new ones are listed and the exit status is 1.
+    Problems this run didn't look for stay as they were."""
     config = project.config
     assert config.baseline is not None  # checked before the type tier runs
     scope = _scope(sources, facts, whole_project=not args.paths)

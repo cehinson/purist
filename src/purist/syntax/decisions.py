@@ -1,10 +1,8 @@
 """Decisions: code that picks a branch from the values of locations. Core.
 
-An `if`/`elif` chain, a run of `if c: <exit>`, and a `match` all become the same shape:
-branches in order, each with a formula of conditions, and a default for what no branch
-takes. Each decision carries its path condition: what the code before it has already
-ruled out. A test purist can't read as a formula drops the decision; a path condition it
-can't read is marked incomplete, and readouts that report something missing stay quiet.
+`if`/`elif` chains, runs of `if c: <exit>`, and `match` become branches with formulas and
+a default, plus a path condition: what earlier code ruled out. A test purist can't read
+drops the decision; an unreadable path condition marks it incomplete.
 """
 
 import ast

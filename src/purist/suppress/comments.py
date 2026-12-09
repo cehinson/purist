@@ -128,10 +128,7 @@ def apply_suppressions(
     unchecked: frozenset[str] = frozenset(),
 ) -> tuple[Diagnostic, ...]:
     """Drop suppressed diagnostics; report malformed, unknown, and unused suppressions.
-
-    A suppression of a rule in `unchecked`, one that did not run on this file, is never
-    reported unused: the rule might report the line when it does run.
-    """
+    One for a rule in `unchecked` (not run on this file) is never reported unused."""
     active = {(s.span.line, s.rule_id) for s in parsed.suppressions if s.rule_id in known_ids}
     kept = tuple(d for d in diagnostics if (d.span.line, d.rule_id) not in active)
     used = {(d.span.line, d.rule_id) for d in diagnostics} & active

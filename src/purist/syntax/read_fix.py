@@ -1,17 +1,9 @@
 """The RES001 autofix: `open(p).read()` to `Path(p).read_text()`. Core.
 
-`Path.read_text()` opens the file with the same arguments and reads it the same way, then
-closes it at once instead of leaving that to the garbage collector. The fix is offered
-only where nothing else can differ:
-
-- `Path` changes some strings: `Path("")` is `.`, and `Path("a/")` is `a`, so `open` and
-  `read_text` would read different files. A string must be a literal that `Path` keeps as
-  written; a string variable could be anything.
-- An object typed `Path` may be a subclass with its own `read_text`, so it is wrapped in
-  `Path(...)` too, which gives a plain `Path` with the same text.
-- Only the arguments `read_text` takes the same way: a reading mode, `encoding` and
-  `errors`. `newline`, `buffering` and `opener` have no equivalent.
-- The text the fix deletes is on one line, so no comment inside the call is lost.
+`read_text` reads the same way and closes the file at once. Offered only where nothing
+else differs: a string path is a literal `Path` keeps as written (`Path("")` is `.`), a
+`Path`-typed value is wrapped in `Path(...)` (a subclass may override `read_text`), only
+mode, `encoding` and `errors` are passed, and the deleted text is on one line.
 """
 
 import ast

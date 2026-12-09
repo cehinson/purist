@@ -1,8 +1,7 @@
 """Type facts: what a type backend tells purist. Core.
 
-Backends (mypy today) lower their own type objects into these frozen values. Rules never
-see a backend's types. Expression types are keyed by source span, which matches the stdlib
-`ast` spans the rules already walk.
+Backends lower their types into these frozen values, so rules never see a backend's
+types. Expression types are keyed by the source span `ast` gives.
 """
 
 from __future__ import annotations
@@ -273,10 +272,7 @@ class ClassFacts:
     @property
     def is_plain(self) -> bool:
         """A plain class: not a value, record, model, protocol, newtype, or TypedDict.
-
-        Whether a plain class is a service depends on what it holds; see
-        `TypeJudge.is_service`.
-        """
+        Whether it is a service is `TypeJudge.is_service`'s call."""
         return not (
             self.is_value
             or self.frozen_record is False

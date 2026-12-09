@@ -1,9 +1,7 @@
 """Domains: the values a location can hold. Core.
 
-A domain is what abstract interpretation calls an abstract value: a finite set of values
-(`True`, `Status.OPEN`, `"paid"`, `None`), a numeric range (the interval domain), and
-whether values purist can't see may come in too (top). A location with no domain is
-unknown, and rules say nothing about it.
+An abstract value: a finite set (`True`, `Status.OPEN`, `None`), a numeric interval, and
+whether unseen values may come in (top). No domain means unknown, and rules stay quiet.
 """
 
 from __future__ import annotations

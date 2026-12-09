@@ -1,17 +1,9 @@
 """Where mypy puts expressions on lines with non-ASCII characters. Core.
 
-Rules look types up by the span `ast` gives an expression, where columns are UTF-8 byte
-offsets. On ASCII lines mypy's spans are the same. On other lines mypy's parser gives
-columns that are neither bytes nor characters. Measured with mypy 2.4:
-
-- a start column is `2 * (character column) - (byte column)`;
-- end columns mostly follow the same formula, but not after some string literals.
-
-So expressions are paired by where they start, not by their whole span: mypy's and `ast`'s
-expressions on the same line that start at the same (converted) column are paired in order
-of where they end, if both sides have the same number of them and of the same kinds. Any
-group that doesn't line up is left out, so a type can be dropped, never put on the wrong
-expression.
+`ast` columns are UTF-8 byte offsets; on non-ASCII lines mypy's are neither bytes nor
+characters (mypy 2.4: start = 2 * character column - byte column; ends don't always
+follow). So expressions are paired by start, in order of end, only where both sides have
+the same number and kinds: a group that doesn't line up gets no type, never a wrong one.
 """
 
 import ast

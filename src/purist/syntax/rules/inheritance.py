@@ -1,9 +1,7 @@
 """INH rules: a subclass and its base that silently disagree. Core.
 
-Inheritance is safe when a subclass fills in what its base leaves open and nothing else.
-These rules find where that breaks without an error: a base whose attributes are never
-set, fields that aren't fields, an override that overrides nothing, logic replaced under
-the methods that rely on it, and abstract methods nothing enforces.
+Inheritance is safe when a subclass only fills in what its base leaves open; these rules
+find where that breaks without an error.
 """
 
 import ast
@@ -152,13 +150,9 @@ def _check_init(node: ast.ClassDef, ctx: FileContext) -> Diagnostics:
 def _reachable(
     node: ast.ClassDef, bases: Sequence[ClassEntry], own: frozenset[str]
 ) -> frozenset[str]:
-    """The base methods that can run on an instance of the subclass.
-
-    They start from the base's API the subclass keeps (public methods and dunders other
-    than `__init__`) and from what the subclass's own methods use on `self`, then follow
-    what each reads on `self`. A private helper whose only callers the subclass overrides
-    never runs (a test double that replaces `tick`, the only caller of `_run_jobs`).
-    """
+    """The base methods that can run on an instance of the subclass: from the base API it
+    keeps and what its own methods use on `self`, following what each reads on `self`. A
+    helper whose only callers are overridden never runs."""
     defined: dict[str, frozenset[str]] = {}
     for base in reversed(bases):  # the nearest base's version wins
         defined.update(base.reads)
@@ -236,10 +230,9 @@ def _check_near_miss(node: ast.ClassDef, ctx: FileContext, view: SemanticView) -
 
 
 def is_near_miss(name: str, meant: str) -> bool:
-    """`name` looks like a typo of `meant`: the same but for case (`setup`, `setUp`), or
-    one edit apart (two for long names), past the first letter, with each word that
-    differs mostly kept. A plural, a number, or a different word (`get_x` and `set_x`,
-    `from_ai` and `from_zip`) is a different method."""
+    """`name` looks like a typo of `meant`: differing only in case (`setup`, `setUp`), or
+    by one edit (two for long names) after the first letter. Plurals, numbers and other
+    words (`get_x`, `set_x`) are different methods."""
     if name == meant:
         return False
     low, other = name.lower(), meant.lower()

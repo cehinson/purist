@@ -74,12 +74,9 @@ EFFECT_MODULES: Final = frozenset(
         "websockets",
     }
 )
-"""Modules that exist to do I/O, read the system, or coordinate threads. Projects add
-their own with `io_modules`.
-
-Core may not import them (LAY003), and a class holding an object from one of them, or
-whose methods call into one, is a service (`TypeJudge.is_service`).
-"""
+"""Modules that exist to do I/O, read the system, or coordinate threads; projects add
+more with `io_modules`. Core may not import them (LAY003), and classes using them are
+services."""
 PATH_IO: Final = frozenset(
     f"pathlib.Path.{method}"
     for method in (

@@ -170,13 +170,9 @@ def _check_resource(node: ast.Call, ctx: FileContext, view: SemanticView) -> Dia
 
 
 def _looks_up(node: ast.Call, ctx: FileContext) -> bool:
-    """A call that returns a resource someone else owns, rather than opening a new one.
-
-    - `stack.enter_context(x)` returns x, which the stack now closes;
-    - `inner.__enter__()` is a context manager delegating to the one it wraps;
-    - `get_client()`, `current_session()`, `find_pool()`: lookups, by name;
-    - `self._transport_for(url)`: an object's methods hand out what the object owns.
-    """
+    """A call that returns a resource someone else owns: `stack.enter_context(x)`,
+    `inner.__enter__()`, lookups by name (`get_client()`), or an object's own methods
+    (`self._transport_for(url)`)."""
     match node.func:
         case ast.Attribute(attr=attr) if attr in ENTERING_METHODS | ENTER_METHODS:
             return True
@@ -319,10 +315,8 @@ def _closed_in_finally(name: str, function: FunctionNode) -> bool:
 
 
 def _release(stmt: ast.stmt) -> tuple[str | None, str]:
-    """(name, method) for `name.close()` or `await name.aclose()` statements.
-
-    Calls with positional arguments, like `os.close(fd)`, are module functions, not methods.
-    """
+    """(name, method) for `name.close()` or `await name.aclose()` statements. Positional
+    arguments (`os.close(fd)`) mean a module function."""
     match stmt:
         case ast.Expr(
             value=ast.Call(func=ast.Attribute(value=ast.Name(id=name), attr=method), args=[])

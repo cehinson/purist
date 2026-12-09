@@ -34,12 +34,10 @@ def fix_edits(
     diagnostics: Iterable[Diagnostic],
     stdlib: frozenset[str],
 ) -> tuple[tuple[Edit, ...], tuple[Diagnostic, ...]]:
-    """The edits that apply the autofixes of `diagnostics` to `text`, and the diagnostics
-    they fix.
+    """The edits that apply the autofixes of `diagnostics` to `text`, and what they fix.
 
-    A fix is all or nothing: one that overlaps a fix already chosen is left for the next
-    run. Names the chosen fixes need are imported with one edit for the whole file.
-    `stdlib` names the standard library's top-level modules, to place new imports.
+    A fix overlapping one already chosen waits for the next run. Imports the fixes need
+    are added in one edit; `stdlib` names the standard library's top-level modules.
     """
     chosen: list[Edit] = []
     imports: set[str] = set()
@@ -133,13 +131,10 @@ type Block = tuple[ast.Import | ast.ImportFrom, ...]
 
 
 def _new_import_line(tree: ast.Module, module: str, stdlib: frozenset[str]) -> tuple[int, bool]:
-    """Where to insert `from <module> import ...`, and whether it starts a block of its own.
+    """Where to insert `from <module> import ...`, and whether it starts its own block.
 
-    Leading imports come in blocks separated by blank lines, as isort writes them. A
-    standard-library import joins the stdlib block, in sorted position (`import x` lines
-    first, then `from x import` lines, each by module). Without a stdlib block it gets its
-    own, before the first block that isn't `__future__`. Without imports, it goes after the
-    docstring.
+    A stdlib import joins the stdlib block in isort order; without one it gets its own,
+    before the first non-`__future__` block; without imports, it goes after the docstring.
     """
     blocks = _leading_import_blocks(tree)
     is_stdlib = module.split(".", maxsplit=1)[0] in stdlib

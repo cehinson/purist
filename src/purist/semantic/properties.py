@@ -1,7 +1,6 @@
 """Judgments about types: deep immutability, read-only views, closed types. Core.
 
-These are purist's own rules about types. Backends only describe types; they never
-decide whether one is immutable.
+Backends only describe types; these are purist's own rules about them.
 """
 
 from __future__ import annotations
@@ -186,11 +185,8 @@ class TypeJudge:
     all be found, even in an application."""
 
     def with_service_interfaces(self) -> TypeJudge:
-        """This judge, knowing which interfaces are service interfaces.
-
-        An interface is one if a class implementing it is a service. That class may be a
-        service because it holds another service interface, so this grows to a fixpoint.
-        """
+        """This judge, knowing the service interfaces: those a service implements. Holding
+        one makes a class a service, so this grows to a fixpoint."""
         found: frozenset[str] = frozenset()
         while True:
             judge = dataclasses.replace(self, service_interfaces=found)
@@ -206,12 +202,9 @@ class TypeJudge:
             found = grown
 
     def is_resource(self, t: TypeRef) -> bool:
-        """Something with a lifetime: a context manager that also has `close()` or similar.
-
-        The nearest class in the MRO listed in `resources` or `not_resources` decides, so a
-        server-side cursor stays a resource although plain cursors are not. A union is a
-        resource if every member other than `None` is.
-        """
+        """Something with a lifetime: a context manager with `close()` or similar. The
+        nearest class in the MRO listed in `resources` or `not_resources` decides; a union
+        is one if every member but `None` is."""
         match t:
             case NamedT(fullname=name):
                 facts = self.classes.get(name)
@@ -248,13 +241,9 @@ class TypeJudge:
     def mutable_reason(
         self, t: TypeRef, *, read_only_ok: bool = False, framework_ok: bool = False
     ) -> str | None:
-        """Why a value of type `t` can change, or None if it provably can't.
-
-        `Any` and types purist can't read give None: a finding must be provable. With
-        `read_only_ok`, read-only views (`Sequence`, `Mapping`, ...) of immutable values
-        pass; with `framework_ok`, framework globals do. The reason is "" when `t` itself
-        is a mutable container like `list`, which needs no explanation.
-        """
+        """Why a value of type `t` can change, or None if it provably can't or can't be read
+        (`Any`). `read_only_ok` passes read-only views of immutable values, `framework_ok`
+        framework globals. The reason is "" when `t` is itself a mutable container."""
         ok = _Lenience(read_only=read_only_ok, framework=framework_ok)
         culprit = self._culprit(t, frozenset(), ok=ok)
         if culprit is None:
@@ -292,24 +281,12 @@ class TypeJudge:
     def is_service(self, name: str) -> bool:
         """A first-party class with collaborators, as opposed to data with methods.
 
-        Only evidence makes a plain class (see `ClassFacts.is_plain`) a service:
-        - a public method (or `__init__`, `__call__`) does I/O (`PostgresListener.run()`
-          connects to a database), though it holds only plain values like a URL; or
-        - it holds, in an attribute that is never `None`, a resource, a third-party object
-          such as a database engine or SDK client, a first-party Protocol (how injected
-          dependencies are typed), another service, or a service interface.
-
-        And from that evidence: an abstract class that a service implements is a service
-        interface, and every class implementing it is a service too (`FakeClock`, because
-        `SystemClock` reads the clock). Implementing or holding a value interface
-        (`BaseSpecifier`, a Specification) is not evidence, and neither is an optional
-        back-reference (`environment: Env | None` on a syntax tree node).
-
-        A tree `Node`, a `Table` of rows, or a mutable entity is data, so building one
-        anywhere is fine. So is a mapped entity (an ORM model, whose attributes are
-        descriptors such as `Mapped[int]`), even if a method reads the clock. Classes whose
-        bases purist can't resolve are never services: what they hold is unknown, and an
-        unresolved base may be an ORM model's.
+        Only evidence makes a plain class a service: a public method does I/O, or an
+        attribute that is never `None` holds a resource, a third-party object, a
+        first-party Protocol, another service, or a service interface. An abstract class
+        a service implements is a service interface, and so are all its implementations.
+        Trees, tables, entities and ORM models are data. A class with unresolved bases is
+        never a service: what it holds is unknown.
         """
         return self.service_reason(name) is not None
 
@@ -367,10 +344,7 @@ class TypeJudge:
 
     def holds_collaborator(self, t: TypeRef) -> bool:
         """A plain class or protocol (or a union with one): maybe a dependency, not data.
-
-        Broader than `is_service`: a frozen record may hold any object it doesn't own.
-        Containers like `list` and `dict` are data even though they are plain classes.
-        """
+        Broader than `is_service`; containers like `list` and `dict` are data."""
         match t:
             case NamedT(fullname=name):
                 facts = self.classes.get(name)
@@ -471,13 +445,9 @@ class TypeJudge:
         return facts is not None and facts.is_protocol and self._is_first_party(facts)
 
     def _is_library_object(self, name: str) -> bool:
-        """An object with behavior from outside the project.
-
-        Third-party: an engine, a session factory, an SDK client. Standard library: only
-        classes from effect modules (`random.Random`, `selectors.DefaultSelector`); other
-        stdlib classes such as `CookieJar` and `StringIO` are data. A shared object (a lock,
-        event or queue) isn't one: there is nothing in it to configure or fake.
-        """
+        """An object with behavior from outside the project: a third-party engine or
+        client, or a stdlib class from an effect module (`random.Random`). Other stdlib
+        classes, and locks, events and queues, are not."""
         facts = self.classes.get(name)
         if (
             facts is None
@@ -666,9 +636,7 @@ class TypeJudge:
         self, name: str, seen: frozenset[str], *, ok: _Lenience
     ) -> _Culprit | None:
         """For a class without state: the first project subclass that isn't immutable. A
-        subclass names its base, so an application has all of them; a library's users add
-        more, and `.register` adds ones that don't name it, so there it is judged like a
-        protocol: the classes implementing it are checked."""
+        library's users add subclasses, so there it is judged like a protocol."""
         if not self.closed_world or name in self.open_classes:
             return None
         subclasses = sorted(

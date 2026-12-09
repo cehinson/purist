@@ -330,11 +330,9 @@ def _check_typed_class_attributes(
 
 
 def _set_on_instances(fullname: str, ctx: FileContext, view: SemanticView) -> frozenset[str]:
-    """Attribute names this file sets on an instance of the class or a subclass, by the
-    type of the object assigned to (`self.limit = 4`, `me.limit = 4`, `retry.limit = 0`).
-    A class attribute of that name is the default for an instance attribute, not a
-    constant. Setting it on the class object (`cls.limit`, `Retry.limit`) is not
-    counted: that changes state every instance shares."""
+    """Attribute names this file sets on instances of the class or a subclass
+    (`self.limit = 4`): a class attribute of that name is an instance default, not a
+    constant. Setting it on the class object (`cls.limit`) doesn't count."""
     names: set[str] = set()
     for found in ast.walk(ctx.tree):
         match found:
@@ -356,10 +354,9 @@ def _is_instance(t: TypeRef | None, fullname: str, view: SemanticView) -> bool:
 
 
 def _final_fix(stmt: ast.stmt, name: str, node: ast.ClassDef, ctx: FileContext) -> Autofix | None:
-    """`Final` on a class attribute, as MOD002 adds it to a module-level name. None where
-    `Final` would be a type error: a `ClassVar` (or a string annotation that may be one), a
-    name the class binds twice, or one that this file assigns or deletes as an attribute
-    anywhere (`self.limit = 4`, `Config.limit = 4`, `setattr(c, "limit", 4)`)."""
+    """`Final` on a class attribute, as MOD002 adds it to module names. None where `Final`
+    would be a type error: a `ClassVar`, a name bound twice, or one assigned or deleted as
+    an attribute anywhere in this file."""
     match stmt:
         case ast.Assign(targets=[ast.Name()]) | ast.AnnAssign(target=ast.Name()):
             pass
@@ -399,10 +396,8 @@ def _set_as_attribute(tree: ast.Module) -> frozenset[str]:
 
 
 def _overridden(facts: ClassFacts, name: str, classes: Mapping[str, ClassFacts]) -> bool:
-    """Whether a base class or a subclass also declares `name`.
-
-    mypy forbids `Final` on either side of an override, so asking for it would be wrong.
-    """
+    """Whether a base class or a subclass also declares `name`: mypy forbids `Final` on
+    either side of an override."""
     bases = (classes.get(ancestor) for ancestor in facts.ancestors)
     subclasses = (c for c in classes.values() if facts.fullname in c.ancestors)
     return any(

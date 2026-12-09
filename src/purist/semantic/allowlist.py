@@ -18,11 +18,8 @@ class Allowlist:
     prefixes: tuple[str, ...]
 
     def allows(self, fullname: str) -> bool:
-        """True if `fullname` is listed or under a listed prefix, and not `NEVER_PURE`.
-
-        A listed class also covers its own constructor: `builtins.zip` allows
-        `builtins.zip.__init__`.
-        """
+        """True if `fullname` is listed or under a listed prefix, and not `NEVER_PURE`. A
+        listed class covers its constructor: `builtins.zip` allows `builtins.zip.__init__`."""
         if fullname.startswith(NEVER_PURE):
             return False
         names = (fullname, *_constructed_class(fullname))

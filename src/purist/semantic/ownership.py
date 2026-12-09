@@ -1,22 +1,15 @@
 """Who owns a value, layer by layer. Core.
 
-A value a function works with is made of layers: a list is one layer, the objects in it
-the next. The function may have built some outer layers itself (`[self.head]` is a new
-list around `self`'s object); everything under those belongs to someone else. An `Owner`
-says whose the value is (`base`) and how many outer layers are new (`Layers`).
+A value has layers (a list, then the objects in it). An `Owner` says whose it is (`base`)
+and how many outer layers the function built itself; a change reaches the base's object
+only when none are new:
 
-Changing a value changes its base's object only when no outer layer is new:
+    c = copy.copy(self.x)     1 new layer   → `c.y = 1` changes only the copy
+    nodes = [self.head]       1 new layer   → `nodes[0].v = 1` changes self
 
-    self.x                    base self, 0 new layers   → `self.x.y = 1` changes self
-    c = copy.copy(self.x)     base self, 1 new layer    → `c.y = 1` changes only the copy
-    c.y                       base self, 0 new layers   → `c.y.z = 1` changes self
-    nodes = [self.head]       base self, 1 new layer    → `nodes[0].v = 1` changes self
-
-A value that comes from a call to a project function is owned by that call's `Result`
-until the callee's `Returns` are known (`resolve`), since the callee may be in another file.
-
-Precision first: whenever the parts of a value have different owners, or purist can't
-tell, the value counts as the function's own. That can hide a change, never invent one.
+A value from a project call is owned by that call's `Result` until the callee's `Returns`
+are known. When parts have different owners, or purist can't tell, the value counts as
+the function's own: that can hide a change, never invent one.
 """
 
 from __future__ import annotations

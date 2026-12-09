@@ -1,9 +1,7 @@
 """The lines of a source file, split where Python splits them. Core.
 
 `str.splitlines` also splits at form feeds, `\\x1c`-`\\x1e`, `\\x85`, `\\u2028` and `\\u2029`,
-which Python treats as part of a line: a file with one of them, in a comment or a string,
-would have its lines numbered differently from `ast` and `tokenize`, and an edit or a
-suppression would land on the wrong line."""
+numbering lines unlike `ast` and `tokenize`, so edits and suppressions would land wrong."""
 
 import re
 from itertools import pairwise

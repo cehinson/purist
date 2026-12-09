@@ -1,15 +1,8 @@
 """Build call-graph nodes from a typed file. Core.
 
-Each module-level function and method becomes a `FunctionNode`. Nested functions and
-lambdas are folded into the function that defines them: their effects and calls count
-as the outer function's, and calls to them are not edges. A nested function that is only
-defined and returned (a factory or a decorator's wrapper) is not folded: it doesn't run
-when the outer function does.
-
-Decorators change what a call runs. A decorated function calls each decorator's wrapper
-(`retry.<wrapper>`, see `WRAPPER`), and what a project function returns gets a node of its
-own, so a function decorated with `@retry` does what `retry`'s wrapper does. The decorator
-expressions themselves run where the function is defined, not when it is called.
+Each module-level function and method is a `FunctionNode`. Nested functions and lambdas
+fold into the function that defines them, unless only defined and returned (factories,
+wrappers). A decorated function calls each decorator's wrapper (`retry.<wrapper>`).
 """
 
 import ast
@@ -122,10 +115,9 @@ def function_nodes(ctx: FileContext) -> tuple[FunctionNode, ...]:
 
 
 def decorator_sites(func: Function, ctx: FileContext, view: SemanticView) -> tuple[CallSite, ...]:
-    """What else runs when `func` is called: for each decorator, the wrapper it puts around
-    `func`. `@retry` gives `retry.<wrapper>`; `@retry(times=3)` gives
-    `retry.<wrapper>.<wrapper>`, since `retry(times=3)` returns the decorator. Whether the
-    wrapper exists is settled once the whole graph is known (`unwrap`)."""
+    """For each decorator of `func`, the wrapper it puts around it: `@retry` gives
+    `retry.<wrapper>`, `@retry(times=3)` gives `retry.<wrapper>.<wrapper>`. Whether it
+    exists is settled once the graph is known (`unwrap`)."""
     return tuple(
         site
         for decorator in func.decorator_list
@@ -168,10 +160,9 @@ def decorator_site(decorator: ast.expr, ctx: FileContext, view: SemanticView) ->
 def _wrapper_nodes(
     func: Function, fullname: str, ctx: FileContext, view: SemanticView
 ) -> tuple[FunctionNode, ...]:
-    """Nodes for what `func` returns, if it is a decorator: `retry.<wrapper>` for the
-    functions it defines and returns, and `retry.<wrapper>.<wrapper>` for what those
-    return in turn. Calls to the function being decorated, a parameter of an outer level,
-    are not edges: that function is the decorated one's own node."""
+    """Nodes for what decorator `func` returns: `retry.<wrapper>`, and
+    `retry.<wrapper>.<wrapper>` for what those return. Calls to the decorated function
+    are not edges."""
     found: list[FunctionNode] = []
     level: tuple[Function, ...] = (func,)
     given = frozenset(p.arg for p in parameters(func))
@@ -224,12 +215,9 @@ def _own_nodes(func: Function) -> Iterator[ast.AST]:
 def call_site(
     call: ast.Call, local: frozenset[str], ctx: FileContext, view: SemanticView
 ) -> CallSite | None:
-    """The graph edge for a call, or None when the call is not an edge.
-
-    Calls to parameters, local functions, and Callable-typed values are higher-order: the
-    function itself doesn't decide what runs. Building a value class is always pure, and
-    so is `super()`, which only finds the next class: the method called on it is the edge.
-    """
+    """The graph edge for a call, or None. Calls to parameters, local functions and
+    `Callable` values are higher-order, not edges; building a value class and `super()`
+    are pure."""
     func = call.func
     shown = ast.unparse(func)
     span = ctx.span(call)

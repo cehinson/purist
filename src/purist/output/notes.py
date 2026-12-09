@@ -35,11 +35,9 @@ def summary(
     tests: tuple[str, ...] = (),
     fixed: Sequence[Diagnostic] | None = None,
 ) -> str:
-    """How the check went: one line, and above `TABLE_FROM` findings a table by rule with
-    where each clusters in test code before it, and what to do next after it. `baselined`
-    is how many findings the baseline hides, and None without a baseline. `tests` is the
-    `tests` setting. `fixed` is what `--fix` fixed, and None when it didn't run: the line then
-    starts with the fixes, and `diagnostics` are what remains."""
+    """How the check went: one line, and past `TABLE_FROM` findings a table by rule.
+    `baselined` counts findings the baseline hides (None without one); `fixed` is what
+    `--fix` fixed (None if it didn't run), and `diagnostics` are then what remains."""
     hidden = f" ({baselined:,} more in the baseline)" if baselined else ""
     done = f"{fixed_note(fixed)} " if fixed else ""
     found = len(diagnostics)
@@ -76,10 +74,9 @@ def summary(
 
 
 def root_note(diagnostics: Sequence[Diagnostic], modules: Mapping[str, str]) -> str:
-    """For a project with no `composition_root`, where DI001 reports every place that
-    builds a service: what to set, once, instead of with each finding. When most of the
-    findings are in one module, that module is likely the root, so the note names it.
-    `modules` maps each path to its module name."""
+    """For a project with no `composition_root`, where DI001 reports every service built:
+    what to set, once. If most findings are in one module, the note names it as the
+    likely root. `modules` maps each path to its module name."""
     paths = Counter(d.span.path for d in diagnostics if d.rule_id == DI001_ID)
     found = sum(paths.values())
     if not found:
@@ -133,11 +130,8 @@ def _folders(found: Sequence[Diagnostic]) -> MappingProxyType[str, int]:
 
 
 def _cluster(found: Sequence[Diagnostic], tests: tuple[str, ...]) -> tuple[str, ...]:
-    """`475 in tests/exceptions/source/`: the deepest folder of test code holding at least
-    half of a rule's findings. A rule that still runs in tests and piles up in one folder
-    there is usually looking at scripts or data the tests use, which belong in `exclude`.
-    Production folders get no note: that a rule's findings are in the package says
-    nothing."""
+    """`475 in tests/exceptions/source/`: the deepest test folder with at least half of a
+    rule's findings, which is usually scripts or data that belong in `exclude`."""
     if len(found) < CLUSTER_FROM:
         return ()
     deepest = max(

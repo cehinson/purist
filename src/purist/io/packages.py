@@ -1,12 +1,7 @@
 """Read the imports of installed libraries, for I/O inference. Shell.
 
-Libraries are found by top-level name on the project's search path (the `sys.path` of its
-interpreter, which may not be purist's), without importing anything, and their files are
-parsed, never run.
-
-Parsing a large library takes a while, so what was read is kept in a cache file in the
-project (`.purist_cache/`). A library is read again when any of its files changes size
-or modification time, which covers upgrades and editable installs.
+Libraries are found on the project's search path and parsed, never imported. What was
+read is cached in `.purist_cache/`, and read again when a file's size or mtime changes.
 """
 
 import ast
@@ -35,10 +30,9 @@ def read_library_imports(
     search_path: tuple[Path, ...],
     cache: Path | None = None,
 ) -> MappingProxyType[str, tuple[str, ...]]:
-    """What each module of the given top-level libraries, found on `search_path`, imports
-    by absolute name (`from a import b` gives `a.b`). The standard library and the project
-    are skipped. With `cache`, the project directory, libraries read before and unchanged
-    since are taken from its cache file."""
+    """What each module of the libraries `tops` on `search_path` imports, by absolute name
+    (`from a import b` gives `a.b`), skipping the stdlib and the project. With `cache`, the
+    project directory, unchanged libraries come from its cache file."""
     skip = first_party | frozenset(sys.stdlib_module_names)
     known = {} if cache is None else _read_cache(cache)
     entries = {top: _entry(top, search_path, known.get(top)) for top in sorted(set(tops) - skip)}

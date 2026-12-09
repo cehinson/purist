@@ -26,12 +26,8 @@ class TypeBackend(Protocol):
     ) -> TypeFacts:
         """Facts for `files`; diagnostic paths are relative to `root`.
 
-        `search_paths` are the project's source roots: imports of its own modules resolve
-        there, as source, even when only some files are checked. Type errors are reported
-        for `files` only. `names` are full names (`socket.htons`, `vendor.*`) to resolve to
-        where they are defined (`TypeFacts.canonical_names`). `python` is the project's
-        environment, where its third-party imports resolve, when it isn't the one the
-        checker runs in. Raises `TypesStopped`
-        when the checker stops before it has types.
+        Imports of the project's own modules resolve in `search_paths`, its source roots,
+        and third-party ones in `python` when given. `names` (`socket.htons`, `vendor.*`)
+        are resolved to where they're defined. Raises `TypesStopped` without types.
         """
         ...

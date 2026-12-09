@@ -1,8 +1,6 @@
 """CAS: every state reaches a branch written for it, and every branch some state. Core.
 
-Each rule reads one thing off a decision's table (`syntax.decisions`): a branch no state
-reaches, combinations that fall to a default nobody wrote for them, or a gap between
-thresholds.
+Each rule reads one thing off a decision's table (`syntax.decisions`).
 """
 
 import ast

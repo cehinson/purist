@@ -1,8 +1,7 @@
 """SUM008, SUM009 and SUM011: values that should be sum types. Core. Off by default.
 
-A sum type can't be seen where a value is declared, only where it is used: code that
-tells cases apart by subclass, by a flag, or by a tag key is handling a closed set of
-cases the type checker doesn't know about.
+A sum type shows where a value is used: code telling cases apart by subclass, flag, or
+tag key handles a closed set the type checker doesn't know about.
 """
 
 import ast
