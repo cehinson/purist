@@ -15,6 +15,7 @@ from purist.syntax.packages import package_entry
 from purist.syntax.rules import ALL_RULES
 from purist.syntax.rules.coverage import code_tests, numeric_uses, threshold_sites
 from purist.syntax.rules.variants import string_tests
+from purist.syntax.uses import outside_uses
 from purist.syntax.values import WriteReader, callees, collect_field_values, module_constants
 
 __all__ = [
@@ -35,6 +36,7 @@ __all__ = [
     "function_nodes",
     "module_constants",
     "numeric_uses",
+    "outside_uses",
     "package_entry",
     "parse_source",
     "registered_names",

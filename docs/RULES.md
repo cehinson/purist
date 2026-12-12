@@ -153,6 +153,34 @@ from myapp.extract._impl import Reader   # ❌ outside myapp.extract
 from myapp.money import round_cents      # ✅
 ```
 
+### API004 — A name only its module uses is private
+**Zones:** all, not in tests · **Level:** S · off by default
+
+A public name is a promise to other modules. When none of them uses it, readers can't
+tell what the module offers from what it works with, and changing it looks riskier than
+it is. It checks functions, classes and type aliases; constants and other values are left
+out. A use is an import of the name, an attribute read of the module, a string naming it
+(`"myapp.views:index"`), or a test using it. It runs only when purist checks the whole
+project. These are kept public:
+
+- names a public name shows: a type in its signature, fields or bases, or a type alias's
+  value, as a function's return type;
+- names in the module's `__all__`, `main`, and functions or classes a decorator may
+  register with a framework (`@app.get(...)`, `@pytest.fixture`);
+- every name of a module that is star-imported or passed around as a value
+  (`for command in (serve, worker): command.register(...)`).
+
+It skips libraries (`kind = "library"`), whose users are outside the project, scripts
+(`if __name__ == "__main__":`), and modules nothing imports, such as migrations, which a
+framework loads by path. There is no `--fix`: code may reach a name through `getattr`.
+
+```python
+# myapp/money.py; other modules import Money and nothing else
+class Money: ...
+def round_cents(amount: int) -> int: ...    # ❌ only Money uses it
+def _round_cents(amount: int) -> int: ...   # ✅
+```
+
 ---
 
 ## EFF: effects

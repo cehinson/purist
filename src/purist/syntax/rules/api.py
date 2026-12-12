@@ -2,15 +2,19 @@
 code inside it does not, and no module reaches for another's private names. Core."""
 
 import ast
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from itertools import takewhile
+from types import MappingProxyType
 from typing import Final
 
-from purist.config import ALL_ZONES
+from purist.config import ALL_ZONES, ProjectKind
 from purist.model import Autofix, Diagnostic, Edit, Level, RuleMeta
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on
 from purist.syntax.index import PackageEntry
+from purist.syntax.packages import listed_names
+from purist.syntax.uses import EVERYTHING
 
 API001: Final = RuleMeta(
     id="API001",
@@ -40,7 +44,48 @@ API003: Final = RuleMeta(
     fix="make the name public if other modules need it, or use what is public.",
 )
 
+API004: Final = RuleMeta(
+    id="API004",
+    title="A name only its module uses is private",
+    zones=ALL_ZONES,
+    level=Level.SYNTAX,
+    in_tests=False,
+    why="a public name is a promise to other modules. When none of them uses it, the "
+    "promise costs: readers can't tell what the module offers from what it works with, "
+    "and changing it looks riskier than it is.",
+    fix="rename it with a leading underscore, or list it in `__all__` if it is meant for others.",
+    opt_in=True,
+    whole_project=True,
+)
+
 type ImportNode = ast.Import | ast.ImportFrom
+type Definition = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.TypeAlias
+
+KEPT_DECORATORS: Final = frozenset(
+    {
+        "asynccontextmanager",
+        "cache",
+        "cached_property",
+        "contextmanager",
+        "dataclass",
+        "define",
+        "deprecated",
+        "final",
+        "frozen",
+        "lru_cache",
+        "mutable",
+        "overload",
+        "override",
+        "runtime_checkable",
+        "singledispatch",
+        "total_ordering",
+        "unique",
+    }
+)
+"""Decorators that change what they decorate. Any other may register it with a framework,
+which then uses it by name: a route, a fixture, a command."""
+ENTRY_POINTS: Final = frozenset({"main"})
+IDENTIFIER: Final = re.compile(r"[A-Za-z_]\w*")
 
 
 def _check_package_import(node: ast.ImportFrom, ctx: FileContext) -> Diagnostics:
@@ -231,9 +276,191 @@ def _aliases(aliases: Iterable[ast.alias]) -> str:
     )
 
 
+def _check_unused_public(node: ast.Module, ctx: FileContext) -> Diagnostics:
+    """API004: a public function, class or type alias no other module uses."""
+    if (
+        ctx.config.kind is ProjectKind.LIBRARY
+        or (ctx.module, EVERYTHING) in ctx.index.uses
+        or _is_script(node)
+        or not _is_imported(ctx)
+    ):
+        return ()
+    definitions = _definitions(node)
+    kept = _exposed(
+        definitions,
+        frozenset(
+            name
+            for name, definition in definitions.items()
+            if (ctx.module, name) in ctx.index.uses
+            or name in ENTRY_POINTS
+            or _registered(definition)
+        )
+        | (listed_names(node) or frozenset()),
+        node,
+    )
+    return tuple(
+        ctx.diagnostic(
+            API004,
+            definition,
+            f"`{name}` is public, but no other module uses it",
+            fix=f"rename it `_{name}`, or list it in `__all__` if it is meant for others.",
+        )
+        for name, definition in definitions.items()
+        if name not in kept and not _is_private(name) and not name.startswith("__")
+    )
+
+
+def _is_imported(ctx: FileContext) -> bool:
+    """Some other module imports this one or a name of it. One nothing imports is loaded
+    by a framework, as a migration is, or is dead: making its names private helps neither."""
+    parent, _, name = ctx.module.rpartition(".")
+    return (parent, name) in ctx.index.uses or any(
+        module == ctx.module for module, _ in ctx.index.uses
+    )
+
+
+def _is_script(tree: ast.Module) -> bool:
+    """Has an `if __name__ == "__main__":` block: run, not imported, so its names have no
+    other users to promise anything to."""
+    return any(
+        isinstance(statement, ast.If) and _is_main_test(statement.test) for statement in tree.body
+    )
+
+
+def _is_main_test(test: ast.expr) -> bool:
+    match test:
+        case ast.Compare(
+            left=ast.Name(id="__name__"), ops=[ast.Eq()], comparators=[ast.Constant("__main__")]
+        ):
+            return True
+        case _:
+            return False
+
+
+def _definitions(tree: ast.Module) -> MappingProxyType[str, Definition]:
+    """The module's functions, classes and type aliases, each at its first definition."""
+    named = [
+        (_defined_name(statement), statement)
+        for statement in tree.body
+        if isinstance(
+            statement, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.TypeAlias
+        )
+    ]
+    # Later pairs win in a dict, so reversed, the first definition of a name does.
+    return MappingProxyType(dict(reversed(named)))
+
+
+def _defined_name(definition: Definition) -> str:
+    match definition:
+        case ast.TypeAlias(name=ast.Name(id=name)):
+            return name
+        case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) | ast.ClassDef(name=name):
+            return name
+
+
+def _registered(definition: Definition) -> bool:
+    """Decorated by something that may hand it to a framework (see `KEPT_DECORATORS`)."""
+    match definition:
+        case ast.TypeAlias():
+            return False
+        case _:
+            return any(
+                _decorator_name(decorator) not in KEPT_DECORATORS
+                for decorator in definition.decorator_list
+            )
+
+
+def _decorator_name(decorator: ast.expr) -> str:
+    match decorator:
+        case ast.Call(func=func):
+            return _decorator_name(func)
+        case ast.Attribute(attr=name) | ast.Name(id=name):
+            return name
+        case _:
+            return ""
+
+
+def _exposed(
+    definitions: Mapping[str, Definition], kept: frozenset[str], tree: ast.Module
+) -> frozenset[str]:
+    """`kept`, and every definition a kept one shows in its signature, fields, bases or
+    value, and so on: a type a public function returns is public too. Module-level
+    annotations count, as the type of a public constant."""
+    shown = set(kept) | _names_in(
+        statement.annotation for statement in tree.body if isinstance(statement, ast.AnnAssign)
+    )
+    pending = [name for name in shown if name in definitions]
+    while pending:
+        for name in _names_in(_surface(definitions[pending.pop()])):
+            if name in definitions and name not in shown:
+                shown.add(name)
+                pending.append(name)
+    return frozenset(shown)
+
+
+def _surface(definition: Definition) -> tuple[ast.expr, ...]:
+    """What a definition shows its users: annotations of its signature or of its methods'
+    and fields', its bases, a type alias's value."""
+    match definition:
+        case ast.TypeAlias(value=value):
+            return (value,)
+        case ast.ClassDef(bases=bases, keywords=keywords, body=body):
+            members = tuple(
+                expression for statement in body for expression in _member_surface(statement)
+            )
+            return (*bases, *(keyword.value for keyword in keywords), *members)
+        case ast.FunctionDef() | ast.AsyncFunctionDef():
+            return _signature(definition)
+
+
+def _member_surface(statement: ast.stmt) -> tuple[ast.expr, ...]:
+    match statement:
+        case ast.AnnAssign(annotation=annotation):
+            return (annotation,)
+        case ast.FunctionDef() | ast.AsyncFunctionDef():
+            return _signature(statement)
+        case _:
+            return ()
+
+
+def _signature(function: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[ast.expr, ...]:
+    arguments = function.args
+    every = (
+        *arguments.posonlyargs,
+        *arguments.args,
+        *arguments.kwonlyargs,
+        *(arg for arg in (arguments.vararg, arguments.kwarg) if arg is not None),
+    )
+    annotations = (arg.annotation for arg in every)
+    return tuple(
+        annotation for annotation in (*annotations, function.returns) if annotation is not None
+    )
+
+
+def _names_in(expressions: Iterable[ast.expr]) -> frozenset[str]:
+    """Names an expression reads, those in string annotations included."""
+    return frozenset(
+        name
+        for expression in expressions
+        for node in ast.walk(expression)
+        for name in _node_names(node)
+    )
+
+
+def _node_names(node: ast.AST) -> tuple[str, ...]:
+    match node:
+        case ast.Name(id=name):
+            return (name,)
+        case ast.Constant(value=str(text)):
+            return tuple(IDENTIFIER.findall(text))
+        case _:
+            return ()
+
+
 RULES: Final = (
     on(API001, ast.ImportFrom, _check_package_import),
     on(API002, ast.ImportFrom, _check_own_package),
     on(API003, ast.Import, _check_private_import),
     on(API003, ast.ImportFrom, _check_private_import),
+    on(API004, ast.Module, _check_unused_public),
 )

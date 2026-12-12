@@ -40,6 +40,12 @@ from myapp.money import _round          # ❌ private to myapp.money
 from myapp.extract._impl import Reader   # ❌ outside myapp.extract
 from myapp.money import round_cents      # ✅
 """,
+        "API004": """\
+# myapp/money.py; other modules import Money and nothing else
+class Money: ...
+def round_cents(amount: int) -> int: ...    # ❌ only Money uses it
+def _round_cents(amount: int) -> int: ...   # ✅
+""",
         "EFF001": """\
 def stamp(order: Order) -> Stamped:
     return Stamped(order, datetime.now())     # ❌

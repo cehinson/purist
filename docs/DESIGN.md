@@ -190,7 +190,7 @@ first call, listing the lines of the others.
 | Family | What it checks |
 |---|---|
 | LAY | Imports go one way: core never depends on the shell or on I/O modules. |
-| API | Code outside a package imports what it offers, code inside imports by module, and no module reaches for another's private names. |
+| API | Code outside a package imports what it offers, code inside imports by module, no module reaches for another's private names, and names no other module uses are private. |
 | EFF | Core functions have no effects, directly or through what they call. |
 | IMM | Data is deeply immutable. |
 | MOD | Importing a module does nothing, and module-level values are constants. |

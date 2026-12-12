@@ -20,10 +20,10 @@ def package_entry(ctx: FileContext) -> PackageEntry | None:
         for alias in node.names
         if alias.name != "*"
     }
-    return PackageEntry(ctx.module, MappingProxyType(sources), _listed(ctx.tree))
+    return PackageEntry(ctx.module, MappingProxyType(sources), listed_names(ctx.tree))
 
 
-def _listed(tree: ast.Module) -> frozenset[str] | None:
+def listed_names(tree: ast.Module) -> frozenset[str] | None:
     """The names a literal `__all__` lists, or None if there is none."""
     for node in tree.body:
         match node:

@@ -33,6 +33,12 @@ class SuppressionTest(unittest.TestCase):
         )
         self.assertEqual(found, ((2, "MOD002"), (3, "MOD002")))
 
+    def test_text_the_tokenizer_rejects_has_no_suppressions(self) -> None:
+        # An unclosed bracket: the file doesn't parse, so nothing is reported to suppress.
+        source = 'x = (  # purist: allow[EFF001] reason="r"\n'
+        parsed = parse_suppressions(source, "f.py")
+        self.assertEqual((parsed.suppressions, parsed.malformed), ((), ()))
+
     def test_missing_reason_is_malformed(self) -> None:
         source = "x = 1  # purist: allow[EFF001]\n"
         self.assertEqual(

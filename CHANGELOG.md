@@ -7,13 +7,16 @@ before 1.0, a minor version may add rules or change what a rule reports.
 
 ### New rules
 
-- **API001 to API003**, a new family on module boundaries:
+- **API001 to API004**, a new family on module boundaries:
   - **API001**: outside a package, import a name it lists in `__all__` from the package,
     not from its modules. `--fix` rewrites the import.
   - **API002**: inside a package, import a name from its module, not from the package's
     own `__init__`, which may import the importing module. `--fix` rewrites it.
   - **API003**: don't import another module's private names, nor modules private to
     another package. Unlike ruff's PLC2701, this holds between a project's own modules.
+  - **API004**, off by default: a function, class or type alias no other module uses is
+    private. It keeps types that public names show, and skips libraries, scripts and
+    modules nothing imports. It runs only on the whole project.
 
 ## 0.9.0
 
