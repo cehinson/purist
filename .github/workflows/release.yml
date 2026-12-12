@@ -1,4 +1,5 @@
-# Publishes to PyPI when a version tag is pushed: git tag v0.9.0 && git push origin v0.9.0
+# Publishes to PyPI, then creates the GitHub release, when a version tag is pushed:
+# git tag v0.9.0 && git push origin v0.9.0
 # PyPI trusts this workflow (Trusted Publishing), so no token is stored.
 name: release
 
@@ -46,3 +47,18 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      # The notes are the version's section of CHANGELOG.md.
+      - run: |
+          awk -v heading="## ${GITHUB_REF_NAME#v}" '$0 == heading {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
+          echo "Full notes: [CHANGELOG.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)" >> notes.md
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
