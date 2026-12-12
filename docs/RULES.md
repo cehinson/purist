@@ -29,6 +29,7 @@ mutable because of something inside it, the message names that part.
 ## Contents
 
 - [LAY: layering](#lay-layering)
+- [API: module boundaries](#api-module-boundaries)
 - [EFF: effects](#eff-effects)
 - [IMM: immutability](#imm-immutability)
 - [MOD: module level](#mod-module-level)
@@ -100,6 +101,56 @@ def score(order: Order) -> Score: ...         # ✅ the shell awaits I/O, then c
 
 type Step = Done | NeedUser
 def next_step(state: State) -> Step: ...      # ✅ the shell fetches the user and calls again
+```
+
+---
+
+## API: module boundaries
+
+A package's `__init__` says what it offers. Code outside the package goes through it, code
+inside does not, and no module reaches for another's private names.
+
+### API001 — Outside a package, import from the package
+**Zones:** all · **Level:** S
+
+A package that lists a name in `__all__` offers it from the package, so it can move the
+name between its modules without breaking the code that uses it. Only names the package
+lists count: a package without `__all__`, or a name it leaves out, is not reported.
+Tests are outside, like any other user. `--fix` rewrites the import when the package
+offers every name in it.
+
+```python
+# myapp/scan.py; myapp/extract/__init__.py lists AlembicReader in __all__
+from myapp.extract.alembic import AlembicReader   # ❌
+from myapp.extract import AlembicReader           # ✅
+```
+
+### API002 — Inside a package, import siblings by module
+**Zones:** all · **Level:** S
+
+Importing from your own package's `__init__` loads every module it imports, which may be
+the one importing: an import cycle that breaks when the order changes. Any name the
+`__init__` imports from one of its modules is reported, with or without `__all__`.
+`--fix` imports each name from its module.
+
+```python
+# myapp/extract/django.py
+from myapp.extract import apply_migration       # ❌ loads myapp.extract, which imports this module
+from myapp.extract.sql import apply_migration   # ✅
+```
+
+### API003 — Don't import another module's private names
+**Zones:** all · **Level:** S
+
+A leading underscore means private: to its module for a name, to its package for a
+module. This holds between a project's own modules too, siblings included, and in tests:
+a helper worth testing on its own is worth making public. `_` alone, dunders, imports
+under `if TYPE_CHECKING:` and other projects' modules are left alone.
+
+```python
+from myapp.money import _round          # ❌ private to myapp.money
+from myapp.extract._impl import Reader   # ❌ outside myapp.extract
+from myapp.money import round_cents      # ✅
 ```
 
 ---

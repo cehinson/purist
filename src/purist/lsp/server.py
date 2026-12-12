@@ -381,7 +381,7 @@ def to_lsp(diagnostic: Diagnostic, lines: tuple[str, ...], encoding: Encoding) -
     meta = rule_meta(diagnostic.rule_id)
     anchor = "mypy-type-errors" if diagnostic.rule_id == MYPY_RULE_ID else None
     if meta is not None:
-        anchor = _anchor(f"{meta.id} — {meta.title}")
+        anchor = heading_anchor(f"{meta.id} — {meta.title}")
     severity = (
         lsp.DiagnosticSeverity.Error
         if diagnostic.rule_id in ERRORS
@@ -400,7 +400,7 @@ def to_lsp(diagnostic: Diagnostic, lines: tuple[str, ...], encoding: Encoding) -
     )
 
 
-def _anchor(heading: str) -> str:
+def heading_anchor(heading: str) -> str:
     """The id GitHub gives a Markdown heading: lowercase, punctuation dropped, spaces to
     hyphens (`IMM006 — Class attributes are immutable and `Final``)."""
     return re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")

@@ -86,14 +86,14 @@ def test_changed_lists_files_to_publish_and_to_clear() -> None:
 
 
 def test_every_rule_links_to_its_heading_in_the_rules_doc() -> None:
-    from purist.lsp.server import _anchor  # noqa: PLC0415 (needs pygls)
+    from purist.lsp.server import heading_anchor  # noqa: PLC0415 (needs pygls)
 
     headings = re.findall(r"^#{2,3} (.+)$", RULES_DOC.read_text(encoding="utf-8"), re.MULTILINE)
-    anchors = frozenset(_anchor(heading) for heading in headings)
+    anchors = frozenset(heading_anchor(heading) for heading in headings)
     missing = [
         rule_id
         for rule_id, meta in RULES_BY_ID.items()
-        if _anchor(f"{meta.id} — {meta.title}") not in anchors
+        if heading_anchor(f"{meta.id} — {meta.title}") not in anchors
     ]
     assert missing == []
     assert "mypy-type-errors" in anchors

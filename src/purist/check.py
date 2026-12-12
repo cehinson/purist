@@ -53,6 +53,7 @@ from purist.syntax import (
     function_nodes,
     module_constants,
     numeric_uses,
+    package_entry,
     parse_source,
     registered_names,
     run_syntax_rules,
@@ -176,6 +177,7 @@ def analyze_sources(
         (entry for _, ctx in contexts for entry in class_entries(ctx)),
         (constant for _, ctx in contexts for constant in config_constants(ctx)),
         (name for _, ctx in contexts for name in registered_names(ctx)),
+        (entry for _, ctx in contexts if (entry := package_entry(ctx)) is not None),
     )
     resolved = None if facts is None else resolve_models(facts, index.frozen_configs)
     judge = dataclasses.replace(

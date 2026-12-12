@@ -25,6 +25,21 @@ def score(order: Order) -> Score: ...         # ✅ the shell awaits I/O, then c
 type Step = Done | NeedUser
 def next_step(state: State) -> Step: ...      # ✅ the shell fetches the user and calls again
 """,
+        "API001": """\
+# myapp/scan.py; myapp/extract/__init__.py lists AlembicReader in __all__
+from myapp.extract.alembic import AlembicReader   # ❌
+from myapp.extract import AlembicReader           # ✅
+""",
+        "API002": """\
+# myapp/extract/django.py
+from myapp.extract import apply_migration       # ❌ loads myapp.extract, which imports this module
+from myapp.extract.sql import apply_migration   # ✅
+""",
+        "API003": """\
+from myapp.money import _round          # ❌ private to myapp.money
+from myapp.extract._impl import Reader   # ❌ outside myapp.extract
+from myapp.money import round_cents      # ✅
+""",
         "EFF001": """\
 def stamp(order: Order) -> Stamped:
     return Stamped(order, datetime.now())     # ❌

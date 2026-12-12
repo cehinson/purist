@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from typing import Final, override
 
-from purist.backends.mypy_backend import MypyBackend, _stop_reason
+from purist.backends.mypy_backend import MypyBackend, stop_reason
 from purist.config import Config
 from purist.io.environment import running_environment
 from purist.runner import Project, type_facts
@@ -232,8 +232,8 @@ class MypyBackendTest(unittest.TestCase):
 
     def test_stop_reason_without_a_file_is_mypys_message(self) -> None:
         root = Path("/project")
-        self.assertEqual(_stop_reason(["mypy: error: bad"], root), "mypy: error: bad")
-        self.assertEqual(_stop_reason([], root), "mypy reported a blocking error")
+        self.assertEqual(stop_reason(["mypy: error: bad"], root), "mypy: error: bad")
+        self.assertEqual(stop_reason([], root), "mypy reported a blocking error")
 
     def test_analyze_reads_mypy_ini_before_pyproject(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -264,7 +264,7 @@ def _build(
             path, reason = _blocking_error(error.messages)
             left = [s for s in sources if s.path is None or Path(s.path).resolve() != path]
             if path is None or len(left) == len(sources) or len(blocked) == MAX_BLOCKED:
-                raise TypesStopped(_stop_reason(error.messages, root)) from error
+                raise TypesStopped(stop_reason(error.messages, root)) from error
             blocked.append((relative_display(path, root), reason))
             sources = left
 
@@ -288,7 +288,7 @@ def _blocked_note(blocked: tuple[tuple[str, str], ...]) -> tuple[str, ...]:
     )
 
 
-def _stop_reason(messages: Sequence[str], root: Path) -> str:
+def stop_reason(messages: Sequence[str], root: Path) -> str:
     """mypy's blocking error, with the project's paths made relative."""
     path, reason = _blocking_error(messages)
     if path is None:

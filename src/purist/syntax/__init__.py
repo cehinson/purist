@@ -10,7 +10,8 @@ from purist.syntax.engine import (
     run_syntax_rules,
     unchecked_rule_ids,
 )
-from purist.syntax.index import ProjectIndex, build_index
+from purist.syntax.index import PackageEntry, ProjectIndex, build_index
+from purist.syntax.packages import package_entry
 from purist.syntax.rules import ALL_RULES
 from purist.syntax.rules.coverage import code_tests, numeric_uses, threshold_sites
 from purist.syntax.rules.variants import string_tests
@@ -20,6 +21,7 @@ __all__ = [
     "ALL_RULES",
     "PARSE_ERROR_ID",
     "FileContext",
+    "PackageEntry",
     "ProjectIndex",
     "SyntaxRule",
     "WriteReader",
@@ -33,6 +35,7 @@ __all__ = [
     "function_nodes",
     "module_constants",
     "numeric_uses",
+    "package_entry",
     "parse_source",
     "registered_names",
     "run_syntax_rules",

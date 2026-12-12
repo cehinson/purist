@@ -73,6 +73,19 @@ class ClassEntry:
 
 @final
 @dataclass(frozen=True, slots=True)
+class PackageEntry:
+    """What a package's `__init__` offers: the names it imports from the package's
+    modules, and the names its `__all__` lists, if it has one."""
+
+    name: str
+    sources: MappingProxyType[str, str]
+    """Each name the `__init__` imports, and the module it imports it from."""
+    exports: frozenset[str] | None = None
+    """The names `__all__` lists, or None without a literal `__all__`."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class ProjectIndex:
     """Classes defined across the files being checked, by qualified name."""
 
@@ -82,11 +95,16 @@ class ProjectIndex:
     registered: frozenset[str] = frozenset()
     """Project classes some code calls `.register(...)` on: ABCs with virtual subclasses,
     so their subclasses can't all be found."""
+    packages: MappingProxyType[str, PackageEntry] = MappingProxyType({})
+    """The project's packages, by name, with what their `__init__` offers."""
 
     def merged(self, entries: Iterable[ClassEntry]) -> ProjectIndex:
         """A new index with `entries` added."""
         return build_index(
-            (*self.classes.values(), *entries), self.frozen_configs.items(), self.registered
+            (*self.classes.values(), *entries),
+            self.frozen_configs.items(),
+            self.registered,
+            self.packages.values(),
         )
 
 
@@ -94,14 +112,16 @@ def build_index(
     entries: Iterable[ClassEntry],
     configs: Iterable[tuple[str, bool]] = (),
     registered: Iterable[str] = (),
+    packages: Iterable[PackageEntry] = (),
 ) -> ProjectIndex:
-    """An index of the given class entries, pydantic config constants, and the names
-    `.register` is called on (kept when they are classes of the index)."""
+    """An index of the given class entries, pydantic config constants, the names
+    `.register` is called on (kept when they are classes of the index), and packages."""
     classes = MappingProxyType({entry.qualname: entry for entry in entries})
     return ProjectIndex(
         classes,
         MappingProxyType(dict(configs)),
         frozenset(name for name in registered if name in classes),
+        MappingProxyType({package.name: package for package in packages}),
     )
 
 
