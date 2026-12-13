@@ -3,6 +3,15 @@
 All notable changes to purist. Versions follow [semantic versioning](https://semver.org/);
 before 1.0, a minor version may add rules or change what a rule reports.
 
+## Unreleased
+
+### Fixes
+
+- A run on some paths, as a pre-commit hook runs purist on the changed files, no longer
+  reports as unused (SUP003) a suppression of a rule that follows calls into other files,
+  such as PAR001. Those files' code may be why it is needed, and the run can't see it;
+  a run on the whole project still judges it.
+
 ## 0.10.0
 
 ### New rules

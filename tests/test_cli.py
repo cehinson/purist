@@ -377,3 +377,64 @@ class WholeProjectTest(unittest.TestCase):
         found = {(item["rule"], item["line"]) for item in json.loads(result.stdout)}
         self.assertIn(("MYPY", 19), found)
         self.assertNotIn(("CAS001", 18), found)
+
+
+class PartialRunSuppressionTest(unittest.TestCase):
+    """A run on some paths can't see what code in other files does."""
+
+    @override
+    def setUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.project = Path(self.directory.name)
+        (self.project / "pyproject.toml").write_text(PYPROJECT, encoding="utf-8")
+        package = self.project / "src" / "app"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("", encoding="utf-8")
+        (package / "loader.py").write_text(
+            textwrap.dedent(
+                """
+                from pathlib import Path
+
+                def load(name: str) -> str:
+                    return Path(name).read_text()
+                """
+            ),
+            encoding="utf-8",
+        )
+        (package / "worker.py").write_text(
+            textwrap.dedent(
+                """
+                from collections.abc import Iterator
+                from concurrent.futures import ProcessPoolExecutor
+
+                from app.loader import load
+
+                def read_all(names: tuple[str, ...]) -> Iterator[str]:
+                    with ProcessPoolExecutor() as pool:
+                        yield from pool.map(load, names)  # purist: allow[PAR001] reason="reads"
+                """
+            ),
+            encoding="utf-8",
+        )
+
+    @override
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def rules(self, *paths: str) -> set[tuple[str, str, int]]:
+        result = run(self.project, "check", "--format", "json", *paths)
+        return {(item["rule"], item["path"], item["line"]) for item in json.loads(result.stdout)}
+
+    def test_a_suppression_needed_for_code_in_another_file_is_used(self) -> None:
+        self.assertEqual(self.rules(), set())
+
+    def test_a_partial_run_that_cannot_see_that_code_does_not_call_it_unused(self) -> None:
+        self.assertEqual(self.rules("src/app/worker.py"), set())
+
+    def test_an_unused_suppression_is_still_reported_by_the_whole_run(self) -> None:
+        worker = self.project / "src" / "app" / "worker.py"
+        worker.write_text(
+            worker.read_text(encoding="utf-8").replace("pool.map(load,", "pool.map(str.upper,"),
+            encoding="utf-8",
+        )
+        self.assertEqual(self.rules(), {("SUP003", "src/app/worker.py", 9)})

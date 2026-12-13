@@ -21,6 +21,9 @@ class SyntaxRule:
     meta: RuleMeta
     node_types: tuple[type[ast.AST], ...]
     check: Check
+    follows_calls: bool = False
+    """Its verdict follows calls into other files, through the purity verdicts: a run on
+    some paths sees only some of that code."""
 
 
 type Diagnostics = tuple[Diagnostic, ...]
@@ -67,7 +70,7 @@ def on_graph[N: ast.AST](
             return ()
         return check(node, ctx, view, purity)
 
-    return SyntaxRule(meta=meta, node_types=(node_type,), check=dispatch)
+    return SyntaxRule(meta=meta, node_types=(node_type,), check=dispatch, follows_calls=True)
 
 
 PARSE_ERROR_ID: Final = "E999"
@@ -96,10 +99,15 @@ def active_rules(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> tuple[Synta
 
 
 def unchecked_rule_ids(ctx: FileContext, rules: tuple[SyntaxRule, ...]) -> frozenset[str]:
-    """Rules that apply to this file but didn't run on it (turned off, without types, or
-    needing the whole project), so their suppressions can't be judged."""
+    """Rules whose suppressions in this file can't be judged: those that apply to it but
+    didn't run on it (turned off, without types, or needing the whole project), and, on a
+    run on some paths, those whose verdict follows calls into other files. Code those
+    files hold may be why a suppression is needed, though this run can't see it."""
     return frozenset(
-        rule.meta.id for rule in rules if _applies(rule, ctx) and not _can_run(rule, ctx)
+        rule.meta.id
+        for rule in rules
+        if _applies(rule, ctx)
+        and (not _can_run(rule, ctx) or (rule.follows_calls and not ctx.whole_project))
     )
 
 

@@ -1653,7 +1653,10 @@ x = f(y)  # purist: allow[EFF002] reason="vendored"   ✅
 ### SUP003 — Unused suppressions are errors
 
 A suppression of a rule that didn't run on the file is not judged: one turned off, or one
-that needs types when they are missing (`--fast`). `purist check --fix` removes an unused
+that needs types when they are missing (`--fast`). Nor, in a run on some paths, is one of
+a rule that follows calls into other files (those of level **G**, and EFF004): what those files
+do may be why it is needed, and the run can't see them. A run on the whole project judges
+it. `purist check --fix` removes an unused
 suppression, and the line if the comment was alone on it.
 
 ### SUP004 — Diff mode allows no new suppressions
