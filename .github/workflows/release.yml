@@ -1,5 +1,5 @@
 # Publishes to PyPI, then creates the GitHub release, when a version tag is pushed:
-# git tag v0.9.0 && git push origin v0.9.0
+# `make tag` checks main, tags the version in pyproject.toml and pushes the tag.
 # PyPI trusts this workflow (Trusted Publishing), so no token is stored.
 name: release
 

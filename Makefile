@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install hooks format lint test versions mypy-latest selfcheck check release
+.PHONY: help install hooks format lint test versions mypy-latest selfcheck check release tag
 
 # purist supports Python 3.12 and newer. `make versions` runs the tests on each one.
 PYTHONS := 3.12 3.13 3.14 3.15
@@ -56,4 +56,23 @@ release: check ## Build the package, install it in a fresh environment and run i
 	$$tmp/venv/bin/purist --version && \
 	$$tmp/venv/bin/purist check --fast src > /dev/null; \
 	status=$$?; rm -rf $$tmp; exit $$status
-	@echo "Built dist/ for $(VERSION). To release: git tag v$(VERSION) && git push origin v$(VERSION)"
+	@[ -n "$(FROM_TAG)$$CI" ] || echo "Built dist/ for $(VERSION). Nothing is published yet: run 'make tag' to tag v$(VERSION) and start the release workflow."
+
+tag: ## Check main is clean and pushed, run release, then tag the version and push it to publish
+	@test -z "$$(git status --porcelain)" || { echo "The working tree has changes: commit or stash them"; exit 1; }
+	@test "$$(git branch --show-current)" = main || { echo "Not on main"; exit 1; }
+	@git fetch -q origin main
+	@test "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" || { echo "main and origin/main differ: push or pull first"; exit 1; }
+	@! git rev-parse -q --verify "refs/tags/v$(VERSION)" > /dev/null || { echo "Tag v$(VERSION) already exists"; exit 1; }
+	$(MAKE) release FROM_TAG=1
+	git tag v$(VERSION)
+	git push origin v$(VERSION)
+	@echo "Pushed v$(VERSION). The release workflow publishes to PyPI, then creates the GitHub release:"
+	@echo "  https://github.com/cehinson/purist/actions/workflows/release.yml"
+	@command -v gh > /dev/null || { echo "Install gh to watch the workflow from here."; exit 0; }; \
+	for i in 1 2 3 4 5 6; do \
+		id=$$(gh run list --workflow release.yml --branch v$(VERSION) --limit 1 --json databaseId -q '.[0].databaseId'); \
+		[ -n "$$id" ] && break; sleep 5; \
+	done; \
+	if [ -z "$$id" ]; then echo "The workflow run hasn't appeared yet: check the link above."; exit 1; fi; \
+	gh run watch "$$id" --exit-status
