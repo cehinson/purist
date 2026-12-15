@@ -8,6 +8,7 @@ from typing import Final
 from purist.config import ALL_ZONES, NOT_ROOT, PURE_ZONES
 from purist.model import Diagnostic, Level, RuleMeta
 from purist.semantic import PurityTable, SemanticView, TypeRef, as_named, is_impure, with_reason
+from purist.syntax.aliases import Reading, is_type_alias, read_assignments
 from purist.syntax.autofixes import add_final, bound_by, scope_nodes
 from purist.syntax.callgraph import call_site
 from purist.syntax.context import FileContext, is_main_guard
@@ -110,24 +111,7 @@ ENVIRONMENT_READS: Final = frozenset(
         "sys.orig_argv",
     }
 )
-TYPE_VARIABLE_FACTORIES: Final = frozenset(
-    f"{module}.{name}"
-    for module in ("typing", "typing_extensions")
-    for name in ("TypeVar", "ParamSpec", "TypeVarTuple", "NewType")
-)
-
-TYPE_FORMS: Final = frozenset(
-    {
-        *(
-            f"{module}.{name}"
-            for module in ("typing", "typing_extensions")
-            for name in ("Annotated", "Union", "Optional", "Literal", "Callable", "Type")
-        ),
-        "collections.abc.Callable",
-        *(f"builtins.{name}" for name in ("dict", "list", "set", "frozenset", "tuple", "type")),
-    }
-)
-"""Subscripted, these build types: `X = Annotated[...]` is a type alias, not a constant."""
+TYPE_VARIABLE_FACTORIES: Final = ("TypeVar", "ParamSpec", "TypeVarTuple", "NewType")
 
 MOD001: Final = RuleMeta(
     id="MOD001",
@@ -238,7 +222,7 @@ def _check_mutable_module_values(node: ast.Module, ctx: FileContext) -> Diagnost
 
 def _is_final(annotation: ast.expr, ctx: FileContext) -> bool:
     target = annotation.value if isinstance(annotation, ast.Subscript) else annotation
-    return ctx.qualified_name(target) in {"typing.Final", "typing_extensions.Final"}
+    return ctx.is_typing_name(target, "Final")
 
 
 def _is_exempt_binding(stmt: ast.Assign | ast.AnnAssign, ctx: FileContext) -> bool:
@@ -246,28 +230,9 @@ def _is_exempt_binding(stmt: ast.Assign | ast.AnnAssign, ctx: FileContext) -> bo
         case ast.AnnAssign(annotation=annotation, value=None):
             return True
         case ast.AnnAssign(annotation=annotation):
-            name = ctx.qualified_name(annotation)
-            return _is_final(annotation, ctx) or name in {
-                "typing.TypeAlias",
-                "typing_extensions.TypeAlias",
-            }
+            return _is_final(annotation, ctx) or is_type_alias(annotation, ctx)
         case ast.Assign(value=ast.Call(func=func)):
-            return ctx.qualified_name(func) in TYPE_VARIABLE_FACTORIES
-        case _:
-            return False
-
-
-def _is_type_expression(value: ast.expr, ctx: FileContext) -> bool:
-    """`Annotated[...]`, `dict[str, int]`, `int | None`: the right side of a type alias."""
-    match value:
-        case ast.Subscript(value=form):
-            return ctx.qualified_name(form) in TYPE_FORMS
-        case ast.BinOp(left=left, op=ast.BitOr(), right=right):
-            return any(
-                (isinstance(side, ast.Constant) and side.value is None)
-                or _is_type_expression(side, ctx)
-                for side in (left, right)
-            )
+            return ctx.is_typing_name(func, *TYPE_VARIABLE_FACTORIES)
         case _:
             return False
 
@@ -298,17 +263,18 @@ def _declared_for_type_checking(tree: ast.Module) -> frozenset[str]:
 def _check_final(node: ast.Module, ctx: FileContext) -> Diagnostics:
     rebound = _rebound_names(node)
     declared = _declared_for_type_checking(node)
+    statements = module_statements(node)
+    readings = read_assignments(statements, ctx)
     found: list[Diagnostic] = []
-    for stmt in module_statements(node):
+    for stmt in statements:
         if not isinstance(stmt, ast.Assign | ast.AnnAssign) or _is_exempt_binding(stmt, ctx):
             continue
         targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+        reading = readings.get(stmt, Reading.VALUE)  # an annotated one is no implicit alias
         match targets:
             case [ast.Name(id=name)] if _is_dunder(name) or name in declared:
                 pass
-            case [ast.Name(id=name)] if stmt.value is not None and _is_type_expression(
-                stmt.value, ctx
-            ):
+            case [ast.Name(id=name)] if reading is Reading.TYPE:
                 # No autofix: `type` can change runtime behavior (FastAPI, pydantic), and
                 # ruff's UP040 flags `TypeAlias` on Python 3.12+.
                 implicit = ctx.diagnostic(
@@ -321,7 +287,12 @@ def _check_final(node: ast.Module, ctx: FileContext) -> Diagnostics:
                 found.append(dataclasses.replace(implicit, why=ALIAS_WHY))
             case [ast.Name(id=name)]:
                 what = f"module-level `{name}` is not `Final`"
-                autofix = None if name in rebound else add_final(stmt, ctx)
+                # No autofix on what may be a type, since `Final` would stop it being one, nor
+                # on a name some file may set (`settings.debug = True`).
+                unsafe = (
+                    name in rebound or name in ctx.index.written or reading is not Reading.VALUE
+                )
+                autofix = None if unsafe else add_final(stmt, ctx)
                 found.append(ctx.diagnostic(MOD002, stmt, what, autofix=autofix))
             case _:
                 found.append(

@@ -17,6 +17,7 @@ from purist.syntax.rules.coverage import code_tests, numeric_uses, threshold_sit
 from purist.syntax.rules.variants import string_tests
 from purist.syntax.uses import outside_uses
 from purist.syntax.values import WriteReader, callees, collect_field_values, module_constants
+from purist.syntax.writes import overriding_names, written_names
 
 __all__ = [
     "ALL_RULES",
@@ -37,6 +38,7 @@ __all__ = [
     "module_constants",
     "numeric_uses",
     "outside_uses",
+    "overriding_names",
     "package_entry",
     "parse_source",
     "registered_names",
@@ -45,4 +47,5 @@ __all__ = [
     "threshold_sites",
     "unchecked_rule_ids",
     "with_scopes",
+    "written_names",
 ]

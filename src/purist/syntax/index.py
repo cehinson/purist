@@ -96,9 +96,11 @@ class ProjectIndex:
     """Project classes some code calls `.register(...)` on: ABCs with virtual subclasses,
     so their subclasses can't all be found."""
     packages: MappingProxyType[str, PackageEntry] = MappingProxyType({})
+    """The project's packages, by name, with what their `__init__` offers."""
     uses: frozenset[tuple[str, str]] = frozenset()
     """`(module, name)` for each name of a module that some other module uses."""
-    """The project's packages, by name, with what their `__init__` offers."""
+    written: frozenset[str] = frozenset()
+    """Attribute names the project assigns or its protocols declare (see `writes`)."""
 
     def merged(self, entries: Iterable[ClassEntry]) -> ProjectIndex:
         """A new index with `entries` added."""
@@ -108,19 +110,21 @@ class ProjectIndex:
             self.registered,
             self.packages.values(),
             self.uses,
+            self.written,
         )
 
 
-def build_index(
+def build_index(  # noqa: PLR0913, PLR0917
     entries: Iterable[ClassEntry],
     configs: Iterable[tuple[str, bool]] = (),
     registered: Iterable[str] = (),
     packages: Iterable[PackageEntry] = (),
     uses: Iterable[tuple[str, str]] = (),
+    written: Iterable[str] = (),
 ) -> ProjectIndex:
     """An index of the given class entries, pydantic config constants, the names
-    `.register` is called on (kept when they are classes of the index), packages, and
-    the names modules use of each other."""
+    `.register` is called on (kept when they are classes of the index), packages,
+    the names modules use of each other, and the attribute names that are written."""
     classes = MappingProxyType({entry.qualname: entry for entry in entries})
     return ProjectIndex(
         classes,
@@ -128,6 +132,7 @@ def build_index(
         frozenset(name for name in registered if name in classes),
         MappingProxyType({package.name: package for package in packages}),
         frozenset(uses),
+        frozenset(written),
     )
 
 

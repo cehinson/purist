@@ -48,7 +48,6 @@ CTYPES_LAYOUTS: Final = frozenset(
     for name in ("Structure", "Union", "BigEndianStructure", "LittleEndianStructure")
 )
 CTYPES_LAYOUT_ATTRIBUTES: Final = frozenset({"_fields_", "_anonymous_"})
-CLASS_VARS: Final = frozenset({"typing.ClassVar", "typing_extensions.ClassVar"})
 """ctypes reads these lists once, when the class is created."""
 
 IMM001: Final = RuleMeta(
@@ -355,8 +354,8 @@ def _is_instance(t: TypeRef | None, fullname: str, view: SemanticView) -> bool:
 
 def _final_fix(stmt: ast.stmt, name: str, node: ast.ClassDef, ctx: FileContext) -> Autofix | None:
     """`Final` on a class attribute, as MOD002 adds it to module names. None where `Final`
-    would be a type error: a `ClassVar`, a name bound twice, or one assigned or deleted as
-    an attribute anywhere in this file."""
+    would be a type error: a `ClassVar`, a name bound twice, or one the project
+    assigns as an attribute or declares in a protocol."""
     match stmt:
         case ast.Assign(targets=[ast.Name()]) | ast.AnnAssign(target=ast.Name()):
             pass
@@ -365,7 +364,7 @@ def _final_fix(stmt: ast.stmt, name: str, node: ast.ClassDef, ctx: FileContext) 
     if isinstance(stmt, ast.AnnAssign) and _may_be_class_var(stmt.annotation, ctx):
         return None
     bindings = sum(name in bound_by(found) for found in scope_nodes(node))
-    if bindings > 1 or name in _set_as_attribute(ctx.tree):
+    if bindings > 1 or name in ctx.index.written:
         return None
     return add_final(stmt, ctx)
 
@@ -376,35 +375,15 @@ def _may_be_class_var(annotation: ast.expr, ctx: FileContext) -> bool:
         case ast.Constant():
             return True
         case ast.Subscript(value=value) | value:
-            return ctx.qualified_name(value) in CLASS_VARS
-
-
-def _set_as_attribute(tree: ast.Module) -> frozenset[str]:
-    """Attribute names the file assigns or deletes, on any object."""
-    names: set[str] = set()
-    for found in ast.walk(tree):
-        match found:
-            case ast.Attribute(attr=attr, ctx=ast.Store() | ast.Del()):
-                names.add(attr)
-            case ast.Call(
-                func=ast.Name(id="setattr" | "delattr"), args=[_, ast.Constant(value=str(attr)), *_]
-            ):
-                names.add(attr)
-            case _:
-                pass
-    return frozenset(names)
+            return ctx.is_typing_name(value, "ClassVar")
 
 
 def _overridden(facts: ClassFacts, name: str, classes: Mapping[str, ClassFacts]) -> bool:
     """Whether a base class or a subclass also declares `name`: mypy forbids `Final` on
     either side of an override."""
-    bases = (classes.get(ancestor) for ancestor in facts.ancestors)
-    subclasses = (c for c in classes.values() if facts.fullname in c.ancestors)
-    return any(
-        other is not None
-        and other.fullname != facts.fullname
-        and any(a.name == name for a in other.class_attributes)
-        for other in (*bases, *subclasses)
+    subclasses = (c for c in classes.values() if facts.fullname in c.ancestors[1:])
+    return name in facts.inherited_variables or any(
+        a.name == name for c in subclasses for a in c.attributes
     )
 
 

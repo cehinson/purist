@@ -117,12 +117,12 @@ class DiffModeCliTest(unittest.TestCase):
         self.directory.cleanup()
 
     def test_check_diff_reports_only_new_lines_and_suppressions(self) -> None:
-        result = run(self.project, "check", "--fast", "--diff", "HEAD", "--format", "json")
+        result = run(self.project, "check", "--diff", "HEAD", "--format", "json")
         found = sorted((item["rule"], item["line"]) for item in json.loads(result.stdout))
         self.assertEqual(found, [("EFF001", 13), ("SUP004", 8)])
 
     def test_check_diff_unknown_ref_exits_2(self) -> None:
-        result = run(self.project, "check", "--fast", "--diff", "no-such-ref")
+        result = run(self.project, "check", "--diff", "no-such-ref")
         self.assertEqual(result.returncode, 2)
         self.assertIn("--diff no-such-ref", result.stderr)
 

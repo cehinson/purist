@@ -54,7 +54,9 @@ def fix_edits(
         fixed.append(diagnostic)
     if not fixed:
         return (), ()
-    edits = (*chosen, *import_edits(path, ast.parse(text), frozenset(imports), stdlib))
+    first = min(edit.span.line for edit in chosen)
+    added = import_edits(path, ast.parse(text), frozenset(imports), stdlib, before=first)
+    edits = (*chosen, *added)
     return edits, tuple(fixed)
 
 
@@ -90,23 +92,29 @@ def import_edits(
     tree: ast.Module,
     names: frozenset[str],
     stdlib: frozenset[str],
+    *,
+    before: int,
 ) -> tuple[Edit, ...]:
     """Edits importing `names` (`typing.Final`): extend a one-line `from` import of the same
-    module, or add one where isort would put it (see `_new_import_line`)."""
+    module above line `before`, where the names are first used, or add one where isort
+    would put it (see `_new_import_line`)."""
     by_module: dict[str, set[str]] = {}
     for name in names:
         module, _, attr = name.rpartition(".")
         by_module.setdefault(module, set()).add(attr)
+    above = tuple(stmt for stmt in tree.body if stmt.lineno < before)
     return tuple(
-        _import_edit(path, tree, module, frozenset(attrs), stdlib)
+        _extended_import(path, above, module, frozenset(attrs))
+        or _new_import(path, tree, module, frozenset(attrs), stdlib)
         for module, attrs in sorted(by_module.items())
     )
 
 
-def _import_edit(
-    path: str, tree: ast.Module, module: str, attrs: frozenset[str], stdlib: frozenset[str]
-) -> Edit:
-    for stmt in tree.body:
+def _extended_import(
+    path: str, statements: tuple[ast.stmt, ...], module: str, attrs: frozenset[str]
+) -> Edit | None:
+    """`attrs` added to the first one-line `from <module> import` among `statements`."""
+    for stmt in statements:
         match stmt:
             case ast.ImportFrom(module=found, level=0, names=aliases) if (
                 found == module
@@ -122,6 +130,12 @@ def _import_edit(
                 return Edit(span, f"from {module} import {', '.join(sorted(parts, key=_order))}")
             case _:
                 pass
+    return None
+
+
+def _new_import(
+    path: str, tree: ast.Module, module: str, attrs: frozenset[str], stdlib: frozenset[str]
+) -> Edit:
     text = f"from {module} import {', '.join(sorted(attrs, key=_order))}\n"
     line, own_block = _new_import_line(tree, module, stdlib)
     return Edit(Span(path, line, 0, line, 0), text + ("\n" if own_block else ""))

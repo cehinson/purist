@@ -62,7 +62,7 @@ def test_corpus_all_tiers_every_zone_no_crash(
         shutil.copy(path, target)
         facts = MypyBackend().analyze((target,), root)
     module_types = facts.modules.get(f"pkg.{path.stem}")
-    assert module_types is not None, facts.type_errors  # a blocking mypy error skips the tier
+    assert module_types is not None  # a blocking mypy error skips the tier
     assert module_types.expressions or not path.read_text(encoding="utf-8").strip()
     source = Source(
         path=f"pkg/{path.name}",
@@ -71,9 +71,9 @@ def test_corpus_all_tiers_every_zone_no_crash(
         is_core_test=zone == "core",
         text=path.read_text(encoding="utf-8"),
     )
-    fast = check_sources((source,), config, None, allowlist=stdlib_allowlist)
+    untyped = check_sources((source,), config, None, allowlist=stdlib_allowlist)
     typed = check_sources((source,), config, facts, allowlist=stdlib_allowlist)
-    _render_all(fast, (source,))
+    _render_all(untyped, (source,))
     _render_all(typed, (source,))
 
 

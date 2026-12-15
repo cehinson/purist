@@ -3,7 +3,16 @@
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
+from types import MappingProxyType
 from typing import Final, final
+
+REMOVED_RULES: Final = MappingProxyType(
+    {
+        "MYPY": "removed: purist no longer reports mypy's own type errors; run mypy for "
+        "those, and delete this entry",
+    }
+)
+"""Rule IDs purist once had, and what to do about them in a config."""
 
 
 class Zone(Enum):
@@ -144,12 +153,17 @@ def unknown_rules(config: Config, known: frozenset[str]) -> ConfigError | None:
     unknown = sorted((config.disable | config.enable) - known)
     if not unknown:
         return None
-    cased = [
-        f"{rule} (write {rule.upper()})" if rule.upper() in known else rule for rule in unknown
-    ]
+    named = ", ".join(_unknown_rule(rule, known) for rule in unknown)
     return ConfigError(
-        f"unknown rule(s) in `disable` or `enable`: {', '.join(cased)}. `purist rules` lists them."
+        f"unknown rule(s) in `disable` or `enable`: {named}. `purist rules` lists them."
     )
+
+
+def _unknown_rule(rule: str, known: frozenset[str]) -> str:
+    if rule.upper() in known:
+        return f"{rule} (write {rule.upper()})"
+    removed = REMOVED_RULES.get(rule.upper())
+    return rule if removed is None else f"{rule} ({removed})"
 
 
 def zone_of(module: str, config: Config) -> Zone:

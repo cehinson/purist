@@ -829,7 +829,7 @@ def _number(expr: ast.expr) -> float | None:
 
 
 def _domain_of_annotation(annotation: ast.expr, ctx: FileContext) -> Domain | None:
-    """The domain of an annotation read from the syntax alone (`--fast`): `bool`, `int`,
+    """The domain of an annotation read from the syntax alone (without types): `bool`, `int`,
     `float`, `str`, `Literal[...]`, and those with `| None` or `Optional`."""
     match annotation:
         case ast.Name(id="bool"):

@@ -36,7 +36,7 @@ def read_fix(call: ast.Call, ctx: FileContext, view: SemanticView) -> Autofix | 
     if ctx.qualified_name(call.func) != "builtins.open":
         return None
     method = _method(call, mode_arg)
-    named = importable_name("Path", ("pathlib",), ctx)
+    named = importable_name("Path", ("pathlib",), call, ctx)
     if method is None or named is None or not _keeps_meaning(path, view):
         return None
     written, imports = named

@@ -2,6 +2,7 @@
 
 import ast
 import dataclasses
+from collections.abc import Iterable
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import final
@@ -132,6 +133,12 @@ class FileContext:
             case _:
                 return None
 
+    def is_typing_name(self, expr: ast.expr, *names: str) -> bool:
+        """Whether `expr` names one of typing's `names`, from any module: projects import
+        `TypeAlias` or `Final` through a compatibility module of their own."""
+        full = self.qualified_name(expr)
+        return full is not None and full.rpartition(".")[2] in names
+
     def resolve_import(self, module: str | None, level: int) -> str | None:
         """Absolute module name for an import, resolving relative imports."""
         if level == 0:
@@ -248,7 +255,7 @@ def build_context(  # noqa: PLR0913
         config=config,
         tree=tree,
         parents=partial.parents,
-        imports=MappingProxyType(dict(_import_bindings(partial))),
+        imports=MappingProxyType(dict(import_bindings(ast.walk(tree), partial))),
         bound_names=_bound_names(tree),
         index=index,
     )
@@ -264,10 +271,10 @@ def with_scopes(ctx: FileContext) -> FileContext:
     return dataclasses.replace(ctx, scopes=MappingProxyType(scopes))
 
 
-def _import_bindings(ctx: FileContext) -> tuple[tuple[str, str], ...]:
-    """(local name, qualified name) for every import in the file."""
+def import_bindings(nodes: Iterable[ast.AST], ctx: FileContext) -> tuple[tuple[str, str], ...]:
+    """(local name, qualified name) for every import among `nodes`."""
     bindings: list[tuple[str, str]] = []
-    for node in ast.walk(ctx.tree):
+    for node in nodes:
         match node:
             case ast.Import(names=aliases):
                 for alias in aliases:

@@ -1,7 +1,7 @@
 """The mypy versions the backend is tested with. Core: imports nothing from mypy.
 
-The backend uses mypy internals, which change between releases. The `types` extra asks
-only for the lowest tested mypy, so projects can pin newer ones: purist warns, tries it,
+The backend uses mypy internals, which change between releases. purist requires
+only the lowest tested mypy, so projects can pin newer ones: purist warns, tries it,
 and falls back to the syntax tier if it fails. A test keeps pyproject.toml in step.
 """
 
@@ -20,7 +20,7 @@ def mypy_requirement() -> str:
 
 
 def mypy_minimum() -> str:
-    """The `types` extra's requirement: `>=2.4.1`."""
+    """What purist requires: `>=2.4.1`."""
     return f">={_dotted(LOWEST_MYPY)}"
 
 

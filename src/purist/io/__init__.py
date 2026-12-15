@@ -13,7 +13,6 @@ from purist.io.config_file import find_pyproject, load_config
 from purist.io.environment import find_environment
 from purist.io.files import (
     discover,
-    is_under,
     load_sources,
     module_name,
     named_from_roots,
@@ -35,7 +34,6 @@ __all__ = [
     "find_environment",
     "find_pyproject",
     "is_installed",
-    "is_under",
     "load_allowlist",
     "load_config",
     "load_sources",

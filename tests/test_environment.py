@@ -25,8 +25,11 @@ pytestmark = pytest.mark.skipif(os.name == "nt", reason="fake interpreters are s
 
 LIBRARY: Final = "envonlylib"
 """Installed only in the test's virtual environment, never in purist's."""
-OLD_SYNTAX: Final = (3, 10)
-"""A Python older than the `type` statement (3.12)."""
+OLD_PYTHON: Final = (3, 10)
+VERSIONED: Final = (
+    "import sys\n\nif sys.version_info >= (3, 12):\n    NEW = 1\nelse:\n    OLD = 1\n"
+)
+"""Defines `NEW` or `OLD`, by the Python version mypy checks for."""
 
 
 @pytest.fixture(scope="module")
@@ -167,44 +170,39 @@ def test_find_environment_interpreter_that_cannot_run_or_hangs(
 # --- mypy runs for the project's Python ----------------------------------------------------
 
 
-def _uses_type_statement(root: Path, mypy_config: tuple[str, str]) -> tuple[str, ...]:
-    name, text = mypy_config
-    (root / name).write_text(text, encoding="utf-8")
-    (root / "m.py").write_text("type Alias = int\n", encoding="utf-8")
-    python = PythonEnvironment(Path(sys.executable), OLD_SYNTAX, ())
+def _defined(root: Path, version: tuple[int, int]) -> set[str]:
+    (root / "m.py").write_text(VERSIONED, encoding="utf-8")
+    python = PythonEnvironment(Path(sys.executable), version, ())
     facts = MypyBackend().analyze((root / "m.py",), root, python=python)
-    return tuple(error.what for error in facts.type_errors)
+    return {"NEW", "OLD"} & set(facts.modules["m"].variables)
 
 
 @pytest.mark.parametrize(
-    "mypy_config",
+    ("name", "text"),
     [("pyproject.toml", "[tool.mypy]\nstrict = true\n"), ("mypy.ini", "[other]\n")],
 )
 def test_mypy_checks_for_the_environments_python_version(
-    tmp_path: Path, mypy_config: tuple[str, str]
+    tmp_path: Path, name: str, text: str
 ) -> None:
-    (message,) = _uses_type_statement(tmp_path, mypy_config)
-    assert "3.12" in message
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    assert _defined(tmp_path, OLD_PYTHON) == {"OLD"}
 
 
 @pytest.mark.parametrize(
-    "mypy_config",
+    ("name", "text"),
     [
         ("pyproject.toml", '[tool.mypy]\npython-version = "3.12"\n'),
         ("mypy.ini", "[mypy]\npython_version = 3.12\n"),
     ],
 )
-def test_mypy_python_version_the_project_sets_wins(
-    tmp_path: Path, mypy_config: tuple[str, str]
-) -> None:
-    assert _uses_type_statement(tmp_path, mypy_config) == ()
+def test_mypy_python_version_the_project_sets_wins(tmp_path: Path, name: str, text: str) -> None:
+    (tmp_path / name).write_text(text, encoding="utf-8")
+    assert _defined(tmp_path, OLD_PYTHON) == {"NEW"}
 
 
 def test_mypy_ignores_a_version_it_cannot_check_for(tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text("[tool.mypy]\n", encoding="utf-8")
-    (tmp_path / "m.py").write_text("type Alias = int\n", encoding="utf-8")
-    python = PythonEnvironment(Path(sys.executable), (2, 7), ())
-    assert MypyBackend().analyze((tmp_path / "m.py",), tmp_path, python=python).type_errors == ()
+    assert _defined(tmp_path, (2, 7)) == {"NEW"}
 
 
 @pytest.mark.parametrize(
@@ -215,7 +213,8 @@ def test_mypy_executable_settings_the_project_sets_win(tmp_path: Path, setting: 
     (tmp_path / "pyproject.toml").write_text(f"[tool.mypy]\n{setting}\n", encoding="utf-8")
     (tmp_path / "m.py").write_text("x: int = 1\n", encoding="utf-8")
     python = PythonEnvironment(tmp_path / "missing" / "python", (3, 12), ())
-    assert MypyBackend().analyze((tmp_path / "m.py",), tmp_path, python=python).type_errors == ()
+    facts = MypyBackend().analyze((tmp_path / "m.py",), tmp_path, python=python)
+    assert "x" in facts.modules["m"].variables
 
 
 # --- end to end ------------------------------------------------------------------------
@@ -319,10 +318,9 @@ def test_mypy_runs_without_plugins_purist_cannot_import(tmp_path: Path) -> None:
         'plugins = ["no_such_plugin_pkg.mypy", "pydantic.mypy:plugin", "local_plugin.py"]\n',
         encoding="utf-8",
     )
-    (tmp_path / "m.py").write_text('x: int = "no"\n', encoding="utf-8")
+    (tmp_path / "m.py").write_text("x: int = 1\n", encoding="utf-8")
     facts = MypyBackend().analyze((tmp_path / "m.py",), tmp_path, python=running_environment())
-    (error,) = facts.type_errors  # the build ran, with the plugins it could load
-    assert "incompatible types" in error.what.lower()
+    assert "x" in facts.modules["m"].variables  # it ran, with the plugins it could load
     (note,) = facts.notes
     assert note.startswith("mypy plugin(s) no_such_plugin_pkg.mypy not installed")
     assert "--with no_such_plugin_pkg`" in note

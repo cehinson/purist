@@ -4,12 +4,11 @@ Each rule reads one thing off a decision's table (`syntax.decisions`).
 """
 
 import ast
-import dataclasses
 from collections.abc import Callable, Iterator, Sequence
 from typing import Final
 
 from purist.config import ALL_ZONES
-from purist.model import Diagnostic, Level, RuleMeta, unreachable_cause
+from purist.model import Diagnostic, Level, RuleMeta
 from purist.semantic import (
     All,
     AnyOf,
@@ -170,16 +169,8 @@ def _dead_branches(decision: Decision, ctx: FileContext) -> Diagnostics:
             )
         else:
             what = f"`{shown}` is never reached: earlier branches take every value it matches"
-        found.append(_following_mypy(ctx.diagnostic(CAS001, branch.node, what), branch.body, ctx))
+        found.append(ctx.diagnostic(CAS001, branch.node, what))
     return tuple(found)
-
-
-def _following_mypy(
-    diagnostic: Diagnostic, body: Sequence[ast.stmt], ctx: FileContext
-) -> Diagnostic:
-    """When the project turns on mypy's `warn_unreachable`, mypy reports the branch's
-    first statement; this finding then gives way to it."""
-    return dataclasses.replace(diagnostic, follows=unreachable_cause(ctx.span(body[0])))
 
 
 def _out_of_bounds(decision: Decision, index: int, ctx: FileContext) -> Diagnostics:

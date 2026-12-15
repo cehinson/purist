@@ -154,6 +154,17 @@ class Eff005Test(RuleTestCase):
             """,
         )
 
+    def test_mutable_returned_through_a_walrus(self) -> None:
+        self.assert_marks(
+            """
+            def f(xs):
+                out = []
+                if xs:
+                    return (found := [])  # E: EFF005
+                return (last := out)  # E: EFF005
+            """,
+        )
+
     def test_yield_and_store(self) -> None:
         self.assert_marks(
             """

@@ -54,7 +54,7 @@ release: check ## Build the package, install it in a fresh environment and run i
 	uv venv -q $$tmp/venv && \
 	VIRTUAL_ENV=$$tmp/venv uv pip install -q dist/*.whl && \
 	$$tmp/venv/bin/purist --version && \
-	$$tmp/venv/bin/purist check --fast src > /dev/null; \
+	$$tmp/venv/bin/purist check src > /dev/null; \
 	status=$$?; rm -rf $$tmp; exit $$status
 	@[ -n "$(FROM_TAG)$$CI" ] || echo "Built dist/ for $(VERSION). Nothing is published yet: run 'make tag' to tag v$(VERSION) and start the release workflow."
 

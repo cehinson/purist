@@ -42,7 +42,6 @@ mutable because of something inside it, the message names that part.
 - [RES: resources](#res-resources)
 - [USE: results are used](#use-results-are-used)
 - [AIO: async](#aio-async)
-- [MYPY: type errors](#mypy-type-errors)
 - [TST: tests](#tst-tests)
 - [SUP: suppressions](#sup-suppressions)
 
@@ -521,8 +520,9 @@ An immutable class attribute must be `Final`, unless the file also sets it on an
 of the class or a subclass (`self.limit = n`, `retry.limit = n`): then it is the default
 for an instance attribute. Setting it through the class (`cls.limit = n`) still counts as
 changing it. `purist check --fix` adds
-`Final`, unless the file assigns the attribute again (`Retry.limit = 4`) or it is a
-`ClassVar`.
+`Final`, unless it is a `ClassVar`, or any file of the project assigns an attribute of that
+name (`Retry.limit = 4`) or declares it in a protocol. An attribute that a base class also
+defines, in a library too, isn't reported: mypy wouldn't accept `Final` there.
 
 ```python
 class Registry:
@@ -571,7 +571,9 @@ DEFAULT_HEADERS: Final = MappingProxyType({"Accept": "json"})  # ✅
 
 Without `Final`, a constant can be reassigned and becomes a global. `purist check --fix`
 adds `Final` and its import. Type aliases get their own message, since `Final` would stop
-them working as types.
+them working as types. `--fix` also leaves alone what may be an alias (for a name from
+a package without types, purist can't always tell), and a name that any file of the project
+sets as an attribute (`settings.DEBUG = True`).
 
 ```python
 MAX_RETRIES = 3          # ❌
@@ -972,8 +974,7 @@ A branch that the conditions before it leave no value for is dead code, and usua
 mistake: conditions in the wrong order, or a test already made. This covers bools, enums
 and optionals, thresholds on numbers, and bounds: a length is never negative, and an
 `Annotated` bound is a promise. A branch that can't be reached on purpose isn't reported:
-one that only raises or asserts, `if TYPE_CHECKING:`, and constant tests. When mypy
-already reports the branch as unreachable (`warn_unreachable`), the MYPY finding is kept.
+one that only raises or asserts, `if TYPE_CHECKING:`, and constant tests.
 
 ```python
 def grade(score: int) -> str:
@@ -1609,14 +1610,6 @@ async with self._lock:           # ✅ asyncio.Lock
 
 ---
 
-## MYPY: type errors
-
-When the type tier runs, mypy's own errors, with the project's mypy settings, are reported
-as `MYPY`, so one command covers types and design. Silence one with `# type: ignore[code]`,
-or turn them all off with `disable = ["MYPY"]`.
-
----
-
 ## TST: tests
 
 ### TST001 — No mocks in core tests
@@ -1653,7 +1646,7 @@ x = f(y)  # purist: allow[EFF002] reason="vendored"   ✅
 ### SUP003 — Unused suppressions are errors
 
 A suppression of a rule that didn't run on the file is not judged: one turned off, or one
-that needs types when they are missing (`--fast`). Nor, in a run on some paths, is one of
+that needs types when they are missing (mypy stopped). Nor, in a run on some paths, is one of
 a rule that follows calls into other files (those of level **G**, and EFF004): what those files
 do may be why it is needed, and the run can't see them. A run on the whole project judges
 it. `purist check --fix` removes an unused

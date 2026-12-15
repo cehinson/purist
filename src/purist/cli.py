@@ -38,8 +38,6 @@ from purist.io import (
     write_source,
 )
 from purist.model import (
-    MYPY_EXPLAINED,
-    MYPY_RULE_ID,
     Diagnostic,
     Level,
     PythonEnvironment,
@@ -99,7 +97,7 @@ EXIT_INTERRUPTED: Final = 130
 VERSION_1_PARTIAL: Final = (
     "is a version 1 baseline, which doesn't record each problem's rule, so a run that skips "
     "rules or files can't tell what it didn't check. Run `purist baseline` once on the "
-    "whole project without --fast, to rewrite it as version 2."
+    "whole project, to rewrite it as version 2."
 )
 
 
@@ -164,32 +162,23 @@ def _run_in(project: Project, args: argparse.Namespace) -> int:
                     'purist: set `baseline = "purist-baseline.json"` in [tool.purist] first\n'
                 )
                 return EXIT_ERROR
-            match _python(project, args):
+            match python_environment(project, args.python):
                 case PythonNotFound(message=message):
                     sys.stderr.write(f"purist: {message}\n")
                     return EXIT_ERROR
-                case PythonEnvironment() | None as python:
+                case PythonEnvironment() as python:
                     sources, _ = load_sources(files, root, config)
                     types = _type_facts(files, project, python)
                     sys.stderr.write(coverage_note(_coverage(types, sources, config)))
                     project = with_inferred_io(project, sources, types.python)
                     return _baseline(project, sources, types.facts, args)
         case _:
-            match _python(project, args):
+            match python_environment(project, args.python):
                 case PythonNotFound(message=message):
                     sys.stderr.write(f"purist: {message}\n")
                     return EXIT_ERROR
-                case PythonEnvironment() | None as python:
+                case PythonEnvironment() as python:
                     return _check(project, files, python, args)
-
-
-def _python(
-    project: Project, args: argparse.Namespace
-) -> PythonEnvironment | PythonNotFound | None:
-    """The environment to check against; None with `--fast`, which needs none."""
-    if args.fast:
-        return None
-    return python_environment(project, args.python)
 
 
 def _in_diff(
@@ -228,7 +217,7 @@ def _warn_about_files(
 def _type_facts(
     files: tuple[Path, ...],
     project: Project,
-    python: PythonEnvironment | None,
+    python: PythonEnvironment,
     *,
     notes: bool = True,
 ) -> Types:
@@ -264,7 +253,7 @@ def _coverage(
 def _check(
     project: Project,
     files: tuple[Path, ...],
-    python: PythonEnvironment | None,
+    python: PythonEnvironment,
     args: argparse.Namespace,
     fixed: tuple[Diagnostic, ...] | None = None,
 ) -> int:
@@ -275,7 +264,9 @@ def _check(
     types = _type_facts(files, project, python, notes=first)
     inferred = with_inferred_io(project, sources, types.python)
     root, config = inferred.root, inferred.config
-    checked = check_project(inferred, sources, types.facts, whole_project=not args.paths)
+    whole = not args.paths
+    others = _unchecked_sources(project, files) if args.fix and not whole else ()
+    checked = check_project(inferred, sources, types.facts, whole_project=whole, others=others)
     coverage = _coverage(types, sources, config, checked.analysis.untyped_calls())
     if first:
         sys.stderr.write(coverage_note(coverage))
@@ -315,6 +306,17 @@ def _check(
     aside = (f"{fixed_note(fixed)}\n" if fixed else "") + advice
     code = _report(shown, sources, Format(args.format), told, aside)
     return EXIT_CLEAN if args.exit_zero and code == EXIT_VIOLATIONS else code
+
+
+def _unchecked_sources(project: Project, files: tuple[Path, ...]) -> tuple[Source, ...]:
+    """The project's files a run on some paths doesn't check. `--fix` reads them: a constant
+    one of them sets can't be `Final`."""
+    checked = frozenset(files)
+    rest = tuple(
+        f for f in discover((project.root,), project.root, project.config) if f not in checked
+    )
+    sources, _ = load_sources(rest, project.root, project.config)
+    return sources
 
 
 def _report(
@@ -362,9 +364,8 @@ def _rule_codes(text: str) -> tuple[str, ...]:
     """`--select` and `--ignore`: comma-separated rule IDs or prefixes, each naming at
     least one rule."""
     codes = tuple(code.strip().upper() for code in text.split(",") if code.strip())
-    known = KNOWN_IDS | {MYPY_RULE_ID}
     for code in codes:
-        if not any(rule.startswith(code) for rule in known):
+        if not any(rule.startswith(code) for rule in KNOWN_IDS):
             message = f"no rule starts with `{code}` (`purist rules` lists them)"
             raise argparse.ArgumentTypeError(message)
     return codes
@@ -414,7 +415,7 @@ def _show_fixes(fixes: tuple[tuple[Source, Fixed], ...]) -> int:
 def _write_fixes(
     project: Project,
     files: tuple[Path, ...],
-    python: PythonEnvironment | None,
+    python: PythonEnvironment,
     fixes: tuple[tuple[Source, Fixed], ...],
     args: argparse.Namespace,
 ) -> int:
@@ -493,8 +494,7 @@ def _rewrite(
     if not said and not result.new:
         said.append(f"{name} is up to date: {_plural(len(result.entries), 'problem')}.")
     if result.kept:
-        why = " (--fast skips the rules that need types)" if args.fast else ""
-        said.append(f"Kept {_plural(result.kept, 'problem')} this run didn't check{why}.")
+        said.append(f"Kept {_plural(result.kept, 'problem')} this run didn't check.")
     sys.stdout.writelines(f"{line}\n" for line in said)
     if not result.new or add:
         return EXIT_CLEAN
@@ -542,7 +542,7 @@ def _scope(sources: tuple[Source, ...], facts: TypeFacts | None, *, whole_projec
     """What this run checks: the rules that need types ran only on the files mypy typed."""
     typed_rules = frozenset(
         meta.id for meta in RULES_BY_ID.values() if meta.level is not Level.SYNTAX
-    ) | {MYPY_RULE_ID}
+    )
     typed_paths = frozenset(
         s.path for s in sources if facts is not None and s.module in facts.modules
     )
@@ -565,9 +565,6 @@ def _serve() -> int:
 
 
 def _explain(rule_id: str) -> int:
-    if rule_id.upper() == MYPY_RULE_ID:
-        sys.stdout.write(MYPY_EXPLAINED)
-        return EXIT_CLEAN
     meta = rule_meta(rule_id)
     if meta is None:
         sys.stderr.write(f"purist: unknown rule `{rule_id}` (see `purist rules`)\n")
@@ -584,7 +581,6 @@ NO_ZONES: Final = (
 EXAMPLES: Final = """\
 examples:
   purist check                         check the whole project (syntax + type rules)
-  purist check --fast src/app/core.py  syntax rules only, for quick feedback
   purist check --format hook FILE      for agent hooks: problems on stderr, exit 2
   purist baseline                      record existing problems so only new ones fail
   purist explain EFF005                what a rule checks and how to fix it
@@ -597,7 +593,6 @@ CHECK_EXAMPLES: Final = """\
 examples:
   purist check                       the whole project
   purist check src/app tests         only these paths
-  purist check --fast FILE           syntax rules only (no mypy), well under a second
   purist check --format json         machine-readable output on stdout
   purist check --format sarif        SARIF 2.1.0, for GitHub code scanning
   purist check --format hook FILE    agent hooks: problems on stderr, exit 2
@@ -646,7 +641,6 @@ def _parser() -> argparse.ArgumentParser:
         default=Format.TEXT.value,
         help="output format (default: text)",
     )
-    check.add_argument("--fast", action="store_true", help="syntax rules only; skip mypy")
     _add_python_argument(check)
     check.add_argument(
         "--no-baseline", action="store_true", help="also report problems in the baseline"
@@ -693,7 +687,6 @@ def _parser() -> argparse.ArgumentParser:
         formatter_class=raw,
     )
     baseline.add_argument("paths", nargs="*", metavar="PATH", help="files or directories")
-    baseline.add_argument("--fast", action="store_true", help="syntax rules only; skip mypy")
     _add_python_argument(baseline)
     baseline.add_argument("--dry-run", action="store_true", help="show the result; write nothing")
     baseline.add_argument(

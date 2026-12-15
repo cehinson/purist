@@ -27,8 +27,7 @@ class SupportedRangeTest(unittest.TestCase):
         pinned = f"mypy{mypy_requirement()}"
         self.assertEqual(mypy_requirement(), ">=2.4.1,<2.5")
         self.assertEqual(mypy_minimum(), ">=2.4.1")
-        extra = project["project"]["optional-dependencies"]["types"]
-        self.assertEqual(extra, [f"mypy{mypy_minimum()}"])
+        self.assertEqual(project["project"]["dependencies"], [f"mypy{mypy_minimum()}"])
         self.assertIn(pinned, project["dependency-groups"]["dev"])
 
 

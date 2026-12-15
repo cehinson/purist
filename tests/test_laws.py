@@ -347,7 +347,7 @@ def test_fingerprints_read_the_line_ast_reports(text: str) -> None:
 ENTRIES: Final = st.lists(
     st.builds(
         Entry,
-        st.sampled_from(["EFF001", "MOD002", "MYPY"]),
+        st.sampled_from(["EFF001", "MOD002", "IMM005"]),
         st.sampled_from(["a.py", "src/b.py"]),
         st.text(max_size=12),
         st.text("0123456789abcdef", min_size=4, max_size=4),

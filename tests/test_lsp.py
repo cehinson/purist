@@ -389,26 +389,14 @@ async def test_documents_that_are_not_python_files_are_ignored(
     assert not actions
 
 
-async def test_syntax_and_type_errors_are_errors(
-    plain_client: LanguageClient, tmp_path: Path
-) -> None:
-    # A syntax error stops mypy for the whole project, so each gets a project of its own.
+async def test_syntax_errors_are_errors(plain_client: LanguageClient, tmp_path: Path) -> None:
     broken = make_project(tmp_path / "broken")["core"]
-    typed = make_project(tmp_path / "typed")["helpers"]
     broken.write_text("def f(:\n", encoding="utf-8")
-    typed.write_text('X: int = "a"\n', encoding="utf-8")
     open_file(plain_client, broken)
-    open_file(plain_client, typed)
     found = await until(plain_client, uri_of(broken), lambda d: "E999" in codes(d))
     syntax = next(d for d in found if d.code == "E999")
     assert syntax.severity == types.DiagnosticSeverity.Error
     assert syntax.code_description is None
-    found = await until(plain_client, uri_of(typed), lambda d: "MYPY" in codes(d))
-    mypy = next(d for d in found if d.code == "MYPY")
-    assert mypy.severity == types.DiagnosticSeverity.Error
-    assert "why:" not in mypy.message
-    assert mypy.code_description is not None
-    assert mypy.code_description.href.endswith("#mypy-type-errors")
 
 
 async def test_no_fixes_offered_where_nothing_is_fixable(

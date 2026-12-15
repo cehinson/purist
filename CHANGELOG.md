@@ -3,6 +3,36 @@
 All notable changes to purist. Versions follow [semantic versioning](https://semver.org/);
 before 1.0, a minor version may add rules or change what a rule reports.
 
+## 0.11.0
+
+### Removed
+
+- **`--fast`**, from `purist check` and `purist baseline`. Every run uses types.
+- **The `types` extra**. mypy is now a dependency: install `purist`, not `purist[types]`.
+  As with the extra, purist needs mypy 2.4.1 or newer, so it no longer installs next to an
+  older one.
+- **The `purist-fast` pre-commit hook**, which ran `check --fast`. Use a local hook, as
+  in the README: it runs purist in your project's environment, where mypy sees your
+  packages.
+- **`MYPY` findings**. purist uses mypy for types and no longer repeats its errors; run
+  mypy itself for those. Remove `MYPY` from `disable`, where it is now an error that says so.
+  `purist baseline` drops the `MYPY` problems a baseline records. CAS001 now reports a
+  dead branch under mypy's `warn_unreachable` too, where it used to give way to `MYPY`.
+
+### Fixes
+
+- MOD002 recognizes more type aliases, and `--fix` no longer adds `Final` to them, which
+  stopped them working as types: `A | B`, `Mapping[str, int]`, `Box[int]`, `Path`, and
+  aliases of aliases. Where purist can't tell an alias from a constant, as for a name from
+  a package without types, it still reports the assignment but leaves the fix to you.
+- `--fix` no longer adds `Final` where mypy would reject it: to a constant or class attribute
+  another file sets, to a class attribute a protocol declares, or to
+  `TypeAlias`, `ClassVar` and `TypeVar` imported through a module of the project. `--fix` on
+  some paths reads the project's other files to find out.
+- `--fix` no longer writes `typing.Final` or `pathlib.Path` where that module is imported only
+  inside a function, under `TYPE_CHECKING` or further down.
+- IMM006 no longer asks for `Final` on a class attribute that a library base class defines.
+
 ## 0.10.1
 
 ### Fixes

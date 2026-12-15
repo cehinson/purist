@@ -3,14 +3,17 @@
 Each idiom is accepted for a precise reason; the near miss shows where the reason stops.
 """
 
+import textwrap
 import unittest
 from typing import Final
 
 from purist.check import Source, check_sources, source_zone
 from purist.config import Config, Zone
 from purist.io import with_library_defaults
+from purist.model import Diagnostic
+from purist.syntax import build_index, class_entries, run_syntax_rules
 from purist.syntax.rules import di, imm, mod, par, sumtypes
-from tests.support import RuleTestCase, run, run_typed
+from tests.support import RuleTestCase, make_context, run, run_typed
 
 FRAMEWORK_CONFIG: Final = Config(
     core=("app.domain",),
@@ -118,6 +121,70 @@ class TypeAliasTest(unittest.TestCase):
             self.assertNotIn("Final", why)  # the rule's why says to add it, which is wrong here
             self.assertIn(f"`{name}: TypeAlias = ...`", fix)
         self.assertEqual(messages[9][:2], ("module-level `FLAGS` is not `Final`", mod.MOD002.why))
+
+    SOURCE: Final = """
+        import datetime
+        import re
+        from collections.abc import Mapping
+        from enum import Enum
+        from typing import TYPE_CHECKING, NewType, TypeAlias, cast
+
+        from untyped import Thing
+
+        class A: ...
+        class B: ...
+        class Box[T]: ...
+        class Color(Enum):
+            RED = 1
+        type Declared = int
+        def helper(): ...
+        UserId = NewType("UserId", int)
+        Json: TypeAlias = dict[str, int]
+        Quoted: "TypeAlias" = int
+        Kind: type[A] = A  # final
+
+        Union2 = A | B  # alias
+        Builtins = int | str  # alias
+        Abc = Mapping[str, int]  # alias
+        Generic = Box[int]  # alias
+        Plain = A  # alias
+        Nested = Union2 | Builtins  # alias
+        OfJson = Json | B  # alias
+        OfDeclared = Declared | B  # alias
+        Ids = UserId | UserId  # {unsure}
+        Stamp = datetime.datetime  # {unsure}
+        Pattern = re.Pattern[str]  # {unsure}
+        Untyped = Thing  # unsure
+        FLAGS = re.I | re.M  # {flags}
+        CHECKING = TYPE_CHECKING  # {flags}
+        RED = Color.RED  # final
+        RED_TOO = Color["RED"]  # final
+        MASK = 1 | 2  # final
+        OF_KIND = Kind  # final
+        RUN = helper  # final
+        SHOW = print  # final
+        CAST = cast  # final
+        """
+
+    def assert_readings(self, source: str, found: tuple[Diagnostic, ...]) -> None:
+        """Each `# alias`, `# final` (has an autofix) and `# unsure` (has none) comment."""
+        said = {
+            d.span.line: "alias" if "alias" in d.what else "final" if d.autofix else "unsure"
+            for d in found
+            if d.rule_id == "MOD002"
+        }
+        lines = enumerate(textwrap.dedent(source).splitlines(), start=1)
+        self.assertEqual(said, {n: line.split("# ")[1] for n, line in lines if "# " in line})
+
+    def test_mod002_tells_aliases_from_constants_without_types(self) -> None:
+        source = self.SOURCE.format(unsure="unsure", flags="unsure")
+        index = build_index(class_entries(make_context(source, zone=Zone.SHELL)))
+        ctx = make_context(source, zone=Zone.SHELL, index=index)
+        self.assert_readings(source, run_syntax_rules(ctx, mod.RULES))
+
+    def test_mod002_asks_the_type_checker_where_syntax_cannot_tell(self) -> None:
+        source = self.SOURCE.format(unsure="alias", flags="final")
+        self.assert_readings(source, run_typed(source, mod.RULES, zone=Zone.SHELL))
 
 
 class FrameworkGlobalsTest(RuleTestCase):

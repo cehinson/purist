@@ -27,7 +27,7 @@ bugs.
 - Every report says what is wrong, why, and how to fix it.
 - Rules have no thresholds. The controls are zones, per-line suppressions, a baseline, and
   a few rules that are off by default.
-- The rules that don't need types are fast enough to run on every save.
+- The rules that don't need types are fast enough to run as you type, in an editor.
 - When purist can't check some code, for example because it has no types, it says so.
 
 purist is not a style checker, a formatter or a type checker.
@@ -211,7 +211,7 @@ first call, listing the lines of the others.
 
 ### Technology
 
-purist is written in Python and has no runtime dependencies. It reads code with the
+purist is written in Python, and mypy is its only runtime dependency. It reads code with the
 standard `ast` module. For types it uses mypy as a library, behind a small interface, so
 another type checker could be added later without changing any rule. Other options were
 ruled out: ruff and pyright have no plugin API for this, mypy plugins are not meant for
@@ -225,14 +225,12 @@ flowchart LR
     CFG --> DISC["Find files,<br/>assign zones"]
     DISC --> SYN["Parse with ast"]
     DISC --> BACK["Run mypy"]
-    BACK --> MYPYERR["mypy errors"]
     BACK --> FACTS["Type facts"]
     FACTS --> GRAPH["Call graph"]
     SYN --> RULES["Rules"]
     FACTS --> RULES
     GRAPH --> RULES
     RULES --> FILT["Suppressions<br/>and baseline"]
-    MYPYERR --> FILT
     FILT --> OUT["Output"]
 ```
 
@@ -240,7 +238,7 @@ purist loads the config, finds the files and gives each module its zone. It pars
 file, runs mypy once, and turns mypy's results into small, frozen "type facts". From those
 it builds the call graph and works out what each function does. Then it walks each syntax
 tree once, handing each node to the rules that apply in that file's zone, and finally
-removes suppressed and baselined problems. `--fast` skips mypy and the graph.
+removes suppressed and baselined problems.
 
 purist follows its own design. Everything is core except reading files, running mypy and
 git, and the command line.
@@ -256,7 +254,8 @@ invent one.
 Judging types (is this deeply immutable? is this type closed?) is purist's own logic, not
 mypy's. mypy only describes the types.
 
-mypy runs with the project's own settings, so its errors match what `mypy` reports alone.
+mypy runs with the project's own settings, so types are what `mypy` alone would give. Its
+errors are not reported: purist is not a type checker, and the project runs its own.
 purist uses mypy's internals, which can change in any release. It knows which mypy
 versions it was tested with. With another version it warns and tries anyway, and if the
 type tier fails it says why and runs the other rules.
@@ -380,20 +379,20 @@ Output comes as text, JSON, SARIF (for code scanning) or the `hook` format for a
 hooks, which writes to stderr. The exit status is 0 when clean, 1 for problems and 2 for
 errors.
 
-`--fix` makes only edits that can't change behavior or break type checking. Today that is
-adding `Final` to module constants.
+`--fix` makes only edits that can't change behavior or break type checking. For
+example, it adds `Final` to constants, but not where the name may be a type alias.
 
 | Where | How |
 |---|---|
-| Agent hook after each edit | `purist check --fast --format=hook <file>` |
-| pre-commit | the `purist-fast` hook, or a local hook that runs the full check |
+| Agent hook after each edit | `purist check --format=hook <file>` |
+| pre-commit | a local hook that runs purist in the project's environment |
 | Before merging | `purist check --diff=origin/main` |
 
-- The rules that need only syntax are fast enough to run on every save.
-- The full check with mypy is meant for before a commit. It uses mypy's cache.
+- The check runs mypy, and uses its cache.
 - purist's own work grows linearly with the project: each function is analyzed once, and
   the call graph is walked once per property.
-- There is no daemon or language server.
+- `purist server`, the language server, runs every rule when it starts and on each save, and
+  only the syntax rules as you type.
 
 ---
 

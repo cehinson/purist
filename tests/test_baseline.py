@@ -48,7 +48,7 @@ class FingerprintTest(unittest.TestCase):
         self.assertEqual((added.entries, added.removed, added.new), ((a, c), 1, (c,)))
 
     def test_unchecked_problems_are_kept_not_counted_as_fixed(self) -> None:
-        a, typed = entries((located(1, "EFF001", "print(a)"), located(2, "MYPY", "x: int = ''")))
+        a, typed = entries((located(1, "EFF001", "print(a)"), located(2, "IMM005", "x: int = ''")))
         existing = frozenset({a.fingerprint, typed.fingerprint, "fixed:0"})
         result = update((a,), existing, add=False, unchecked=(typed,))
         self.assertEqual((result.entries, result.removed, result.kept), ((a, typed), 1, 1))
@@ -60,13 +60,15 @@ class FingerprintTest(unittest.TestCase):
 
     def test_scope_covers_what_the_run_checked(self) -> None:
         syntax = Entry("EFF001", "a.py", "m", "s:0")
-        typed = Entry("MYPY", "a.py", "m", "t:0")
+        typed = Entry("IMM005", "a.py", "m", "t:0")
         elsewhere = Entry("EFF001", "b.py", "m", "e:0")
-        fast = Scope(frozenset({"MYPY"}), frozenset())
-        self.assertEqual([fast.covers(e) for e in (syntax, typed, elsewhere)], [True, False, True])
-        typed_a = Scope(frozenset({"MYPY"}), frozenset({"a.py"}))
+        untyped = Scope(frozenset({"IMM005"}), frozenset())
+        self.assertEqual(
+            [untyped.covers(e) for e in (syntax, typed, elsewhere)], [True, False, True]
+        )
+        typed_a = Scope(frozenset({"IMM005"}), frozenset({"a.py"}))
         self.assertTrue(typed_a.covers(typed))
-        some_paths = Scope(frozenset({"MYPY"}), frozenset({"a.py"}), frozenset({"a.py"}))
+        some_paths = Scope(frozenset({"IMM005"}), frozenset({"a.py"}), frozenset({"a.py"}))
         self.assertFalse(some_paths.covers(elsewhere))
         project = Entry("CAS004", "a.py", "m", "p:0")
         partial = Scope(
@@ -76,7 +78,7 @@ class FingerprintTest(unittest.TestCase):
         self.assertEqual([partial.covers(project), whole.covers(project)], [False, True])
         self.assertTrue(partial.covers(syntax))
         self.assertTrue(typed_a.is_whole(["a.py"]))
-        self.assertFalse(fast.is_whole(["a.py"]))
+        self.assertFalse(untyped.is_whole(["a.py"]))
         self.assertFalse(some_paths.is_whole(["a.py"]))
 
     def test_render_lists_problems_by_file(self) -> None:
@@ -114,7 +116,7 @@ class BaselineFileTest(unittest.TestCase):
     def test_read_recorded_keeps_each_problem_of_version_2(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "baseline.json"
-            recorded = (Entry("MYPY", "a.py", "m", "x:0"),)
+            recorded = (Entry("IMM005", "a.py", "m", "x:0"),)
             write_baseline(path, recorded)
             self.assertEqual(read_recorded(path), Listed(recorded))
             path.write_text('{"version": 1, "fingerprints": ["x:0"]}', encoding="utf-8")

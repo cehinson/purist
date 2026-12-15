@@ -11,7 +11,7 @@ from typing import Final, final
 
 from purist.catalog import KNOWN_IDS
 from purist.config import PURE_ZONES, Config, ProjectKind, Zone, zone_of
-from purist.model import MYPY_RULE_ID, Diagnostic, root_causes, sort_key, source_lines
+from purist.model import Diagnostic, root_causes, sort_key, source_lines
 from purist.semantic import (
     EFFECT_MODULES,
     EMPTY_ALLOWLIST,
@@ -54,6 +54,7 @@ from purist.syntax import (
     module_constants,
     numeric_uses,
     outside_uses,
+    overriding_names,
     package_entry,
     parse_source,
     registered_names,
@@ -62,6 +63,7 @@ from purist.syntax import (
     threshold_sites,
     unchecked_rule_ids,
     with_scopes,
+    written_names,
 )
 
 
@@ -94,13 +96,12 @@ def check_sources(  # noqa: PLR0913
     are checked, so rules that need every file don't run.
     """
     analysis = analyze_sources(sources, config, facts, allowlist, whole_project=whole_project)
-    return check_analysis(analysis, config, facts, rules)
+    return check_analysis(analysis, config, rules)
 
 
 def check_analysis(
     analysis: Analysis,
     config: Config,
-    facts: TypeFacts | None,
     rules: tuple[SyntaxRule, ...] = ALL_RULES,
 ) -> tuple[Diagnostic, ...]:
     """The diagnostics for analyzed files, after suppressions."""
@@ -115,8 +116,7 @@ def check_analysis(
         )
         if diagnostic.rule_id not in config.disable
     )
-    type_errors = () if facts is None or MYPY_RULE_ID in config.disable else facts.type_errors
-    return tuple(sorted(root_causes((*analysis.failures, *type_errors, *found)), key=sort_key))
+    return tuple(sorted(root_causes((*analysis.failures, *found)), key=sort_key))
 
 
 @final
@@ -157,16 +157,18 @@ class UntypedCalls:
         return self.untyped / self.total if self.total else 0.0
 
 
-def analyze_sources(
+def analyze_sources(  # noqa: PLR0913
     sources: tuple[Source, ...],
     config: Config,
     facts: TypeFacts | None = None,
     allowlist: Allowlist = EMPTY_ALLOWLIST,
     *,
     whole_project: bool = True,
+    others: tuple[Source, ...] = (),
 ) -> Analysis:
     """Parse the files and work out the project's facts: classes, types, the call graph,
-    which `str` fields are compared with literals, and what each field is set to."""
+    which `str` fields are compared with literals, and what each field is set to. `others`
+    are the project's files that aren't checked, read only for the attributes they set."""
     parsed = tuple((source, parse_source(source.text, source.path)) for source in sources)
     failures = tuple(result for _, result in parsed if isinstance(result, Diagnostic))
     contexts = tuple(
@@ -180,6 +182,7 @@ def analyze_sources(
         (name for _, ctx in contexts for name in registered_names(ctx)),
         (entry for _, ctx in contexts if (entry := package_entry(ctx)) is not None),
         (use for _, ctx in contexts for use in outside_uses(ctx)),
+        (*(n for _, ctx in contexts for n in written_names(ctx)), *_set_by(others, config)),
     )
     resolved = None if facts is None else resolve_models(facts, index.frozen_configs)
     judge = dataclasses.replace(
@@ -231,6 +234,14 @@ def analyze_sources(
         purity=purity,
         functions=tuple((ctx.module, node) for ctx, node in located),
     )
+
+
+def _set_by(others: tuple[Source, ...], config: Config) -> frozenset[str]:
+    """Attribute names files that aren't checked may set. Types show which class overrides
+    which only in checked files, so here every subclass counts."""
+    parsed = ((source, parse_source(source.text, source.path)) for source in others)
+    contexts = (_context(s, tree, config) for s, tree in parsed if isinstance(tree, ast.Module))
+    return frozenset(n for ctx in contexts for n in written_names(ctx) | overriding_names(ctx))
 
 
 def imported_tops(sources: tuple[Source, ...]) -> frozenset[str]:

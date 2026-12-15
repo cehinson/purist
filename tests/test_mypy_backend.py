@@ -65,8 +65,6 @@ SOURCE: Final = textwrap.dedent(
         service = Service(repo)
         return (service.repo.get(),)
 
-    def broken() -> int:
-        return "x"
     """
 )
 
@@ -140,49 +138,17 @@ class MypyBackendTest(unittest.TestCase):
         )
         self.assertNotIn("Final", variables)
 
-    def test_analyze_reports_mypy_errors(self) -> None:
-        errors = self.facts.type_errors
-        self.assertEqual(len(errors), 1)
-        self.assertEqual(errors[0].rule_id, "MYPY")
-        self.assertEqual(errors[0].span.path, "sample.py")
-        self.assertIn("return-value", errors[0].what)
-
-    def test_analyze_type_errors_only_with_mypy_configured(self) -> None:
-        source = 'X: int = "a"\n'
-        configs = {
-            "pyproject.toml": ("[tool.purist]\n", "[tool.mypy]\n"),
-            "setup.cfg": ("[flake8]\n", "[mypy]\n"),
-            "mypy.ini": (None, "[mypy]\n"),
-            ".mypy.ini": (None, "[mypy]\n"),
-        }
-        for name, (without, with_mypy) in configs.items():
-            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                (root / "m.py").write_text(source, encoding="utf-8")
-                if without is not None:
-                    (root / name).write_text(without, encoding="utf-8")
-                    self.assertEqual(MypyBackend().analyze((root / "m.py",), root).type_errors, ())
-                (root / name).write_text(with_mypy, encoding="utf-8")
-                (error,) = MypyBackend().analyze((root / "m.py",), root).type_errors
-                self.assertIn("[assignment]", error.what)
-
-    def test_analyze_reports_type_errors_only_in_mypys_files_and_not_excluded(self) -> None:
+    def test_analyze_gives_types_for_files_the_projects_mypy_skips(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for folder in ("app", "app/generated", "other", "typing_tests"):
-                (root / folder).mkdir(parents=True)
-            for path in ("app/m.py", "app/generated/g.py", "other/m.py", "typing_tests/t.py"):
-                (root / path).write_text('X: int = "a"\n', encoding="utf-8")
+            for folder in ("app", "other"):
+                (root / folder).mkdir()
+                (root / folder / f"{folder}_m.py").write_text("X: int = 1\n", encoding="utf-8")
             (root / "pyproject.toml").write_text(
-                '[tool.mypy]\nfiles = ["app", "typing_*"]\nexclude = ["generated/"]\n',
-                encoding="utf-8",
+                '[tool.mypy]\nfiles = ["app"]\nexclude = ["other/"]\n', encoding="utf-8"
             )
-            files = tuple(sorted(root.rglob("*.py")))
-            facts = MypyBackend().analyze(files, root)
-        self.assertEqual(
-            sorted(e.span.path for e in facts.type_errors), ["app/m.py", "typing_tests/t.py"]
-        )
-        self.assertIn("m", facts.modules)  # mypy still gives types for the rest
+            facts = MypyBackend().analyze(tuple(sorted(root.rglob("*.py"))), root)
+        self.assertEqual(set(facts.modules), {"app_m", "other_m"})
 
     def test_analyze_two_files_with_one_module_name_keeps_types_for_the_rest(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -235,14 +201,37 @@ class MypyBackendTest(unittest.TestCase):
         self.assertEqual(stop_reason(["mypy: error: bad"], root), "mypy: error: bad")
         self.assertEqual(stop_reason([], root), "mypy reported a blocking error")
 
+    def test_analyze_reads_the_projects_mypy_config_wherever_it_is(self) -> None:
+        configs = {
+            "pyproject.toml": ("[tool.purist]\n", '[tool.mypy]\nmypy_path = "{stubs}"\n'),
+            "setup.cfg": ("[flake8]\n", "[mypy]\nmypy_path = {stubs}\n"),
+            ".mypy.ini": (None, "[mypy]\nmypy_path = {stubs}\n"),
+        }
+        for name, (without, with_mypy) in configs.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "stubs").mkdir()
+                (root / "stubs" / "vendor.pyi").write_text("X: int\n", encoding="utf-8")
+                (root / "m.py").write_text("import vendor\n", encoding="utf-8")
+                if without is not None:
+                    (root / name).write_text(without, encoding="utf-8")
+                    found = MypyBackend().analyze((root / "m.py",), root)
+                    self.assertEqual(found.unresolved, frozenset({"vendor"}))
+                stubs = (root / "stubs").as_posix()
+                (root / name).write_text(with_mypy.format(stubs=stubs), encoding="utf-8")
+                found = MypyBackend().analyze((root / "m.py",), root)
+                self.assertEqual(found.unresolved, frozenset())
+
     def test_analyze_reads_mypy_ini_before_pyproject(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "m.py").write_text("def f(x):\n    return x\n", encoding="utf-8")
-            (root / "pyproject.toml").write_text("[tool.mypy]\n", encoding="utf-8")
-            (root / "mypy.ini").write_text("[mypy]\ndisallow_untyped_defs = True\n")
-            (error,) = MypyBackend().analyze((root / "m.py",), root).type_errors
-        self.assertIn("[no-untyped-def]", error.what)
+            (root / "m.py").write_text(
+                "import sys\n\nif sys.version_info >= (3, 13):\n    NEW = 1\nelse:\n    OLD = 1\n"
+            )
+            (root / "pyproject.toml").write_text('[tool.mypy]\npython_version = "3.13"\n')
+            (root / "mypy.ini").write_text("[mypy]\npython_version = 3.12\n")
+            facts = MypyBackend().analyze((root / "m.py",), root)
+        self.assertEqual({"NEW", "OLD"} & set(facts.modules["m"].variables), {"OLD"})
 
     def test_analyze_records_function_definitions_by_span(self) -> None:
         definitions = self.facts.modules["sample"].definitions
@@ -256,37 +245,32 @@ class MypyBackendTest(unittest.TestCase):
             package = root / "src" / "app"
             package.mkdir(parents=True)
             (package / "__init__.py").write_text("", encoding="utf-8")
-            (package / "core.py").write_text(
-                'def total() -> int:\n    return 1\n\nBROKEN: int = "x"\n', encoding="utf-8"
-            )
+            (package / "core.py").write_text("def total() -> int:\n    return 1\n")
             (root / "tests").mkdir()
             test_file = root / "tests" / "test_core.py"
-            test_file.write_text("from app.core import total\n\nname: str = total()\n")
+            test_file.write_text("from app.core import total\n\nCOUNT = total()\n")
             (root / "mypy.ini").write_text("[mypy]\n", encoding="utf-8")
             alone = MypyBackend().analyze((test_file,), root)
             found = MypyBackend().analyze((test_file,), root, search_paths=(root / "src",))
-        # A missing import is left to the coverage note, not reported as a type error.
-        self.assertEqual((alone.unresolved, alone.type_errors), (frozenset({"app"}), ()))
-        # `app.core` was read as source: its type is known, and its own error is not ours.
-        (error,) = found.type_errors
-        self.assertEqual(error.span.path, "tests/test_core.py")
-        self.assertIn("[assignment]", error.what)
+        self.assertEqual(alone.unresolved, frozenset({"app"}))
+        # `app.core` was read as source, so its types are known.
+        self.assertEqual(found.unresolved, frozenset())
+        count = found.modules["test_core"].variables["COUNT"]
+        self.assertEqual(count.type, NamedT("builtins.int"))
 
-    def test_analyze_inexhaustive_matches_recorded_and_not_project_errors(self) -> None:
+    def test_analyze_inexhaustive_matches_recorded_however_mypy_is_configured(self) -> None:
         source = "def f(text: str) -> None:\n    match text:\n        case 'a':\n            pass\n"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "m.py").write_text(source, encoding="utf-8")
             (root / "pyproject.toml").write_text("[tool.mypy]\n", encoding="utf-8")
-            ours = MypyBackend().analyze((root / "m.py",), root)
+            off = MypyBackend().analyze((root / "m.py",), root)
             (root / "pyproject.toml").write_text(
                 '[tool.mypy]\nenable_error_code = ["exhaustive-match"]\n', encoding="utf-8"
             )
-            theirs = MypyBackend().analyze((root / "m.py",), root)
-        self.assertEqual(ours.modules["m"].inexhaustive_matches, frozenset({2}))
-        self.assertEqual(ours.type_errors, ())
-        self.assertEqual(theirs.modules["m"].inexhaustive_matches, frozenset({2}))
-        self.assertIn("[exhaustive-match]", theirs.type_errors[0].what)
+            on = MypyBackend().analyze((root / "m.py",), root)
+        for facts in (off, on):
+            self.assertEqual(facts.modules["m"].inexhaustive_matches, frozenset({2}))
 
     def test_analyze_unresolved_imports_by_top_level_package(self) -> None:
         source = (

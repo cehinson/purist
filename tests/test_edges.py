@@ -124,7 +124,7 @@ def _typed(sources: dict[str, str], config: Config) -> tuple[tuple[int, str, str
         facts,
         allowlist=load_allowlist(()),
     )
-    return tuple((d.span.line, d.rule_id, d.span.path) for d in found if d.rule_id != "MYPY")
+    return tuple((d.span.line, d.rule_id, d.span.path) for d in found)
 
 
 def test_di003_protocol_from_the_shell_is_a_service() -> None:

@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import Final, final
 
 from purist.config import is_test_path
-from purist.model import MYPY_RULE_ID, MYPY_TITLE, Diagnostic, RuleMeta
+from purist.model import Diagnostic, RuleMeta
 
 TABLE_FROM: Final = 20
 """Above this many findings, the run ends with a table by rule."""
@@ -109,7 +109,7 @@ def fixed_note(fixed: Sequence[Diagnostic]) -> str:
 def _row(
     rule: str, found: Sequence[Diagnostic], meta: RuleMeta | None, tests: tuple[str, ...]
 ) -> str:
-    title = meta.title if meta is not None else MYPY_TITLE if rule == MYPY_RULE_ID else ""
+    title = "" if meta is None else meta.title
     fixable = sum(d.autofix is not None for d in found)
     notes = (
         *(("all fixable",) if fixable == len(found) else ()),

@@ -43,8 +43,8 @@ def test_fix_adds_final_and_imports_it() -> None:
 
 
 def test_fix_import_goes_after_docstring_and_leading_imports() -> None:
-    source = '"""Doc."""\n\nimport os\n\nSEP = os.sep\n'
-    expected = '"""Doc."""\n\nimport os\nfrom typing import Final\n\nSEP: Final = os.sep\n'
+    source = '"""Doc."""\n\nimport os\n\nLIMIT = 3\n'
+    expected = '"""Doc."""\n\nimport os\nfrom typing import Final\n\nLIMIT: Final = 3\n'
     assert fixed(source) == expected
 
 
@@ -129,6 +129,13 @@ def test_fix_leaves_implicit_aliases_to_the_author() -> None:
     )
 
 
+def test_fix_leaves_what_may_be_an_alias_without_types() -> None:
+    union = "class A: ...\nclass B: ...\n\nShape = A | B\n"
+    imported = "import datetime\n\nStamp = datetime.datetime\n"
+    for source in (union, imported):
+        assert fixed(source) == source
+
+
 def test_fix_skips_names_that_final_would_break() -> None:
     rebound = "X = 1\nX = 2\n"
     declared = "COUNT = 0\n\ndef bump():\n    global COUNT\n    COUNT += 1\n"
@@ -136,6 +143,47 @@ def test_fix_skips_names_that_final_would_break() -> None:
     loop = "for I in range(3):\n    pass\nI = 4\n"
     for source in (rebound, declared, shadowed, loop):
         assert fixed(source) == source
+
+
+def test_fix_imports_final_where_it_is_in_effect() -> None:
+    # `typing` is imported, but not where the module's own annotations run.
+    inside = "X = 1\n\n\ndef f():\n    import typing\n    return typing.Any\n"
+    below = "X = 1\nimport typing\n"
+    joined = "X = 1\nfrom typing import Any\n"
+    checking = "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    import typing\n\nX = 1\n"
+    for source in (inside, below, joined, checking):
+        result = fixed(source)
+        assert "X: Final = 1\n" in result
+        assert result.index("Final") < result.index("X: Final"), result
+        exec(compile(result, "m.py", "exec", dont_inherit=True), {})
+
+
+def test_fix_knows_typing_names_imported_through_another_module() -> None:
+    for source in (
+        "from app.compat import TypeAlias\n\nHook: TypeAlias = int\n",
+        "from app.compat import Final\n\nLIMIT: Final = 3\n",
+        'from app.compat import TypeVar\n\nT = TypeVar("T")\n',
+    ):
+        assert fixed(source) == source
+
+
+def test_fix_leaves_names_another_file_sets() -> None:
+    settings_file = "DEBUG = False\nLIMIT = 3\n"
+    sources = tuple(
+        Source(f"app/{name}.py", f"app.{name}", is_package=False, is_core_test=False, text=text)
+        for name, text in (
+            ("settings", settings_file),
+            ("main", "from app import settings\n\n\ndef main():\n    settings.DEBUG = True\n"),
+        )
+    )
+    both = check_sources(sources, Config())
+    assert fix_source(
+        "app/settings.py", settings_file, _in(both, "app/settings.py"), STDLIB
+    ).text == ("from typing import Final\nDEBUG = False\nLIMIT: Final = 3\n")
+
+
+def _in(found: tuple[Diagnostic, ...], path: str) -> tuple[Diagnostic, ...]:
+    return tuple(d for d in found if d.span.path == path)
 
 
 # --- SUP003: unused suppressions -------------------------------------------------------
@@ -175,7 +223,7 @@ def test_fix_leaves_suppressions_inside_other_text_alone() -> None:
 
 
 def test_suppressions_of_rules_that_did_not_run_are_not_unused() -> None:
-    # RES001 needs types: without them (`--fast`) its suppression can't be judged.
+    # RES001 needs types: without them its suppression can't be judged.
     typed = 'def f() -> None:\n    open("x")  # purist: allow[RES001] reason="r"\n'
     # SUM004 is turned off here.
     off = 'class A:  # purist: allow[SUM004] reason="r"\n    pass\n'
@@ -213,6 +261,9 @@ def test_fix_skips_class_attributes_final_would_break() -> None:
         # `Final[ClassVar[int]]` is not a type; a string may hide a ClassVar
         "from typing import ClassVar\n\n\nclass A:\n    limit: ClassVar[int] = 3\n",
         'class A:\n    limit: "int" = 3\n',
+        # a protocol that declares it needs it writable
+        "from typing import Protocol\n\n\nclass HasLimit(Protocol):\n    limit: int\n\n\n"
+        "class A:\n    limit = 3\n",
     )
     for source in sources:
         assert any(d.rule_id == "IMM006" for d in run_typed(source, imm.RULES, zone=Zone.SHELL))
@@ -310,7 +361,7 @@ def test_apply_edits_appends_past_the_end_and_keeps_insertion_order() -> None:
 
 
 def test_import_edits_on_an_empty_module_go_first() -> None:
-    (edit,) = import_edits("f.py", ast.parse(""), frozenset({"typing.Final"}), STDLIB)
+    (edit,) = import_edits("f.py", ast.parse(""), frozenset({"typing.Final"}), STDLIB, before=1)
     assert edit == Edit(Span("f.py", 1, 0, 1, 0), "from typing import Final\n")
 
 

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Final, assert_never, final
 
-from purist.model import EXAMPLES, MYPY_RULE_ID, MYPY_TITLE, Diagnostic, Level, RuleMeta, Span
+from purist.model import EXAMPLES, Diagnostic, Level, RuleMeta, Span
 from purist.suppress import Located
 
 SARIF_SCHEMA: Final = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -217,16 +217,15 @@ def render_rule(meta: RuleMeta) -> str:
 def _needs(level: Level) -> str:
     match level:
         case Level.SYNTAX:
-            return "the code only; runs with --fast"
+            return "the code only"
         case Level.TYPED:
-            return "types from mypy; skipped by --fast"
+            return "types from mypy"
         case Level.GRAPH:
-            return "types from mypy and the call graph; skipped by --fast"
+            return "types from mypy and the call graph"
         case _:
             assert_never(level)
 
 
 def render_rule_list(metas: tuple[RuleMeta, ...]) -> str:
-    """One line per rule, for `purist rules`, then mypy's type errors."""
-    rules = "".join(f"{meta.id}  {meta.title}\n" for meta in metas)
-    return f"{rules}{MYPY_RULE_ID}  {MYPY_TITLE} (when the project configures mypy)\n"
+    """One line per rule, for `purist rules`."""
+    return "".join(f"{meta.id}  {meta.title}\n" for meta in metas)

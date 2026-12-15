@@ -29,6 +29,8 @@ from purist.io import (
 from purist.io.config_file import parse_config
 from purist.io.environment import running_environment
 from purist.model import is_selected
+from purist.semantic import TypeFacts, TypesStopped
+from purist.suppress import Entry
 
 CORE_CODE: Final = "def total(xs: tuple[int, ...]) -> int:\n    print(xs)\n    return sum(xs)\n"
 
@@ -66,7 +68,7 @@ def test_cli_invalid_config_exits_2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_project(tmp_path, "core = 3\n")
-    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast")
+    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "check")
     assert code == 2
     assert "`core` must be" in err
 
@@ -75,7 +77,7 @@ def test_cli_no_python_files_says_so(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
-    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast")
+    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "check")
     assert code == 0
     assert "no Python files found" in err
 
@@ -85,7 +87,7 @@ def test_cli_without_pyproject_uses_defaults(
 ) -> None:
     (tmp_path / "mod.py").write_text("x = []\n", encoding="utf-8")
     monkeypatch.setattr(runner, "find_pyproject", lambda _start: None)
-    code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast")
+    code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "check")
     assert code == 1
     assert "MOD001" in out
 
@@ -97,7 +99,7 @@ def test_cli_hook_clean_exits_0_silently(
     clean = "from typing import Final\n\nX: Final = 1\n"
     (tmp_path / "src" / "app" / "calc.py").write_text(clean, encoding="utf-8")
     code, out, err = run_cli(
-        tmp_path, monkeypatch, capsys, "check", "--fast", "--format", "hook", "--no-baseline"
+        tmp_path, monkeypatch, capsys, "check", "--format", "hook", "--no-baseline"
     )
     assert (code, out, err) == (0, "", "")
 
@@ -107,7 +109,7 @@ def test_cli_broken_baseline_exits_2(
 ) -> None:
     make_project(tmp_path)
     (tmp_path / "base.json").write_text("not json", encoding="utf-8")
-    for command in (("check", "--fast"), ("baseline", "--fast")):
+    for command in (("check",), ("baseline",)):
         code, _, err = run_cli(tmp_path, monkeypatch, capsys, *command)
         assert code == 2
         assert "not valid JSON" in err
@@ -117,7 +119,7 @@ def test_cli_baseline_needs_a_configured_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_project(tmp_path, 'core = ["app"]\n')
-    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "baseline", "--fast")
+    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "baseline")
     assert code == 2
     assert "set `baseline" in err
 
@@ -126,7 +128,7 @@ def test_cli_baseline_write_failure_exits_2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_project(tmp_path, 'core = ["app"]\nbaseline = "missing/dir/base.json"\n')
-    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "baseline", "--fast")
+    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "baseline")
     assert code == 2
     assert "cannot write" in err
 
@@ -135,32 +137,38 @@ def test_cli_baseline_shrinks_and_reports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_project(tmp_path)
-    run_cli(tmp_path, monkeypatch, capsys, "baseline", "--fast")
+    run_cli(tmp_path, monkeypatch, capsys, "baseline")
     calc = tmp_path / "src" / "app" / "calc.py"
     calc.write_text(CORE_CODE.replace("print(xs)", "print(xs, 1)"), encoding="utf-8")
-    code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "baseline", "--fast")
+    code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "baseline")
     assert code == 1
     assert "Removed 1 fixed problem from base.json." in out
     assert "1 new problem not in base.json." in out
     assert "src/app/calc.py:" in out  # the new problem, listed
-    code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "baseline", "--fast", "--add")
+    code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "baseline", "--add")
     assert (code, out) == (0, "Added 1 new problem to base.json.\n")
-    code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "baseline", "--fast")
+    code, out, _ = run_cli(tmp_path, monkeypatch, capsys, "baseline")
     assert (code, out) == (0, "base.json is up to date: 1 problem.\n")
 
 
-def test_cli_without_mypy_runs_syntax_rules(
+def test_cli_baseline_when_types_stop_keeps_problems_of_the_rules_that_need_them(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_project(tmp_path)
-    real = importlib.util.find_spec
-    monkeypatch.setattr(
-        importlib.util, "find_spec", lambda name, *a: None if name == "mypy" else real(name, *a)
-    )
-    code, out, err = run_cli(tmp_path, monkeypatch, capsys, "check", "--format", "json")
-    assert "mypy is not installed" in err
-    assert [item["rule"] for item in json.loads(out)] == ["EFF001"]
-    assert code == 1
+    typed = Entry("IMM005", "src/app/calc.py", "m", "t:0")  # needs types
+    retired = Entry("MYPY", "src/app/calc.py", "m", "r:0")  # no longer a rule
+    write_baseline(tmp_path / "base.json", (typed, retired))
+
+    def stops(*_args: object) -> TypeFacts:
+        raise TypesStopped("no types")
+
+    monkeypatch.setattr(runner, "_analyze", stops)
+    _, out, err = run_cli(tmp_path, monkeypatch, capsys, "baseline", "--add")
+    assert "the type tier stopped: no types; running syntax rules only" in err
+    assert "Removed 1 fixed problem from base.json." in out
+    assert "Kept 1 problem this run didn't check." in out
+    recorded = json.loads((tmp_path / "base.json").read_text(encoding="utf-8"))["problems"]
+    assert [problem["rule"] for problem in recorded] == ["EFF001", "IMM005"]
 
 
 def test_cli_interrupt_exits_130(
@@ -313,8 +321,6 @@ def test_check_unresolved_imports_warned_by_why(
         (root / "src" / "app" / "store.py").write_text("import json\n", encoding="utf-8")
         _, _, err = run_cli(root, monkeypatch, capsys, command)
         assert "can't find" not in err
-    _, _, err = run_cli(root, monkeypatch, capsys, "check", "--fast")
-    assert "can't find" not in err
 
 
 def test_check_unresolved_project_packages_not_warned(
@@ -343,20 +349,21 @@ def test_cli_unknown_rule_ids_are_a_config_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_project(tmp_path, 'core = ["app"]\ndisable = ["XYZ999", "mod002", "MYPY"]\n')
-    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast")
+    code, _, err = run_cli(tmp_path, monkeypatch, capsys, "check")
     assert code == 2
-    assert "unknown rule(s) in `disable` or `enable`: XYZ999, mod002 (write MOD002)" in err
+    assert "unknown rule(s) in `disable` or `enable`: MYPY (removed: purist no longer" in err
+    assert "XYZ999, mod002 (write MOD002)" in err
 
 
 def test_cli_warns_about_zone_entries_that_match_no_module(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_project(tmp_path, 'core = ["app", "ap.domain"]\ncomposition_root = ["app.mian"]\n')
-    _, _, err = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast")
+    _, _, err = run_cli(tmp_path, monkeypatch, capsys, "check")
     assert "`core` entry `ap.domain` matches no module" in err
     assert "`composition_root` entry `app.mian` matches no module" in err
     assert "`app`" not in err
-    _, _, some = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast", "src/app")
+    _, _, some = run_cli(tmp_path, monkeypatch, capsys, "check", "src/app")
     assert "matches no module" not in some  # checking some paths: the module may be elsewhere
 
 
@@ -408,16 +415,16 @@ def test_cli_select_ignore_and_exit_zero(
     make_project(tmp_path, 'core = ["app"]\n')
     shell = tmp_path / "src" / "app" / "settings.py"
     shell.write_text("RETRIES = 3\n", encoding="utf-8")
-    _, out, _ = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast", "--format", "json")
+    _, out, _ = run_cli(tmp_path, monkeypatch, capsys, "check", "--format", "json")
     assert {item["rule"] for item in json.loads(out)} == {"EFF001", "MOD002"}
-    args = ("check", "--fast", "--format", "json")
+    args = ("check", "--format", "json")
     _, out, _ = run_cli(tmp_path, monkeypatch, capsys, *args, "--select", "eff")
     assert {item["rule"] for item in json.loads(out)} == {"EFF001"}
     _, out, _ = run_cli(tmp_path, monkeypatch, capsys, *args, "--ignore", "MOD002")
     assert {item["rule"] for item in json.loads(out)} == {"EFF001"}
-    code, _, _ = run_cli(tmp_path, monkeypatch, capsys, "check", "--fast", "--exit-zero")
+    code, _, _ = run_cli(tmp_path, monkeypatch, capsys, "check", "--exit-zero")
     assert code == 0
-    run_cli(tmp_path, monkeypatch, capsys, "check", "--fast", "--fix", "--select", "EFF")
+    run_cli(tmp_path, monkeypatch, capsys, "check", "--fix", "--select", "EFF")
     assert shell.read_text(encoding="utf-8") == "RETRIES = 3\n"  # MOD002 not selected
     with pytest.raises(SystemExit) as exited:
         run_cli(tmp_path, monkeypatch, capsys, "check", "--select", "XYZ")

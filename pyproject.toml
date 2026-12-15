@@ -1,6 +1,6 @@
 [project]
 name = "purist"
-version = "0.10.1"
+version = "0.11.0"
 description = "An opinionated Python linter for pure, immutable, exhaustively typed code."
 readme = "README.md"
 license = "Apache-2.0"
@@ -9,7 +9,9 @@ authors = [
     { name = "The purist authors" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+# Only a lower bound, so projects that pin their own mypy can install purist; a mypy
+# outside the tested range (backends/support.py) gets a warning.
+dependencies = ["mypy>=2.4.1"]
 keywords = ["linter", "static-analysis", "functional-core", "immutability", "mypy"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -26,9 +28,6 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# The type tier. Only a lower bound, so projects that pin their own mypy can install
-# purist; a mypy outside the tested range (backends/support.py) gets a warning.
-types = ["mypy>=2.4.1"]
 # The language server (`purist server`). Tested with pygls 3.0.
 lsp = [
     "pygls>=3.0",

@@ -51,8 +51,8 @@ def test_render_text_shows_a_rules_why_once_and_a_different_why_again() -> None:
 
 
 def test_render_text_without_why_or_fix_shows_only_the_code() -> None:
-    mypy = _diagnostic("MYPY", why="", fix="")
-    text = render_text(((mypy, "    print(x)"),))
+    unread = _diagnostic("E902", why="", fix="")
+    text = render_text(((unread, "    print(x)"),))
     assert "why:" not in text
     assert "fix:" not in text
     assert text.endswith("  |     ^^^^^^^\n\n")
@@ -99,7 +99,7 @@ def test_render_concise_one_line_each_with_fixable_mark() -> None:
 
 
 def test_render_sarif_message_leaves_out_empty_why_and_fix() -> None:
-    found = (_diagnostic(), _diagnostic("MYPY", why="", fix=""))
+    found = (_diagnostic(), _diagnostic("E902", why="", fix=""))
     document = json.loads(render_sarif(found, RULES_BY_ID, "test"))
     messages = [r["message"]["text"] for r in document["runs"][0]["results"]]
     assert messages == [
@@ -110,10 +110,10 @@ def test_render_sarif_message_leaves_out_empty_why_and_fix() -> None:
 
 def test_render_rule_says_what_it_needs_and_shows_the_example() -> None:
     graph = render_rule(RULES_BY_ID["EFF002"])
-    assert "Needs: types from mypy and the call graph; skipped by --fast\n" in graph
+    assert "Needs: types from mypy and the call graph\n" in graph
     assert "\nExample:\n\n    from app.adapters.rates import current_rate" in graph
-    assert "Needs: types from mypy; skipped by --fast\n" in render_rule(RULES_BY_ID["IMM005"])
-    assert "Needs: the code only; runs with --fast\n" in render_rule(RULES_BY_ID["EFF001"])
+    assert "Needs: types from mypy\n" in render_rule(RULES_BY_ID["IMM005"])
+    assert "Needs: the code only\n" in render_rule(RULES_BY_ID["EFF001"])
     assert "Example:" not in render_rule(RULES_BY_ID["SUP004"])
 
 

@@ -77,7 +77,7 @@ class ResolveModelsTest(unittest.TestCase):
             "app.models.Theirs": model("app.models.Theirs", ref="lib.CONFIG"),
             "app.models.Literal": model("app.models.Literal", frozen=True),
         }
-        facts = TypeFacts(MappingProxyType({}), MappingProxyType(classes), ())
+        facts = TypeFacts(MappingProxyType({}), MappingProxyType(classes))
         configs = {"app.config.STRICT": True, "app.config.LOOSE": False}
         resolved = resolve_models(facts, configs).classes
         self.assertIs(resolved["app.models.Base"].frozen_record, True)

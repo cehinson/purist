@@ -1,7 +1,7 @@
 """The mypy backend. Shell: runs the project's own mypy and lowers its results to facts.
 
-mypy is optional: only the composition root imports this, once mypy is installed. mypy is
-compiled with mypyc, so its visitors can't be subclassed; expressions come from
+Only the composition root imports this, when the type tier runs: mypy is slow to import.
+mypy is compiled with mypyc, so its visitors can't be subclassed; expressions come from
 `get_subexpressions` instead.
 """
 
@@ -12,7 +12,6 @@ import re
 import sys
 import tomllib
 from collections.abc import Mapping, Sequence
-from fnmatch import fnmatch
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final, final
@@ -78,14 +77,10 @@ from mypy.types import (
 )
 
 from purist.backends.columns import mypy_spans
-from purist.io import is_under, named_from_roots, relative_display
+from purist.io import named_from_roots, relative_display
 from purist.model import (
-    MYPY_RULE_ID,
-    Diagnostic,
     PythonEnvironment,
-    Span,
     source_lines,
-    unreachable_cause,
 )
 from purist.semantic import (
     LIMIT,
@@ -116,16 +111,12 @@ from purist.semantic import (
 )
 
 EXHAUSTIVE: Final = "exhaustive-match"
-MISSING_IMPORTS: Final = frozenset({"import", "import-not-found", "import-untyped"})
-"""mypy's errors for packages it can't find or that have no types. The coverage note names
-those packages once, instead of one finding per import."""
 MAX_BLOCKED: Final = 20
 """Files the type tier leaves out before it gives up: past this, the project's setup is
 wrong (its source roots, say), not a few files."""
 BLOCKING_LINE: Final = re.compile(r"^(?P<path>.+?\.pyi?)(?::\d+){0,2}: error: (?P<message>.*)$")
-ERROR_LINE: Final = re.compile(
-    r"^(?P<path>.+?):(?P<line>\d+):(?P<col>\d+): error: "
-    r"(?P<message>.*?)(?:  \[(?P<code>[\w-]+)\])?$"
+INEXHAUSTIVE_LINE: Final = re.compile(
+    rf"^(?P<path>.+?):(?P<line>\d+):\d+: error: .*\[{EXHAUSTIVE}\]$"
 )
 
 
@@ -142,9 +133,8 @@ class MypyBackend:
         names: tuple[str, ...] = (),
         python: PythonEnvironment | None = None,
     ) -> TypeFacts:
-        """Type-check `files` and lower mypy's results into facts. mypy's own errors are
-        the project's only if it configures mypy: otherwise mypy is only where purist
-        gets its types, and the project may check types some other way, or not at all."""
+        """Type-check `files` and lower mypy's results into facts. mypy is only where
+        purist gets its types: its errors are left to the project's own type checker."""
         config = _config_file(root)
         args = ["--show-column-numbers", "--no-error-summary", *_config_args(root, config)]
         found, options = process_options([*args, *(str(f) for f in files)])
@@ -153,9 +143,7 @@ class MypyBackend:
         options.plugins, unavailable = _importable_plugins(options.plugins)
         named = [_named_from_roots(source, search_paths) for source in found]
         sources, shadowed = _unique_modules(named, root)
-        # SUM005 needs mypy's exhaustiveness check; unless the project enabled it, its
-        # errors are purist's to report, not the project's.
-        ours = EXHAUSTIVE not in options.enable_error_code
+        # SUM005 needs mypy's exhaustiveness check.
         options.enabled_error_codes.add(errorcodes.EXHAUSTIVE_MATCH)
         options.disabled_error_codes.discard(errorcodes.EXHAUSTIVE_MATCH)
         for source in sources:
@@ -166,16 +154,10 @@ class MypyBackend:
         # Without the source roots, checking one file finds the project's own packages
         # installed in site-packages (an editable install) and skips them as untyped.
         options.mypy_path = [*options.mypy_path, *(str(p) for p in search_paths)]
-        checked = frozenset(
-            path
-            for f in files
-            if _in_mypy_scope(path := relative_display(f.resolve(), root), options, root)
-        )
         result, sources, blocked = _build(sources, options, root)
         texts = {source.module: source.text or "" for source in sources}
         lowering = _Lowering(frozenset(texts))
-        errors = _errors(result.errors, root)
-        inexhaustive = _inexhaustive_matches(errors, sources, root)
+        inexhaustive = _inexhaustive_matches(result.errors, sources)
         modules = {
             name: dataclasses.replace(
                 lowering.module(tree, result.types, texts[name]),
@@ -187,14 +169,6 @@ class MypyBackend:
         return TypeFacts(
             modules=MappingProxyType(modules),
             classes=MappingProxyType(dict(lowering.classes)),
-            type_errors=tuple(
-                e
-                for e in errors
-                if config is not None
-                and e.span.path in checked
-                and not (ours and _is_inexhaustive(e))
-                and not _is_missing_import(e)
-            ),
             canonical_names=MappingProxyType(_canonical_names(names, result.files)),
             unresolved=_unresolved(result, frozenset(texts)),
             returns=MappingProxyType(dict(lowering.returns)),
@@ -296,28 +270,17 @@ def stop_reason(messages: Sequence[str], root: Path) -> str:
     return f"{relative_display(path, root)}: {reason}"
 
 
-def _is_inexhaustive(error: Diagnostic) -> bool:
-    return error.what.endswith(f"[{EXHAUSTIVE}]")
-
-
-def _is_missing_import(error: Diagnostic) -> bool:
-    return any(error.what.endswith(f"[{code}]") for code in MISSING_IMPORTS)
-
-
 def _inexhaustive_matches(
-    errors: tuple[Diagnostic, ...], sources: list[BuildSource], root: Path
+    errors: list[str], sources: list[BuildSource]
 ) -> dict[str, frozenset[int]]:
     """For each checked module, the lines of the `match` statements that miss a case."""
-    modules = {
-        relative_display(Path(s.path).resolve(), root): s.module
-        for s in sources
-        if s.path is not None
-    }
+    modules = {Path(s.path).resolve(): s.module for s in sources if s.path is not None}
     found: dict[str, set[int]] = {}
     for error in errors:
-        module = modules.get(error.span.path)
-        if module is not None and _is_inexhaustive(error):
-            found.setdefault(module, set()).add(error.span.line)
+        match = INEXHAUSTIVE_LINE.match(error)
+        module = None if match is None else modules.get(Path(match.group("path")).resolve())
+        if match is not None and module is not None:
+            found.setdefault(module, set()).add(int(match.group("line")))
     return {module: frozenset(lines) for module, lines in found.items()}
 
 
@@ -470,17 +433,8 @@ def _plugins_note(unavailable: tuple[str, ...]) -> tuple[str, ...]:
     return (
         f"mypy plugin(s) {', '.join(unavailable)} not installed where purist runs; checking "
         "without them, so the types they add are missing. Install them next to purist, "
-        f"e.g. `uv tool install 'purist[types]' {packages}`.",
+        f"e.g. `uv tool install purist {packages}`.",
     )
-
-
-def _in_mypy_scope(path: str, options: Options, root: Path) -> bool:
-    """Whether the project's own mypy run checks `path`: it is inside the config's `files`,
-    when set, and matches none of its `exclude` patterns. purist gives mypy every file, for
-    types, but only the errors in these are the project's."""
-    files = tuple(relative_display((root / f).resolve(), root) for f in options.files or ())
-    inside = not files or is_under(path, files) or any(fnmatch(path, f) for f in files)
-    return inside and not any(re.search(pattern, path) for pattern in options.exclude)
 
 
 def _config_args(root: Path, config: Path | None) -> tuple[str, ...]:
@@ -489,34 +443,6 @@ def _config_args(root: Path, config: Path | None) -> tuple[str, ...]:
     pyproject = root / "pyproject.toml"
     chosen = config if config is not None else pyproject if pyproject.is_file() else None
     return () if chosen is None else ("--config-file", str(chosen))
-
-
-def _errors(lines: list[str], root: Path) -> tuple[Diagnostic, ...]:
-    found: list[Diagnostic] = []
-    for line in lines:
-        match = ERROR_LINE.match(line)
-        if match is None:
-            continue
-        number, col = int(match.group("line")), max(int(match.group("col")) - 1, 0)
-        code = match.group("code")
-        span = Span(
-            path=relative_display(Path(match.group("path")).resolve(), root),
-            line=number,
-            col=col,
-            end_line=number,
-            end_col=col,
-        )
-        found.append(
-            Diagnostic(
-                rule_id=MYPY_RULE_ID,
-                span=span,
-                what=match.group("message") + (f"  [{code}]" if code else ""),
-                why="",
-                fix="",
-                cause=unreachable_cause(span) if code == "unreachable" else None,
-            )
-        )
-    return tuple(found)
 
 
 class _Lowering:
@@ -743,6 +669,12 @@ class _Lowering:
                 if isinstance(symbol.node, FuncDef | Decorator | OverloadedFuncDef)
             ),
             inherited_methods=_inherited_methods(info),
+            inherited_variables=frozenset(
+                key
+                for base in info.mro[1:]
+                for key, symbol in base.names.items()
+                if isinstance(symbol.node, Var)
+            ),
         )
         self._pending.discard(name)
 

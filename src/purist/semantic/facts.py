@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import final
 
-from purist.model import Diagnostic
 from purist.semantic.ownership import Returns
 
 
@@ -259,6 +258,8 @@ class ClassFacts:
     inherited_methods: tuple[tuple[str, str], ...] = ()
     """(method, base) for each method a base defines, with the nearest base defining it;
     `object` is left out."""
+    inherited_variables: frozenset[str] = frozenset()
+    """Variables its bases define, library classes included."""
     is_stdlib: bool = False
     """Defined in the standard library."""
 
@@ -307,8 +308,6 @@ class TypeFacts:
 
     modules: MappingProxyType[str, ModuleTypes]
     classes: MappingProxyType[str, ClassFacts]
-    type_errors: tuple[Diagnostic, ...]
-    """The type checker's own errors, reported through purist."""
     canonical_names: MappingProxyType[str, str] = MappingProxyType({})
     """Requested names that are defined elsewhere than where they were named, and where:
     `socket.htons` is `_socket.htons`, `sqlalchemy.select.*` is

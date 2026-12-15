@@ -5,7 +5,7 @@ import ast
 from typing import Final
 
 from purist.model import Autofix
-from purist.syntax.context import FileContext
+from purist.syntax.context import FileContext, import_bindings
 
 NESTED_SCOPES: Final = (
     ast.FunctionDef,
@@ -21,16 +21,21 @@ TYPING_MODULES: Final = ("typing", "typing_extensions")
 
 
 def importable_name(
-    name: str, modules: tuple[str, ...], ctx: FileContext
+    name: str, modules: tuple[str, ...], at: ast.stmt | ast.expr, ctx: FileContext
 ) -> tuple[str, frozenset[str]] | None:
-    """How to write `<module>.<name>` here, and what to import for it: an existing import
+    """How to write `<module>.<name>` at `at`, and what to import for it: an existing import
     of the name or of one of `modules` as written, else an import from the first of
-    `modules`. None if the plain name already means something else here."""
+    `modules`. None if the plain name already means something else here.
+
+    Only the module's own imports above `at` count: one inside a function, under
+    `if TYPE_CHECKING:` or further down isn't there when `at` runs."""
+    above = (stmt for stmt in ctx.tree.body if stmt.lineno < at.lineno)
+    imports = sorted(dict(import_bindings(above, ctx)).items())
     wanted = {f"{module}.{name}" for module in modules}
-    for local, target in sorted(ctx.imports.items()):
+    for local, target in imports:
         if target in wanted:
             return local, frozenset()
-    for local, target in sorted(ctx.imports.items()):
+    for local, target in imports:
         if target in modules:
             return f"{local}.{name}", frozenset()
     if name in ctx.bound_names:
@@ -41,7 +46,7 @@ def importable_name(
 def add_final(stmt: ast.Assign | ast.AnnAssign, ctx: FileContext) -> Autofix | None:
     """`X = v` to `X: Final = v`, or `X: T = v` to `X: Final[T] = v`. None if `Final` can't
     be named here."""
-    named = importable_name("Final", TYPING_MODULES, ctx)
+    named = importable_name("Final", TYPING_MODULES, stmt, ctx)
     if named is None:
         return None
     written, imports = named

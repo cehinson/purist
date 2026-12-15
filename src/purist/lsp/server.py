@@ -37,7 +37,6 @@ from purist.lsp.results import (
     while_editing,
 )
 from purist.model import (
-    MYPY_RULE_ID,
     Diagnostic,
     Edit,
     PythonEnvironment,
@@ -63,8 +62,6 @@ DEBOUNCE: Final = 0.3
 RULES_DOC: Final = "https://github.com/cehinson/purist/blob/main/docs/RULES.md"
 FIX_ALL: Final = lsp.CodeActionKind.SourceFixAll + ".purist"
 STDLIB: Final = frozenset(sys.stdlib_module_names)
-ERRORS: Final = frozenset({MYPY_RULE_ID, PARSE_ERROR_ID})
-"""Shown as errors: the code doesn't type-check or parse. purist's rules are warnings."""
 
 
 @final
@@ -379,17 +376,13 @@ def typed_check(saved: SavedCheck, texts: Mapping[str, str]) -> dict[str, FileFi
 
 def to_lsp(diagnostic: Diagnostic, lines: tuple[str, ...], encoding: Encoding) -> lsp.Diagnostic:
     meta = rule_meta(diagnostic.rule_id)
-    anchor = "mypy-type-errors" if diagnostic.rule_id == MYPY_RULE_ID else None
-    if meta is not None:
-        anchor = heading_anchor(f"{meta.id} — {meta.title}")
-    severity = (
+    anchor = None if meta is None else heading_anchor(f"{meta.id} — {meta.title}")
+    severity = (  # code that doesn't parse is an error; purist's rules are warnings
         lsp.DiagnosticSeverity.Error
-        if diagnostic.rule_id in ERRORS
+        if diagnostic.rule_id == PARSE_ERROR_ID
         else lsp.DiagnosticSeverity.Warning
     )
-    message = diagnostic.what
-    if diagnostic.rule_id != MYPY_RULE_ID:
-        message = f"{diagnostic.what}\nwhy: {diagnostic.why}\nfix: {diagnostic.fix}"
+    message = f"{diagnostic.what}\nwhy: {diagnostic.why}\nfix: {diagnostic.fix}"
     return lsp.Diagnostic(
         range=_lsp_range(to_range(diagnostic.span, lines, encoding)),
         message=message,

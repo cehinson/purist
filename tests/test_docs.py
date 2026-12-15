@@ -1,12 +1,10 @@
-"""The docs, the shipped hook, and the baseline format stay in step with the code."""
+"""The docs and the baseline format stay in step with the code."""
 
 import re
-import shlex
 import tomllib
 from pathlib import Path
 from typing import Final
 
-from purist import cli
 from purist.catalog import RULES_BY_ID
 from purist.io.config_file import KNOWN_KEYS
 from purist.model import EXAMPLES, Diagnostic, Span
@@ -65,16 +63,6 @@ def test_changelog_starts_with_the_current_version() -> None:
     headings = re.findall(r"^## (\S+)", changelog, re.MULTILINE)
     released = headings[1:] if headings[:1] == ["Unreleased"] else headings
     assert released[:1] == [project["project"]["version"]]
-
-
-def test_pre_commit_hooks_run_valid_commands() -> None:
-    hooks = (_root() / ".pre-commit-hooks.yaml").read_text(encoding="utf-8")
-    entries = re.findall(r"^\s+entry: (.+)$", hooks, re.MULTILINE)
-    assert entries
-    for entry in entries:
-        command, *args = shlex.split(entry)
-        assert command == "purist"
-        cli._parser().parse_args([*args, "file.py"])
 
 
 def test_baseline_fingerprints_never_change() -> None:

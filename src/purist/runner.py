@@ -6,12 +6,11 @@ in the editor.
 
 import dataclasses
 import importlib.metadata
-import importlib.util
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final, final
+from typing import final
 
 from purist.backends import is_supported, mypy_requirement
 from purist.catalog import KNOWN_IDS
@@ -36,14 +35,9 @@ from purist.io import (
     source_root_dirs,
     with_library_defaults,
 )
-from purist.model import MYPY_RULE_ID, Diagnostic, PythonEnvironment, PythonNotFound
+from purist.model import Diagnostic, PythonEnvironment, PythonNotFound
 from purist.semantic import Allowlist, TypeBackend, TypeFacts, TypesStopped, infer_io_modules
 from purist.suppress import new_violations
-
-MYPY_MISSING: Final = (
-    "mypy is not installed; running syntax rules only. Install purist with its `types` "
-    "extra: `uv tool install 'purist[types]'`, or `pip install 'purist[types]'`"
-)
 
 
 @final
@@ -60,7 +54,7 @@ class Project:
 @dataclass(frozen=True, slots=True)
 class Types:
     """The type tier's facts, None when it didn't run, and what to tell the user about it:
-    mypy missing, untested, or failed. `python` is the environment the facts come from,
+    mypy untested, stopped, or failed. `python` is the environment the facts come from,
     None without facts."""
 
     facts: TypeFacts | None
@@ -87,7 +81,7 @@ def load_project(start: Path) -> Project | ConfigError:
         case ConfigError() as error:
             return error
         case Config() as config:
-            unknown = unknown_rules(config, KNOWN_IDS | {MYPY_RULE_ID})
+            unknown = unknown_rules(config, KNOWN_IDS)
             if unknown is not None:
                 return unknown
             return Project(pyproject.parent, with_library_defaults(config))
@@ -104,15 +98,10 @@ def python_environment(
     )
 
 
-def type_facts(
-    files: tuple[Path, ...], project: Project, python: PythonEnvironment | None
-) -> Types:
-    """Run the type backend against the project's `python` environment, unless there is
-    none (asked for syntax rules only) or mypy is not installed."""
-    if python is None or not files:
+def type_facts(files: tuple[Path, ...], project: Project, python: PythonEnvironment) -> Types:
+    """Run the type backend against the project's `python` environment."""
+    if not files:
         return Types(None)
-    if importlib.util.find_spec("mypy") is None:
-        return Types(None, (MYPY_MISSING,))
     version = importlib.metadata.version("mypy")
     if is_supported(version):
         return _checked(files, project, python)
@@ -160,14 +149,21 @@ def check_project(
     facts: TypeFacts | None,
     *,
     whole_project: bool = True,
+    others: tuple[Source, ...] = (),
 ) -> Checked:
     """Analyze `sources` and run every rule on them, after suppressions. `whole_project`
-    False when only some paths are checked."""
+    False when only some paths are checked; `others` are then the rest of the files, for
+    fixes that depend on them."""
     config = project.config
     analysis = analyze_sources(
-        sources, config, facts, allowlist(config, facts), whole_project=whole_project
+        sources,
+        config,
+        facts,
+        allowlist(config, facts),
+        whole_project=whole_project,
+        others=others,
     )
-    return Checked(analysis, check_analysis(analysis, config, facts))
+    return Checked(analysis, check_analysis(analysis, config))
 
 
 type Baseline = frozenset[str] | None
@@ -209,7 +205,7 @@ def _checked(files: tuple[Path, ...], project: Project, python: PythonEnvironmen
 
 
 def _analyze(files: tuple[Path, ...], project: Project, python: PythonEnvironment) -> TypeFacts:
-    from purist.backends.mypy_backend import MypyBackend  # noqa: PLC0415 (mypy is optional)
+    from purist.backends.mypy_backend import MypyBackend  # noqa: PLC0415 (mypy is slow to import)
 
     backend: TypeBackend = MypyBackend()
     config, root = project.config, project.root

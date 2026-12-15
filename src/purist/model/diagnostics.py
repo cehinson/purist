@@ -46,7 +46,7 @@ class Diagnostic:
     span: Span
     what: str
     why: str
-    """Empty for another tool's findings (mypy's), which carry no explanation."""
+    """Empty, like `fix`, for a file that can't be read (E902): the message says it all."""
     fix: str
     autofix: Autofix | None = None
     """A safe, mechanical fix that `purist check --fix` applies."""
@@ -63,12 +63,6 @@ class Diagnostic:
     """Tells apart findings of one rule at one place, which are otherwise one: each
     missing combination of a decision is its own finding, so a baseline entry for one
     doesn't hide a new one."""
-
-
-def unreachable_cause(span: Span) -> str:
-    """The cause of a finding about code that never runs, starting at `span`'s line:
-    mypy's `warn_unreachable` and CAS001 report the same branch."""
-    return f"unreachable:{span.path}:{span.line}"
 
 
 def root_causes(diagnostics: tuple[Diagnostic, ...]) -> tuple[Diagnostic, ...]:

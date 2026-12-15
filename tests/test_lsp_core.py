@@ -96,4 +96,3 @@ def test_every_rule_links_to_its_heading_in_the_rules_doc() -> None:
         if heading_anchor(f"{meta.id} — {meta.title}") not in anchors
     ]
     assert missing == []
-    assert "mypy-type-errors" in anchors

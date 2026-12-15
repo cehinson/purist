@@ -64,8 +64,8 @@ def entries(items: tuple[Located, ...]) -> tuple[Entry, ...]:
 @dataclass(frozen=True, slots=True)
 class Scope:
     """What a run checked, so `purist baseline` can tell a fixed problem from one the run
-    didn't look for: `--fast` skips the rules that need types, mypy may skip files or not
-    run, and a run given paths checks only those."""
+    didn't look for: mypy may skip files or not run, and a run given paths checks only
+    those."""
 
     typed_rules: frozenset[str]
     """The rules that need types."""
