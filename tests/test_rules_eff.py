@@ -77,7 +77,7 @@ class Eff001Test(RuleTestCase):
 class Eff003Test(RuleTestCase):
     rules = eff.RULES
 
-    def test_global_and_nonlocal(self) -> None:
+    def test_nonlocal_reported_and_global_left_to_ruff(self) -> None:
         self.assert_marks(
             """
             def outer():
@@ -85,7 +85,7 @@ class Eff003Test(RuleTestCase):
                 def inner():
                     nonlocal x  # E: EFF003
                     x += 1
-                global y  # E: EFF003
+                global y
             """,
             zone=Zone.KERNEL,
         )

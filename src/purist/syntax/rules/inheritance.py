@@ -8,7 +8,7 @@ import ast
 from collections.abc import Sequence
 from typing import Final
 
-from purist.config import ALL_ZONES, ProjectKind
+from purist.config import ALL_ZONES
 from purist.model import Level, RuleMeta
 from purist.semantic import SemanticView
 from purist.syntax.classes import (
@@ -80,18 +80,6 @@ INH005: Final = RuleMeta(
     why="`@abstractmethod` only takes effect in a class whose metaclass is `ABCMeta`: "
     "elsewhere a subclass can leave the method out, and it runs the empty body.",
     fix="inherit from `abc.ABC`.",
-)
-INH006: Final = RuleMeta(
-    id="INH006",
-    title="A class leaves no abstract method unimplemented by accident",
-    in_tests=False,
-    zones=ALL_ZONES,
-    level=Level.TYPED,
-    opt_in=True,
-    why="a class that leaves abstract methods unimplemented can't be created, and no "
-    "subclass completes it: the first code to create one raises `TypeError`.",
-    fix="implement the missing methods. If the class is meant to stay abstract, list "
-    "`ABC` among its bases to say so.",
 )
 NEUTRAL_BASES: Final = frozenset({"builtins.object", "typing.Generic", "typing_extensions.Generic"})
 SHORT_NAMES: Final = 3
@@ -326,45 +314,10 @@ def _has_metaclass(node: ast.ClassDef) -> bool:
     return any(keyword.arg == "metaclass" for keyword in node.keywords)
 
 
-# --- INH006 -------------------------------------------------------------------------
-
-
-def _check_incomplete(node: ast.ClassDef, ctx: FileContext, view: SemanticView) -> Diagnostics:
-    if ctx.config.kind is ProjectKind.LIBRARY:
-        return ()  # users complete a library's abstract classes
-    fullname = ctx.class_fullname(node)
-    facts = None if fullname is None else view.class_facts(fullname)
-    if facts is None or not facts.abstract_methods or facts.is_final or facts.is_protocol:
-        return ()  # mypy reports a final class with abstract methods
-    if not facts.is_abc or view.judge.has_unknown_base(facts) or _type_checking_only(node, ctx):
-        return ()  # Python only enforces `@abstractmethod` under `ABCMeta`, and at runtime
-    if abstract_methods(node, ctx) or is_abc_marked(node, ctx):
-        return ()  # it says it is abstract
-    if any(fullname in other.ancestors[1:] for other in view.judge.classes.values()):
-        return ()
-    missing = sorted(facts.abstract_methods)
-    what = (
-        f"`{node.name}` doesn't implement {_listed(missing[:SHORT_NAMES])}"
-        f"{', …' if len(missing) > SHORT_NAMES else ''} and nothing subclasses it"
-    )
-    return (ctx.diagnostic(INH006, node, what),)
-
-
-def _type_checking_only(node: ast.AST, ctx: FileContext) -> bool:
-    """Under `if TYPE_CHECKING:`: a class for the type checker, never created."""
-    return any(
-        isinstance(a, ast.If)
-        and isinstance(a.test, ast.Name | ast.Attribute)
-        and (a.test.id if isinstance(a.test, ast.Name) else a.test.attr) == "TYPE_CHECKING"
-        for a in ctx.ancestors(node)
-    )
-
-
 RULES: Final = (
     on(INH001, ast.ClassDef, _check_init),
     on(INH002, ast.ClassDef, _check_fields),
     on_typed(INH003, ast.ClassDef, _check_near_miss),
     on(INH004, ast.ClassDef, _check_replaced),
     on(INH005, ast.ClassDef, _check_abstract_without_abc),
-    on_typed(INH006, ast.ClassDef, _check_incomplete),
 )

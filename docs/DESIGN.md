@@ -398,8 +398,14 @@ example, it adds `Final` to constants, but not where the name may be a type alia
 
 ## 7. Other tools
 
-purist doesn't rebuild what other tools do well. We recommend these settings for mypy
-and ruff; purist doesn't apply them for you.
+purist doesn't rebuild what other tools do well. Where ruff or mypy reports a problem,
+purist leaves it to them, and a rule that only repeated one of their checks is removed
+([RULES.md](RULES.md#left-to-ruff-and-mypy) lists them). purist keeps to what they can't
+see: who owns a value and who may change it, which code does I/O, how modules depend on
+each other, and which cases a decision leaves out.
+
+After a run, purist says when the project's ruff or mypy configuration leaves off a check
+it hands to them. We recommend these settings; purist doesn't apply them for you.
 
 ```toml
 [tool.mypy]
@@ -422,7 +428,7 @@ extend-select = [
     "FBT",                              # boolean positional arguments
     "RUF006",                           # asyncio tasks that may be garbage-collected
     "RUF009", "RUF012",                 # call defaults in dataclasses, mutable class attributes
-    "PLW0603", "PLW2901",               # global statement, loop variable overwritten
+    "PLW0602", "PLW0603", "PLW2901",    # global statements, loop variable overwritten
     "PGH003",                           # blanket type: ignore
     "T201", "T203",                     # print and pprint
     "ANN",                              # annotations

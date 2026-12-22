@@ -297,8 +297,6 @@ class ModuleTypes:
     """Module-level variables defined in this module."""
     definitions: MappingProxyType[SpanKey, str] = MappingProxyType({})
     """For expressions that refer to a function or method: its full name."""
-    inexhaustive_matches: frozenset[int] = frozenset()
-    """Lines of `match` statements the checker found to miss a case."""
 
 
 @final
@@ -317,6 +315,9 @@ class TypeFacts:
     classes and functions have no types, so rules that need types say nothing about them."""
     notes: tuple[str, ...] = ()
     """What the user should know about files the backend left out, and why."""
+    left_off: frozenset[str] = frozenset()
+    """Error codes of checks purist leaves to the type checker that the project's
+    configuration leaves off (`exhaustive-match`), for advice to turn them on."""
     returns: MappingProxyType[str, tuple[Returns, ...]] = MappingProxyType({})
     """Library functions the checked files call whose result may point into an argument,
     by their declared signatures, one per overload: `heapq.heappop` returns an item of its

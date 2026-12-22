@@ -64,12 +64,13 @@ SUM003: Final = RuleMeta(
 )
 SUM005: Final = RuleMeta(
     id="SUM005",
-    title="A match on a closed type handles every case",
+    title="A match on a tuple of closed types handles every combination",
     zones=ALL_ZONES,
     level=Level.TYPED,
-    why="a variant with no case falls through the match silently: a new outcome, or one "
+    why="a combination with no case falls through the match silently: a new outcome, or one "
     "forgotten, is never handled.",
-    fix="add a `case` for each missing variant (mypy's message names them).",
+    fix="add a `case` for each missing combination; cases that do the same can share one "
+    "or-pattern.",
 )
 SUM004: Final = RuleMeta(
     id="SUM004",
@@ -105,29 +106,6 @@ def _is_assert_never(body: Sequence[ast.stmt], ctx: FileContext) -> bool:
             return False
 
 
-def _one_class(t: TypeRef, judge: TypeJudge) -> bool:
-    """A single class, not an enum or `bool`: a match on it can't miss a variant. mypy's
-    complaint there is about a pattern it can't check (`__match_args__` it can't see)."""
-    match t:
-        case NamedT(fullname="builtins.bool"):
-            return False
-        case NamedT(fullname=name):
-            facts = judge.classes.get(name)
-            return facts is not None and not facts.is_enum
-        case (
-            UnionT()
-            | TupleT()
-            | LiteralT()
-            | CallableT()
-            | TypeObjT()
-            | NoneT()
-            | TypeVarT()
-            | AnyT()
-            | UnknownT()
-        ):
-            return False
-
-
 def _check_wildcard(node: ast.Match, ctx: FileContext, view: SemanticView) -> Diagnostics:
     judge = view.judge
     subject = view.type_of(node.subject)
@@ -143,22 +121,11 @@ def _check_wildcard(node: ast.Match, ctx: FileContext, view: SemanticView) -> Di
     )
 
 
-def _check_exhaustive(node: ast.Match, ctx: FileContext, view: SemanticView) -> Diagnostics:
-    # An open subject can't be matched exhaustively; mypy's check is only ours on closed ones.
-    if node.lineno not in view.types.inexhaustive_matches:
-        return ()
-    judge = view.judge
-    subject = view.type_of(node.subject)
-    if subject is None or not judge.is_closed(subject) or _one_class(subject, judge):
-        return ()
-    what = f"match on closed type `{judge.describe(subject)}` misses a variant"
-    return (ctx.diagnostic(SUM005, node, what),)
-
-
 def _check_tuple_exhaustive(node: ast.Match, ctx: FileContext, _: SemanticView) -> Diagnostics:
     """A `match` on a tuple of closed values: mypy's report only names the tuple's type,
     and it reports some complete matches, so purist works out what's missing itself. One
-    finding per combination, so a new one isn't hidden by a baseline."""
+    finding per combination, so a new one isn't hidden by a baseline. A match on one
+    closed type is mypy's to check (`exhaustive-match`)."""
     if not isinstance(node.subject, ast.Tuple):
         return ()
     subject = ast.unparse(node.subject)
@@ -306,7 +273,7 @@ def _is_elif_test(node: ast.expr, ctx: FileContext) -> bool:
 def _check_isinstance(node: ast.Call, ctx: FileContext, view: SemanticView) -> Diagnostics:
     """`isinstance(x, C)` deciding a branch on a closed union. A guard leaves the other
     variants unchecked, and a default for the rest is a choice made per call site; a
-    `match` names each variant, and SUM005 checks it."""
+    `match` names each variant, and mypy's `exhaustive-match` checks it."""
     match node:
         case ast.Call(func=func, args=[subject, classes]) if (
             ctx.qualified_name(func) == "builtins.isinstance"
@@ -589,7 +556,6 @@ RULES: Final = (
     on_typed(SUM002, ast.Call, _check_isinstance),
     on_typed(SUM003, ast.Match, _check_open_subject),
     on(SUM004, ast.ClassDef, _check_subclass),
-    on_typed(SUM005, ast.Match, _check_exhaustive),
     on_typed(SUM005, ast.Match, _check_tuple_exhaustive),
     on_typed(SUM001, ast.Match, _check_tuple_wildcard),
 )

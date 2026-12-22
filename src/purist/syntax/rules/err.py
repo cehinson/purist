@@ -23,7 +23,6 @@ from purist.semantic import (
 from purist.syntax.context import FileContext
 from purist.syntax.engine import Diagnostics, on, on_typed
 
-BROAD_EXCEPTIONS: Final = frozenset({"builtins.Exception", "builtins.BaseException"})
 PROGRAMMER_ERRORS: Final = frozenset({"builtins.AssertionError", "builtins.NotImplementedError"})
 PRECONDITIONS: Final = frozenset({"builtins.ValueError", "builtins.TypeError"})
 """Python's errors for an argument a function doesn't accept (`raise_policy`)."""
@@ -31,14 +30,6 @@ IMPORT_ERRORS: Final = frozenset({"builtins.ImportError", "builtins.ModuleNotFou
 VALIDATORS: Final = frozenset({"field_validator", "model_validator", "validator", "root_validator"})
 """pydantic decorators whose functions may raise `ValueError`, like `__post_init__`."""
 
-ERR001: Final = RuleMeta(
-    id="ERR001",
-    title="No broad except in core and kernel",
-    zones=PURE_ZONES,
-    level=Level.SYNTAX,
-    why="catching everything turns bugs into wrong results.",
-    fix="catch the specific exception you can handle, or let it propagate.",
-)
 ERR002: Final = RuleMeta(
     id="ERR002",
     title="Raise only programmer errors in core and kernel",
@@ -59,19 +50,9 @@ ERR003: Final = RuleMeta(
     why="a silent fallback makes behavior depend on what happens to be installed.",
     fix="depend on one module; choose implementations in the composition root.",
 )
-ERR004: Final = RuleMeta(
-    id="ERR004",
-    in_tests=False,
-    title="No catch-alls in the shell",
-    zones=frozenset({Zone.SHELL}),
-    level=Level.SYNTAX,
-    why="a catch-all hides failures; the one crash handler belongs at the entry point.",
-    fix="catch the specific exceptions you can handle here, or log the traceback "
-    "(`logger.exception(...)`) or re-raise.",
-)
 
 
-def caught_names(handler: ast.ExceptHandler, ctx: FileContext) -> tuple[str | None, ...]:
+def _caught_names(handler: ast.ExceptHandler, ctx: FileContext) -> tuple[str | None, ...]:
     """Qualified names an except clause catches. Bare `except:` gives `builtins.BaseException`."""
     match handler.type:
         case None:
@@ -80,25 +61,6 @@ def caught_names(handler: ast.ExceptHandler, ctx: FileContext) -> tuple[str | No
             return tuple(ctx.qualified_name(element) for element in elements)
         case caught:
             return (ctx.qualified_name(caught),)
-
-
-def _broad(node: ast.ExceptHandler, ctx: FileContext, meta: RuleMeta) -> Diagnostics:
-    broad = tuple(name for name in caught_names(node, ctx) if name in BROAD_EXCEPTIONS)
-    if not broad:
-        return ()
-    shown = (
-        "bare `except:`" if node.type is None else f"`except {broad[0].removeprefix('builtins.')}`"
-    )
-    return (ctx.diagnostic(meta, node, f"{shown} in {ctx.zone.value} code"),)
-
-
-def _check_broad_pure(node: ast.ExceptHandler, ctx: FileContext) -> Diagnostics:
-    return _broad(node, ctx, ERR001)
-
-
-def _check_broad_shell(node: ast.ExceptHandler, ctx: FileContext) -> Diagnostics:
-    # A boundary that logs the traceback (cleanup, one item of a batch) hides nothing.
-    return () if _reports(node) else _broad(node, ctx, ERR004)
 
 
 def _validates(function: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContext) -> bool:
@@ -110,19 +72,6 @@ def _validates(function: ast.FunctionDef | ast.AsyncFunctionDef, ctx: FileContex
         name = ctx.qualified_name(target) or ""
         if name.startswith("pydantic.") and name.rsplit(".", 1)[-1] in VALIDATORS:
             return True
-    return False
-
-
-def _reports(handler: ast.ExceptHandler) -> bool:
-    """The handler re-raises or logs the traceback, so the failure stays visible."""
-    for node in (n for stmt in handler.body for n in ast.walk(stmt)):
-        match node:
-            case ast.Raise() | ast.Call(func=ast.Attribute(attr="exception")):
-                return True
-            case ast.Call(keywords=keywords) if any(k.arg == "exc_info" for k in keywords):
-                return True
-            case _:
-                pass
     return False
 
 
@@ -174,7 +123,7 @@ def _check_import_fallback(node: ast.Try, ctx: FileContext) -> Diagnostics:
         and not isinstance(handler.body[-1], ast.Raise)
         and not (optional_ok and _marks_missing(handler))
         for handler in node.handlers
-        for name in caught_names(handler, ctx)
+        for name in _caught_names(handler, ctx)
     )
     if not (imports and falls_back):
         return ()
@@ -278,10 +227,8 @@ def _check_hidden_raise_call(node: ast.Call, ctx: FileContext, view: SemanticVie
 
 
 RULES: Final = (
-    on(ERR001, ast.ExceptHandler, _check_broad_pure),
     on_typed(ERR005, ast.Subscript, _check_hidden_lookup),
     on_typed(ERR005, ast.Call, _check_hidden_raise_call),
     on(ERR002, ast.Raise, _check_raise),
     on(ERR003, ast.Try, _check_import_fallback),
-    on(ERR004, ast.ExceptHandler, _check_broad_shell),
 )

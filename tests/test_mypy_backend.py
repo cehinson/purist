@@ -258,19 +258,20 @@ class MypyBackendTest(unittest.TestCase):
         count = found.modules["test_core"].variables["COUNT"]
         self.assertEqual(count.type, NamedT("builtins.int"))
 
-    def test_analyze_inexhaustive_matches_recorded_however_mypy_is_configured(self) -> None:
-        source = "def f(text: str) -> None:\n    match text:\n        case 'a':\n            pass\n"
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "m.py").write_text(source, encoding="utf-8")
-            (root / "pyproject.toml").write_text("[tool.mypy]\n", encoding="utf-8")
-            off = MypyBackend().analyze((root / "m.py",), root)
-            (root / "pyproject.toml").write_text(
-                '[tool.mypy]\nenable_error_code = ["exhaustive-match"]\n', encoding="utf-8"
-            )
-            on = MypyBackend().analyze((root / "m.py",), root)
-        for facts in (off, on):
-            self.assertEqual(facts.modules["m"].inexhaustive_matches, frozenset({2}))
+    def test_analyze_finds_handed_off_checks_the_mypy_config_leaves_off(self) -> None:
+        def left_off(config: str) -> frozenset[str]:
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "m.py").write_text("X = 1\n", encoding="utf-8")
+                (root / "pyproject.toml").write_text(f"[tool.mypy]\n{config}", encoding="utf-8")
+                return MypyBackend().analyze((root / "m.py",), root).left_off
+
+        self.assertEqual(left_off(""), frozenset({"exhaustive-match"}))
+        self.assertEqual(left_off('enable_error_code = ["exhaustive-match"]\n'), frozenset())
+        # Disabled on purpose, as `abstract` is: not named.
+        self.assertEqual(
+            left_off('disable_error_code = ["exhaustive-match", "abstract"]\n'), frozenset()
+        )
 
     def test_analyze_unresolved_imports_by_top_level_package(self) -> None:
         source = (

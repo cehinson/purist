@@ -63,13 +63,16 @@ def price(order: Order, rate: Decimal) -> Decimal:
     return order.total * rate                 # ✅ the shell fetches the rate
 """,
         "EFF003": """\
-def bump() -> int:
-    global counter        # ❌
-    counter += 1
-    return counter
+def counter() -> Callable[[], int]:
+    count = 0
+    def bump() -> int:
+        nonlocal count    # ❌ state kept between calls
+        count += 1
+        return count
+    return bump
 
-def bump(counter: int) -> int:
-    return counter + 1    # ✅
+def bump(count: int) -> int:
+    return count + 1      # ✅
 """,
         "EFF004": """\
 def normalize(xs: list[float]) -> None:
@@ -272,15 +275,19 @@ class OrderHandler:               # ✅ holds a handler instead
         self.handler = handler
 """,
         "SUM005": """\
-match result:      # ❌ `Failed` has no case
-    case Ok(value=v):
-        return v
+match (status, retry):        # ❌ no case for `(Status.FAILED, False)`
+    case (Status.OK, _):
+        return done()
+    case (Status.FAILED, True):
+        return again()
 
-match result:      # ✅
-    case Ok(value=v):
-        return v
-    case Failed(reason=r):
-        return default(r)
+match (status, retry):        # ✅
+    case (Status.OK, _):
+        return done()
+    case (Status.FAILED, True):
+        return again()
+    case (Status.FAILED, False):
+        return give_up()
 """,
         "SUM006": """\
 @dataclass(frozen=True)
@@ -461,20 +468,6 @@ class Plugin(ABC):                                # ✅
     @abstractmethod
     def run(self) -> None: ...
 """,
-        "INH006": """\
-class Square(Shape):                              # ❌ no `name`, no subclass
-    def area(self) -> float: ...
-
-class Square(Shape):                              # ✅
-    def area(self) -> float: ...
-    def name(self) -> str: ...
-""",
-        "ERR001": """\
-try:
-    ...
-except Exception:    # ❌
-    ...
-""",
         "ERR002": """\
 def withdraw(acct: Account, amt: Money) -> Account:
     if amt > acct.balance:
@@ -488,13 +481,6 @@ try:
     import orjson as json      # ❌
 except ImportError:
     import json
-""",
-        "ERR004": """\
-except Exception:                 # ❌ in the shell
-    logger.error("failed")
-except httpx.TimeoutException:    # ✅
-except Exception:                 # ✅ the traceback is logged
-    logger.exception("could not apply %s", item)
 """,
         "ERR005": """\
 port = settings["port"]              # ❌ KeyError

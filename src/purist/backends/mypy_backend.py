@@ -77,6 +77,7 @@ from mypy.types import (
 )
 
 from purist.backends.columns import mypy_spans
+from purist.config import HANDOFFS, Tool
 from purist.io import named_from_roots, relative_display
 from purist.model import (
     PythonEnvironment,
@@ -110,14 +111,10 @@ from purist.semantic import (
     Variable,
 )
 
-EXHAUSTIVE: Final = "exhaustive-match"
 MAX_BLOCKED: Final = 20
 """Files the type tier leaves out before it gives up: past this, the project's setup is
 wrong (its source roots, say), not a few files."""
 BLOCKING_LINE: Final = re.compile(r"^(?P<path>.+?\.pyi?)(?::\d+){0,2}: error: (?P<message>.*)$")
-INEXHAUSTIVE_LINE: Final = re.compile(
-    rf"^(?P<path>.+?):(?P<line>\d+):\d+: error: .*\[{EXHAUSTIVE}\]$"
-)
 
 
 @final
@@ -143,9 +140,6 @@ class MypyBackend:
         options.plugins, unavailable = _importable_plugins(options.plugins)
         named = [_named_from_roots(source, search_paths) for source in found]
         sources, shadowed = _unique_modules(named, root)
-        # SUM005 needs mypy's exhaustiveness check.
-        options.enabled_error_codes.add(errorcodes.EXHAUSTIVE_MATCH)
-        options.disabled_error_codes.discard(errorcodes.EXHAUSTIVE_MATCH)
         for source in sources:
             assert source.path is not None  # files given by path always have one
             source.text = Path(source.path).read_text(encoding="utf-8")
@@ -157,12 +151,8 @@ class MypyBackend:
         result, sources, blocked = _build(sources, options, root)
         texts = {source.module: source.text or "" for source in sources}
         lowering = _Lowering(frozenset(texts))
-        inexhaustive = _inexhaustive_matches(result.errors, sources)
         modules = {
-            name: dataclasses.replace(
-                lowering.module(tree, result.types, texts[name]),
-                inexhaustive_matches=inexhaustive.get(name, frozenset()),
-            )
+            name: lowering.module(tree, result.types, texts[name])
             for name, tree in result.files.items()
             if name in texts
         }
@@ -177,6 +167,7 @@ class MypyBackend:
                 *_shadowed_note(shadowed),
                 *_blocked_note(blocked),
             ),
+            left_off=_left_off(options),
         )
 
 
@@ -268,20 +259,6 @@ def stop_reason(messages: Sequence[str], root: Path) -> str:
     if path is None:
         return messages[-1] if messages else "mypy reported a blocking error"
     return f"{relative_display(path, root)}: {reason}"
-
-
-def _inexhaustive_matches(
-    errors: list[str], sources: list[BuildSource]
-) -> dict[str, frozenset[int]]:
-    """For each checked module, the lines of the `match` statements that miss a case."""
-    modules = {Path(s.path).resolve(): s.module for s in sources if s.path is not None}
-    found: dict[str, set[int]] = {}
-    for error in errors:
-        match = INEXHAUSTIVE_LINE.match(error)
-        module = None if match is None else modules.get(Path(match.group("path")).resolve())
-        if match is not None and module is not None:
-            found.setdefault(module, set()).add(int(match.group("line")))
-    return {module: frozenset(lines) for module, lines in found.items()}
 
 
 def _unresolved(result: build.BuildResult, checked: frozenset[str]) -> frozenset[str]:
@@ -424,6 +401,19 @@ def _importable_plugins(plugins: Sequence[str]) -> tuple[list[str], tuple[str, .
         else:
             unavailable.append(plugin)
     return usable, tuple(unavailable)
+
+
+def _left_off(options: Options) -> frozenset[str]:
+    """The checks purist leaves to mypy that the project's configuration leaves off. One it
+    disables is off on purpose, and isn't named."""
+    codes = (errorcodes.error_codes[h.code] for h in HANDOFFS if h.tool is Tool.MYPY)
+    return frozenset(
+        code.code
+        for code in codes
+        if code not in options.disabled_error_codes
+        and not code.default_enabled
+        and code not in options.enabled_error_codes
+    )
 
 
 def _plugins_note(unavailable: tuple[str, ...]) -> tuple[str, ...]:

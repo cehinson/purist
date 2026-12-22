@@ -43,11 +43,12 @@ class NewSyntaxTest(RuleTestCase):
     def test_pep758_unparenthesized_except_catches_each_name(self) -> None:
         self.assert_marks(
             """
-            def parse(text: str) -> int:
-                try:
-                    return int(text)
-                except ValueError, Exception:  # E: ERR001
-                    return 0
+            def load() -> object:
+                try:  # E: ERR003
+                    import tomllib
+                except ValueError, ImportError:
+                    return None
+                return tomllib
             """
         )
 

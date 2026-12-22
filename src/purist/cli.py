@@ -21,7 +21,17 @@ from purist.check import (
     source_zone,
     with_line_text,
 )
-from purist.config import Config, ConfigError, ProjectKind, unmatched_zones
+from purist.config import (
+    HANDOFFS,
+    Config,
+    ConfigError,
+    ProjectKind,
+    Tool,
+    handoff_note,
+    removed_rule,
+    ruff_note,
+    unmatched_zones,
+)
 from purist.fixes import Fixed, fix_source
 from purist.io import (
     BaselineError,
@@ -34,6 +44,7 @@ from purist.io import (
     load_sources,
     module_name,
     read_recorded,
+    read_ruff_config,
     write_baseline,
     write_source,
 )
@@ -214,6 +225,15 @@ def _warn_about_files(
     )
 
 
+def _handoff_advice(root: Path, facts: TypeFacts | None) -> str:
+    """Which checks purist leaves to ruff and mypy the project's configuration leaves off,
+    and how to turn them on: one line for each tool."""
+    left_off = frozenset() if facts is None else facts.left_off
+    mypy = tuple(h for h in HANDOFFS if h.tool is Tool.MYPY and h.code in left_off)
+    notes = (ruff_note(read_ruff_config(root)), handoff_note(mypy))
+    return "".join(f"{note}\n" for note in notes if note is not None)
+
+
 def _type_facts(
     files: tuple[Path, ...],
     project: Project,
@@ -302,9 +322,12 @@ def _check(
     advice = incomplete_note(coverage)
     if not config.composition_root and config.kind is not ProjectKind.LIBRARY:
         advice = root_note(shown, {s.path: s.module for s in sources}) + advice
-    told += advice
-    aside = (f"{fixed_note(fixed)}\n" if fixed else "") + advice
-    code = _report(shown, sources, Format(args.format), told, aside)
+    said = Said(
+        summary=told + advice,
+        aside=(f"{fixed_note(fixed)}\n" if fixed else "") + advice,
+        settings=_handoff_advice(root, types.facts),
+    )
+    code = _report(shown, sources, Format(args.format), said)
     return EXIT_CLEAN if args.exit_zero and code == EXIT_VIOLATIONS else code
 
 
@@ -319,33 +342,47 @@ def _unchecked_sources(project: Project, files: tuple[Path, ...]) -> tuple[Sourc
     return sources
 
 
+@final
+@dataclass(frozen=True, slots=True)
+class Said:
+    """What a run says besides its findings, by who reads it."""
+
+    summary: str
+    """The count and advice, where people read the findings."""
+    aside: str
+    """What was fixed and whether types were complete: on stderr in machine formats."""
+    settings: str = ""
+    """Advice on the project's ruff and mypy settings: in the full text format only."""
+
+
 def _report(
     shown: tuple[Diagnostic, ...],
     sources: tuple[Source, ...],
     output_format: Format,
-    told: str,
-    aside: str,
+    said: Said,
 ) -> int:
-    """Print the findings in `output_format`, with `told`, the summary, where people read
-    them. Machine formats keep stdout for the findings, so `aside`, what was fixed and
-    whether types were complete, goes to stderr."""
+    """Print the findings in `output_format`, and what `said` holds where its readers look.
+    Machine formats keep stdout for the findings."""
     match output_format:
         case Format.TEXT:
             style = _style(is_terminal=sys.stdout.isatty())
-            sys.stdout.write(render_text(with_line_text(shown, sources), style) + told)
+            findings = render_text(with_line_text(shown, sources), style)
+            sys.stdout.write(findings + said.settings + said.summary)
         case Format.CONCISE:
-            sys.stdout.write(render_concise(shown, _style(is_terminal=sys.stdout.isatty())) + told)
+            concise = render_concise(shown, _style(is_terminal=sys.stdout.isatty()))
+            sys.stdout.write(concise + said.summary)
         case Format.JSON:
-            sys.stderr.write(aside)
+            sys.stderr.write(said.aside)
             sys.stdout.write(render_json(shown))
         case Format.SARIF:
-            sys.stderr.write(aside)
+            sys.stderr.write(said.aside)
             sys.stdout.write(render_sarif(shown, RULES_BY_ID, version()))
         case Format.HOOK:
             if shown:
-                sys.stderr.write(render_text(with_line_text(shown, sources), PLAIN) + told)
+                text = render_text(with_line_text(shown, sources), PLAIN)
+                sys.stderr.write(text + said.summary)
                 return EXIT_ERROR
-            sys.stderr.write(aside)
+            sys.stderr.write(said.aside)
             return EXIT_CLEAN
     return EXIT_VIOLATIONS if shown else EXIT_CLEAN
 
@@ -567,7 +604,13 @@ def _serve() -> int:
 def _explain(rule_id: str) -> int:
     meta = rule_meta(rule_id)
     if meta is None:
-        sys.stderr.write(f"purist: unknown rule `{rule_id}` (see `purist rules`)\n")
+        removed = removed_rule(rule_id)
+        why = (
+            f"unknown rule `{rule_id}` (see `purist rules`)"
+            if removed is None
+            else f"`{rule_id.upper()}` is no longer a rule: {removed}"
+        )
+        sys.stderr.write(f"purist: {why}\n")
         return EXIT_ERROR
     sys.stdout.write(render_rule(meta))
     return EXIT_CLEAN

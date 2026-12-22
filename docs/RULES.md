@@ -26,6 +26,23 @@ A file is test code if it is:
 A type purist can't read, or `Any`, never counts as mutable or impure. When a type is
 mutable because of something inside it, the message names that part.
 
+## Left to ruff and mypy
+
+purist doesn't repeat what ruff and mypy report. These checks were purist rules once, and
+are now theirs; purist says so after a run when the project's configuration leaves one off,
+and [DESIGN.md](DESIGN.md#7-other-tools) lists the other settings it recommends.
+
+| Check | Turn on | Was |
+|---|---|---|
+| Catch-alls (`except Exception`) | ruff `BLE001` | ERR001, ERR004 |
+| Bare `except:` | ruff `E722` | ERR001, ERR004 |
+| `global` | ruff `PLW0602`, `PLW0603` | EFF003, which now reports only `nonlocal` |
+| A `match` on one closed type that misses a case | mypy `exhaustive-match` | SUM005, which now checks only tuples |
+| A class created with abstract methods left | mypy `abstract` (on by default) | INH006 |
+
+What stays is what they can't see: who owns a value and who may change it, which code
+does I/O, how modules depend on each other, and which cases a decision leaves out.
+
 ## Contents
 
 - [LAY: layering](#lay-layering)
@@ -243,19 +260,23 @@ def price(order: Order, rate: Decimal) -> Decimal:
     return order.total * rate                 # ✅ the shell fetches the rate
 ```
 
-### EFF003 — No `global` or `nonlocal`
+### EFF003 — No `nonlocal`
 **Zones:** core, kernel · **Level:** S
 
-Hidden shared state makes results depend on the order of calls.
+A closure that rebinds a variable keeps hidden state, so results depend on the order of
+calls. `global` is ruff's to report (`PLW0602`, `PLW0603`), in every zone.
 
 ```python
-def bump() -> int:
-    global counter        # ❌
-    counter += 1
-    return counter
+def counter() -> Callable[[], int]:
+    count = 0
+    def bump() -> int:
+        nonlocal count    # ❌ state kept between calls
+        count += 1
+        return count
+    return bump
 
-def bump(counter: int) -> int:
-    return counter + 1    # ✅
+def bump(count: int) -> int:
+    return count + 1      # ✅
 ```
 
 ### EFF004 — Do not change parameters
@@ -784,24 +805,28 @@ class OrderHandler:               # ✅ holds a handler instead
         self.handler = handler
 ```
 
-### SUM005 — A match on a closed type handles every case
+### SUM005 — A match on a tuple of closed types handles every combination
 **Zones:** all · **Level:** T
 
-SUM001 forbids the wildcard; this makes sure each case then has its own branch. purist
-turns on mypy's `exhaustive-match` check and reports it for matches on closed types. On a
-tuple of closed types, purist works out the missing cases itself, and reports each one:
-mypy names only the tuple's type, and reports some complete matches.
+SUM001 forbids the wildcard; this makes sure each combination then has its own branch.
+purist works out the missing combinations itself and reports each one: mypy names only the
+tuple's type, and reports some complete matches. A match on one closed type is mypy's to
+check: turn on its `exhaustive-match` error code.
 
 ```python
-match result:      # ❌ `Failed` has no case
-    case Ok(value=v):
-        return v
+match (status, retry):        # ❌ no case for `(Status.FAILED, False)`
+    case (Status.OK, _):
+        return done()
+    case (Status.FAILED, True):
+        return again()
 
-match result:      # ✅
-    case Ok(value=v):
-        return v
-    case Failed(reason=r):
-        return default(r)
+match (status, retry):        # ✅
+    case (Status.OK, _):
+        return done()
+    case (Status.FAILED, True):
+        return again()
+    case (Status.FAILED, False):
+        return give_up()
 ```
 
 ### SUM006 — A fixed set of strings is a Literal or an Enum
@@ -1203,43 +1228,9 @@ class Plugin(ABC):                                # ✅
 
 ---
 
-### INH006 — A class leaves no abstract method unimplemented by accident
-**Zones:** all, not in tests · **Level:** T · off by default
-
-A class whose metaclass is `ABCMeta` that inherits `@abstractmethod` methods it doesn't implement,
-doesn't declare any of its own or list `ABC` among its bases, and has no subclass in the project:
-creating one raises `TypeError`, and mypy only says so where it is created. A protocol's empty
-methods, classes under `if TYPE_CHECKING:`, classes with a base mypy can't see, and `@final`
-classes (mypy's to report) aren't reported. Not checked with `kind = "library"`, whose users
-complete its abstract classes. Off by default: where the class is created in checked code, mypy
-reports it already, and a class used only as a type is never created.
-
-```python
-class Square(Shape):                              # ❌ no `name`, no subclass
-    def area(self) -> float: ...
-
-class Square(Shape):                              # ✅
-    def area(self) -> float: ...
-    def name(self) -> str: ...
-```
-
----
-
 ## ERR: errors
 
-Failures are values in core. Catch-alls live only in the composition root.
-
-### ERR001 — No broad except in core and kernel
-**Zones:** core, kernel · **Level:** S
-
-Catching everything turns bugs into wrong results.
-
-```python
-try:
-    ...
-except Exception:    # ❌
-    ...
-```
+Failures are values in core. Catch-alls are ruff's to report (`BLE001`, `E722`).
 
 ### ERR002 — Raise only programmer errors in core and kernel
 **Zones:** core, kernel · **Level:** S
@@ -1271,21 +1262,6 @@ try:
     import orjson as json      # ❌
 except ImportError:
     import json
-```
-
-### ERR004 — No catch-alls in the shell
-**Zones:** shell, not in tests · **Level:** S
-
-Catch what you can handle. The one catch-all for crash reports belongs at the entry point.
-A catch-all that re-raises, or logs the traceback, is allowed: cleanup code and loops over
-items need it, and nothing is hidden.
-
-```python
-except Exception:                 # ❌ in the shell
-    logger.error("failed")
-except httpx.TimeoutException:    # ✅
-except Exception:                 # ✅ the traceback is logged
-    logger.exception("could not apply %s", item)
 ```
 
 ### ERR005 — No hidden raises in core

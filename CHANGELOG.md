@@ -5,6 +5,31 @@ before 1.0, a minor version may add rules or change what a rule reports.
 
 ## Unreleased
 
+purist no longer repeats what ruff and mypy report. It keeps to what they can't see:
+ownership, effects, state, layering and cases.
+
+### Removed
+
+- **ERR001** and **ERR004**, which reported catch-alls: ruff's `BLE001` and `E722` report
+  them.
+- **INH006**, which reported a class left with abstract methods: mypy's `abstract` error
+  code reports one when it is created.
+- A config that names one of these, `purist explain` for one, and a
+  `# purist: allow[...]` comment for one now say what replaced it. `purist check --fix`
+  deletes the comment.
+
+### Changes
+
+- **EFF003** reports only `nonlocal`. `global` is ruff's `PLW0602` and `PLW0603`, in every
+  zone.
+- **SUM005** checks only a `match` on a tuple of closed types, where it names each missing
+  combination. A `match` on one closed type is mypy's `exhaustive-match`, which purist no
+  longer turns on in its own mypy run.
+- After a run, purist says when the project's ruff or mypy configuration leaves off one of
+  the checks it leaves to them, and how to turn it on. It doesn't name one the
+  configuration ignores or disables on purpose, and says nothing of it in the hook and
+  machine formats.
+
 ### Fixes
 
 - purist is tested with mypy 2.5 and no longer warns that it is untested.

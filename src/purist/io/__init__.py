@@ -22,6 +22,7 @@ from purist.io.files import (
 )
 from purist.io.git import GitError, changed_lines
 from purist.io.packages import is_installed, read_library_imports
+from purist.io.ruff_config import read_ruff_config
 
 __all__ = [
     "BaselineError",
@@ -42,6 +43,7 @@ __all__ = [
     "read_baseline",
     "read_library_imports",
     "read_recorded",
+    "read_ruff_config",
     "relative_display",
     "source_root_dirs",
     "with_library_defaults",

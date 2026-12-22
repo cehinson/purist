@@ -1,90 +1,9 @@
 import dataclasses
 import unittest
-from typing import Final
 
 from purist.config import Config, ProjectKind, RaisePolicy, Zone
 from purist.syntax.rules import err
 from tests.support import DEFAULT_CONFIG, RuleTestCase
-
-
-class Err001And004Test(RuleTestCase):
-    rules = err.RULES
-
-    SOURCE: Final = """
-        def f():
-            try:
-                pass
-            except Exception:  # E: {code}
-                pass
-            try:
-                pass
-            except:  # E: {code}
-                pass
-            try:
-                pass
-            except (KeyError, BaseException):  # E: {code}
-                pass
-            try:
-                pass
-            except KeyError:
-                pass
-        """
-
-    def test_core(self) -> None:
-        self.assert_marks(self.SOURCE.format(code="ERR001"), zone=Zone.CORE)
-
-    def test_shell(self) -> None:
-        self.assert_marks(self.SOURCE.format(code="ERR004"), zone=Zone.SHELL)
-
-    def test_root_may_catch_all(self) -> None:
-        self.assert_marks(self.SOURCE.replace("# E: {code}", ""), zone=Zone.ROOT)
-
-    def test_err004_catch_all_that_reports_is_a_boundary(self) -> None:
-        self.assert_marks(
-            """
-            import logging
-
-            logger = logging.getLogger(__name__)
-
-            def close_quietly(close):
-                try:
-                    close()
-                except Exception:
-                    logger.exception("could not close")
-
-            def each(items, apply):
-                for item in items:
-                    try:
-                        apply(item)
-                    except Exception as error:
-                        logger.warning("skipped %s", item, exc_info=error)
-
-            def translate(load):
-                try:
-                    return load()
-                except Exception as error:
-                    raise RuntimeError("load failed") from error
-
-            def hides(load):
-                try:
-                    return load()
-                except Exception:  # E: ERR004
-                    logger.error("load failed")
-                    return None
-            """,
-            zone=Zone.SHELL,
-        )
-
-    def test_err001_core_catch_all_is_not_excused_by_logging(self) -> None:
-        self.assert_marks(
-            """
-            def f(log):
-                try:
-                    pass
-                except Exception:  # E: ERR001
-                    log.exception("x")
-            """,
-        )
 
 
 class Err002Test(RuleTestCase):

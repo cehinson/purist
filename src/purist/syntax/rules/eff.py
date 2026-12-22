@@ -79,10 +79,10 @@ EFF001: Final = RuleMeta(
 )
 EFF003: Final = RuleMeta(
     id="EFF003",
-    title="No `global` or `nonlocal`",
+    title="No `nonlocal`",
     zones=PURE_ZONES,
     level=Level.SYNTAX,
-    why="hidden shared state makes results depend on call order.",
+    why="a closure that rebinds a variable keeps hidden state, so results depend on call order.",
     fix="pass the value in and return the new value.",
 )
 EFF005: Final = RuleMeta(
@@ -137,9 +137,9 @@ def effect_fix(effect: Effect) -> str:
             assert_never(effect)
 
 
-def _check_global(node: ast.Global | ast.Nonlocal, ctx: FileContext) -> Diagnostics:
-    keyword = "global" if isinstance(node, ast.Global) else "nonlocal"
-    what = f"`{keyword} {', '.join(node.names)}` in {ctx.zone.value} code"
+def _check_nonlocal(node: ast.Nonlocal, ctx: FileContext) -> Diagnostics:
+    # `global` is ruff's (PLW0602, PLW0603), in every zone.
+    what = f"`nonlocal {', '.join(node.names)}` in {ctx.zone.value} code"
     return (ctx.diagnostic(EFF003, node, what),)
 
 
@@ -801,8 +801,7 @@ RULES: Final = (
     on_graph(EFF007, ast.AsyncFunctionDef, _check_cached_io),
     on_graph(EFF008, ast.FunctionDef, _check_returns_none),
     on(EFF001, ast.Call, _check_effectful_call),
-    on(EFF003, ast.Global, _check_global),
-    on(EFF003, ast.Nonlocal, _check_global),
+    on(EFF003, ast.Nonlocal, _check_nonlocal),
     on_typed(EFF004, ast.FunctionDef, _check_parameter_mutation),
     on_typed(EFF004, ast.AsyncFunctionDef, _check_parameter_mutation),
     on_graph(EFF004, ast.FunctionDef, _check_result_mutation),

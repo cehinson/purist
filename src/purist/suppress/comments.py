@@ -1,11 +1,12 @@
 """Per-line suppressions: `# purist: allow[RULE] reason="..."`. Core."""
 
+import dataclasses
 import re
 import tokenize
 from dataclasses import dataclass
 from typing import Final, final
 
-from purist.config import ALL_ZONES
+from purist.config import ALL_ZONES, removed_rule
 from purist.model import Autofix, Diagnostic, Edit, Level, RuleMeta, Span, sort_key, split_lines
 
 MARKER: Final = re.compile(r"purist\s*:")
@@ -31,6 +32,11 @@ SUP002: Final = RuleMeta(
     why="a suppression for a rule that doesn't exist does nothing.",
     fix="fix the rule ID (run `purist rules` to list them).",
 )
+REMOVED_FIX: Final = (
+    "delete the suppression. Where ruff or mypy now reports the problem, suppress it there "
+    "(`# noqa: BLE001`, `# type: ignore[abstract]`)."
+)
+"""SUP002's fix for a suppression of a rule purist removed."""
 SUP003: Final = RuleMeta(
     id="SUP003",
     title="Unused suppressions are errors",
@@ -132,11 +138,7 @@ def apply_suppressions(
     active = {(s.span.line, s.rule_id) for s in parsed.suppressions if s.rule_id in known_ids}
     kept = tuple(d for d in diagnostics if (d.span.line, d.rule_id) not in active)
     used = {(d.span.line, d.rule_id) for d in diagnostics} & active
-    unknown = tuple(
-        _diagnostic(SUP002, s.span, f"suppression names unknown rule `{s.rule_id}`")
-        for s in parsed.suppressions
-        if s.rule_id not in known_ids
-    )
+    unknown = tuple(_unknown(s) for s in parsed.suppressions if s.rule_id not in known_ids)
     unused = tuple(
         _diagnostic(
             SUP003,
@@ -150,6 +152,20 @@ def apply_suppressions(
         and (s.span.line, s.rule_id) not in used
     )
     return tuple(sorted((*kept, *parsed.malformed, *unknown, *unused), key=sort_key))
+
+
+def _unknown(suppression: Suppression) -> Diagnostic:
+    """SUP002 for a suppression of a rule purist doesn't have. One purist removed says
+    what reports the problem now, and `--fix` deletes it."""
+    rule_id = suppression.rule_id
+    removed = removed_rule(rule_id)
+    if removed is None:
+        return _diagnostic(SUP002, suppression.span, f"suppression names unknown rule `{rule_id}`")
+    autofix = None if suppression.removal is None else Autofix((suppression.removal,))
+    found = _diagnostic(
+        SUP002, suppression.span, f"`{rule_id}` is no longer a purist rule: {removed}", autofix
+    )
+    return dataclasses.replace(found, fix=REMOVED_FIX)
 
 
 def _diagnostic(

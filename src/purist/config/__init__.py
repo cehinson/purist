@@ -1,6 +1,18 @@
 """Configuration: the validated `[tool.purist]` table and zone assignment. Core;
 `purist.io` reads it from pyproject.toml."""
 
+from purist.config.handoffs import (
+    HANDOFFS,
+    Handoff,
+    NoRuffConfig,
+    RuffConfig,
+    RuffSelection,
+    Tool,
+    UnreadRuffConfig,
+    handoff_note,
+    removed_rule,
+    ruff_note,
+)
 from purist.config.model import (
     ALL_ZONES,
     NOT_ROOT,
@@ -20,16 +32,26 @@ from purist.config.model import (
 
 __all__ = [
     "ALL_ZONES",
+    "HANDOFFS",
     "NOT_ROOT",
     "PURE_ZONES",
     "Config",
     "ConfigError",
     "ConfigResult",
+    "Handoff",
+    "NoRuffConfig",
     "ProjectKind",
     "RaisePolicy",
+    "RuffConfig",
+    "RuffSelection",
+    "Tool",
+    "UnreadRuffConfig",
     "Zone",
+    "handoff_note",
     "is_test_path",
     "is_within",
+    "removed_rule",
+    "ruff_note",
     "unknown_rules",
     "unmatched_zones",
     "zone_of",
