@@ -119,7 +119,7 @@ class TypeAliasTest(unittest.TestCase):
             message, why, fix = messages[line]
             self.assertEqual(message, f"module-level type alias `{name}` is implicit")
             self.assertNotIn("Final", why)  # the rule's why says to add it, which is wrong here
-            self.assertIn(f"`{name}: TypeAlias = ...`", fix)
+            self.assertIn(f"`type {name} = ...`", fix)
         self.assertEqual(messages[9][:2], ("module-level `FLAGS` is not `Final`", mod.MOD002.why))
 
     SOURCE: Final = """

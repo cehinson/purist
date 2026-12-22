@@ -500,8 +500,8 @@ def tags(p: Post) -> Iterator[str]: ...          # ✅ lazy, yields immutable va
 **Zones:** core · **Level:** T
 
 A read-only type lets core take data from the shell without copying it, and promises not
-to change it. Allowed: deeply immutable types, `Sequence`, `Mapping`, `AbstractSet`,
-`Iterable` and `Collection`.
+to change it. Allowed: deeply immutable types, and from `collections.abc`, `Sequence`,
+`Mapping`, `Set`, `Iterable` and `Collection`.
 
 ```python
 def total(items: list[Item]) -> Money: ...       # ❌
@@ -579,8 +579,11 @@ sets as an attribute (`settings.DEBUG = True`).
 MAX_RETRIES = 3          # ❌
 MAX_RETRIES: Final = 3   # ✅
 
-CurrentUser = Annotated[User, Depends(current_user)]             # ❌ an implicit alias
-CurrentUser: TypeAlias = Annotated[User, Depends(current_user)]  # ✅
+Pair = tuple[int, int]        # ❌ an implicit alias
+type Pair = tuple[int, int]   # ✅
+
+# FastAPI reads `Depends` at runtime, where `type` would hide it:
+CurrentUser: TypeAlias = Annotated[User, Depends(current_user)]  # noqa: UP040  ✅
 ```
 
 ### MOD003 — No side effects at import time

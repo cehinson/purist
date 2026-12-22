@@ -203,7 +203,8 @@ IMM005: Final = RuleMeta(
     zones=frozenset({Zone.CORE}),
     level=Level.TYPED,
     why="a read-only type promises the caller their data is not changed.",
-    fix="accept `Sequence`, `Mapping`, `AbstractSet`, `Iterable`, or an immutable type.",
+    fix="accept `Sequence`, `Mapping`, `Set`, `Iterable` (from `collections.abc`), or an "
+    "immutable type.",
 )
 IMM006_TYPED: Final = dataclasses.replace(IMM006, level=Level.TYPED)
 

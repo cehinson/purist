@@ -3,6 +3,15 @@
 All notable changes to purist. Versions follow [semantic versioning](https://semver.org/);
 before 1.0, a minor version may add rules or change what a rule reports.
 
+## Unreleased
+
+### Fixes
+
+- MOD002 now suggests `type Name = ...` for a type alias, and keeps `Name: TypeAlias = ...`
+  for a library that reads the alias at runtime, such as FastAPI's `Depends`. ruff's UP040
+  flags `TypeAlias` on Python 3.12 and later. IMM005 suggests `collections.abc.Set` instead
+  of `AbstractSet`, which ruff's UP035 flags.
+
 ## 0.11.0
 
 ### Removed

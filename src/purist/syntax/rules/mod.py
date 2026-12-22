@@ -129,7 +129,7 @@ MOD002: Final = RuleMeta(
     zones=ALL_ZONES,
     level=Level.SYNTAX,
     why="without `Final`, a constant can be reassigned and becomes a global.",
-    fix="annotate it: `NAME: Final = ...` (for a type alias, `Name: TypeAlias = ...`).",
+    fix="annotate it: `NAME: Final = ...` (for a type alias, `type Name = ...`).",
 )
 ALIAS_WHY: Final = (
     "an alias that isn't declared reads as a variable, which can be reassigned; declared, "
@@ -275,14 +275,16 @@ def _check_final(node: ast.Module, ctx: FileContext) -> Diagnostics:
             case [ast.Name(id=name)] if _is_dunder(name) or name in declared:
                 pass
             case [ast.Name(id=name)] if reading is Reading.TYPE:
-                # No autofix: `type` can change runtime behavior (FastAPI, pydantic), and
-                # ruff's UP040 flags `TypeAlias` on Python 3.12+.
+                # No autofix: `type` makes a `TypeAliasType`, which a library that reads the
+                # alias at runtime may not unwrap (FastAPI's `Depends`). `TypeAlias` keeps the
+                # plain value, but ruff's UP040 flags it on Python 3.12+, hence the `noqa`.
                 implicit = ctx.diagnostic(
                     MOD002,
                     stmt,
                     f"module-level type alias `{name}` is implicit",
-                    fix=f"write `{name}: TypeAlias = ...`, or `type {name} = ...` where "
-                    "your libraries accept it (`Final` would stop it being a type).",
+                    fix=f"write `type {name} = ...`; if a library reads the alias at runtime "
+                    f"and needs the plain value, `{name}: TypeAlias = ...  # noqa: UP040` "
+                    "(`Final` would stop it being a type).",
                 )
                 found.append(dataclasses.replace(implicit, why=ALIAS_WHY))
             case [ast.Name(id=name)]:

@@ -186,8 +186,11 @@ DEFAULT_HEADERS: Final = MappingProxyType({"Accept": "json"})  # ✅
 MAX_RETRIES = 3          # ❌
 MAX_RETRIES: Final = 3   # ✅
 
-CurrentUser = Annotated[User, Depends(current_user)]             # ❌ an implicit alias
-CurrentUser: TypeAlias = Annotated[User, Depends(current_user)]  # ✅
+Pair = tuple[int, int]        # ❌ an implicit alias
+type Pair = tuple[int, int]   # ✅
+
+# FastAPI reads `Depends` at runtime, where `type` would hide it:
+CurrentUser: TypeAlias = Annotated[User, Depends(current_user)]  # noqa: UP040  ✅
 """,
         "MOD003": """\
 client = httpx.Client()     # ❌ build it in the composition root and pass it in
