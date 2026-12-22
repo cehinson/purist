@@ -3,6 +3,12 @@
 All notable changes to purist. Versions follow [semantic versioning](https://semver.org/);
 before 1.0, a minor version may add rules or change what a rule reports.
 
+## Unreleased
+
+### Fixes
+
+- purist is tested with mypy 2.5 and no longer warns that it is untested.
+
 ## 0.11.1
 
 ### Fixes

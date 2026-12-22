@@ -10,12 +10,12 @@ from typing import Final
 
 LOWEST_MYPY: Final = (2, 4, 1)
 """The oldest tested mypy, included."""
-FIRST_UNTESTED_MYPY: Final = (2, 5)
+FIRST_UNTESTED_MYPY: Final = (2, 6)
 """The first mypy release not yet tested, excluded."""
 
 
 def mypy_requirement() -> str:
-    """The range as a version specifier: `>=2.4.1,<2.5`."""
+    """The range as a version specifier: `>=2.4.1,<2.6`."""
     return f">={_dotted(LOWEST_MYPY)},<{_dotted(FIRST_UNTESTED_MYPY)}"
 
 

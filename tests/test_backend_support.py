@@ -16,16 +16,16 @@ from purist.backends.support import mypy_minimum
 
 class SupportedRangeTest(unittest.TestCase):
     def test_is_supported_inside_the_range_only(self) -> None:
-        for version in ("2.4.1", "2.4.9", "2.4.1rc1", "2.4.3+dev.ab12"):
+        for version in ("2.4.1", "2.4.9", "2.4.1rc1", "2.4.3+dev.ab12", "2.5.0", "2.5.9+dev.ab12"):
             self.assertTrue(is_supported(version), version)
-        for version in ("2.4", "2.4.0", "2.5", "2.5.0", "2.5.0rc1", "3.0.0", "", "dev"):
+        for version in ("2.4", "2.4.0", "2.6", "2.6.0", "2.6.0rc1", "3.0.0", "", "dev"):
             self.assertFalse(is_supported(version), version)
 
     def test_mypy_requirement_matches_pyproject(self) -> None:
         pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
         project = tomllib.loads(pyproject.read_text(encoding="utf-8"))
         pinned = f"mypy{mypy_requirement()}"
-        self.assertEqual(mypy_requirement(), ">=2.4.1,<2.5")
+        self.assertEqual(mypy_requirement(), ">=2.4.1,<2.6")
         self.assertEqual(mypy_minimum(), ">=2.4.1")
         self.assertEqual(project["project"]["dependencies"], [f"mypy{mypy_minimum()}"])
         self.assertIn(pinned, project["dependency-groups"]["dev"])
@@ -61,7 +61,7 @@ class UntestedMypyTest(unittest.TestCase):
     def test_untested_mypy_is_tried_with_a_warning(self) -> None:
         rules, err = _check("2.9.0", breaks=False)
         self.assertEqual(rules, ["EFF001", "IMM005"])  # IMM005 needs types: the tier ran
-        self.assertIn("mypy 2.9.0 is untested; purist supports mypy>=2.4.1,<2.5", err)
+        self.assertIn("mypy 2.9.0 is untested; purist supports mypy>=2.4.1,<2.6", err)
 
     def test_untested_mypy_that_breaks_falls_back_to_syntax_rules(self) -> None:
         rules, err = _check("2.9.0", breaks=True)
